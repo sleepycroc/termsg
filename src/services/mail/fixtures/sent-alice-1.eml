@@ -1,0 +1,15 @@
+From: Me <me@example.com>
+To: Alice Kim <alice@example.com>
+Subject: Re: Lunch on Friday?
+Date: Mon, 14 Dec 2026 10:00:00 +0900
+Message-ID: <m1@example.com>
+In-Reply-To: <a1@example.com>
+References: <a1@example.com>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+
+Sure, noon works.
+
+On Mon, Dec 14, 2026 at 9:00 AM Alice Kim <alice@example.com>
+wrote:
+> Are you free for lunch on Friday?
