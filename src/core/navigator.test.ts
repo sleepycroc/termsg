@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { effectOf, feed, message, only, type } from "./fixtures.test-support.ts";
 import { AdapterError } from "./errors.ts";
-import { MESSAGE_PAGE_SIZE } from "./navigation.ts";
+import { MESSAGE_PAGE_SIZE, type Step } from "./navigation.ts";
 import { start } from "./navigator.ts";
 import {
   dad,
@@ -84,6 +84,19 @@ describe("navigation", () => {
     expect(backHome.effects).toEqual([{ kind: "loadHome" }]);
 
     expect(only(type(backHome, "/뒤로"), "notice")[0]?.notice).toEqual({ code: "alreadyHome" });
+  });
+
+  test("an opened chat no longer shows its unread count after /뒤로", () => {
+    const unreadOf = (step: Step) =>
+      only(step, "chatList")[0]?.entries.find((entry) => entry.chat.id === mom.id)?.chat.unread;
+    const back = type(kakaoList(), "엄마", "/뒤로");
+    const reloaded = feed(back, { kind: "chatsLoaded", service: "kakao", chats: kakaoChats });
+    expect(unreadOf(reloaded)).toBe(0);
+
+    const newer = kakaoChats.map((c) => (c.id === mom.id ? { ...c, unread: 3 } : c));
+    expect(unreadOf(feed(reloaded, { kind: "chatsLoaded", service: "kakao", chats: newer }))).toBe(
+      1,
+    );
   });
 
   test("an exact name wins over a substring", () => {

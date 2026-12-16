@@ -8,11 +8,17 @@ import {
   type Step,
   type View,
 } from "./navigation.ts";
+import { markOpened } from "./read-marks.ts";
 import { assertNever, type Chat, type ServiceId } from "./types.ts";
 
-function at(view: View): NavigatorState {
-  return { view, chats: [], hits: [], candidates: [], seen: [] };
-}
+const INITIAL: NavigatorState = {
+  view: { kind: "home" },
+  chats: [],
+  hits: [],
+  candidates: [],
+  seen: [],
+  read: [],
+};
 
 export function step(
   state: NavigatorState,
@@ -26,23 +32,26 @@ export function notice(state: NavigatorState, value: Notice): Step {
   return step(state, [], [{ kind: "notice", notice: value }]);
 }
 
-export function enter(view: View, effect: Effect): Step {
-  return step(at(view), [effect], [{ kind: "header", view }]);
+/** Moves to a fresh `view`, keeping only what outlives a screen. */
+export function enter(from: NavigatorState, view: View, effect: Effect): Step {
+  return step({ ...INITIAL, view, read: from.read }, [effect], [{ kind: "header", view }]);
 }
 
-export const goHome = (): Step => enter({ kind: "home" }, { kind: "loadHome" });
+export const goHome = (from: NavigatorState): Step =>
+  enter(from, { kind: "home" }, { kind: "loadHome" });
 
-export const openList = (service: ServiceId): Step =>
-  enter({ kind: "list", service }, { kind: "loadChats", service });
+export const openList = (from: NavigatorState, service: ServiceId): Step =>
+  enter(from, { kind: "list", service }, { kind: "loadChats", service });
 
-export const openChat = (chat: Chat): Step =>
+export const openChat = (from: NavigatorState, chat: Chat): Step =>
   enter(
+    { ...from, read: markOpened(from.read, chat) },
     { kind: "chat", service: chat.service, chat },
     { kind: "loadMessages", service: chat.service, chatId: chat.id, limit: MESSAGE_PAGE_SIZE },
   );
 
 export function start(): Step {
-  return goHome();
+  return goHome(INITIAL);
 }
 
 export function scopeOf(view: View): SearchScope {
@@ -65,11 +74,11 @@ export function back(state: NavigatorState): Step {
     case "home":
       return notice(state, { code: "alreadyHome" });
     case "list":
-      return goHome();
+      return goHome(state);
     case "chat":
-      return openList(view.service);
+      return openList(state, view.service);
     case "results":
-      return view.scope === "all" ? goHome() : openList(view.scope);
+      return view.scope === "all" ? goHome(state) : openList(state, view.scope);
     default:
       return assertNever(view);
   }

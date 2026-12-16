@@ -37,7 +37,9 @@ export interface SlackMock {
   readonly sleeps: number[];
   handle(method: string, handler: Handler): void;
   callsTo(method: string): RecordedCall[];
-  options(pollIntervalMs?: number): SlackOptions;
+  options(): SlackOptions;
+  /** Runs one poll tick of a subscribed adapter and waits for it. */
+  poll(): Promise<void>;
   stop(): Promise<void>;
 }
 
@@ -47,6 +49,7 @@ export function startSlackMock(): SlackMock {
   const connections = new Signal<ServerWebSocket>();
   const acks = new Signal<string>();
   const sleeps: number[] = [];
+  let pollTick: (() => Promise<void>) | undefined;
 
   const server: Server<undefined> = Bun.serve({
     port: 0,
@@ -82,13 +85,22 @@ export function startSlackMock(): SlackMock {
     sleeps,
     handle: (method, handler) => handlers.set(method, handler),
     callsTo: (method) => calls.filter((c) => c.method === method),
-    options: (pollIntervalMs = 60_000) => ({
+    options: () => ({
       baseUrl: new URL("/api/", server.url).href,
       sleep: async (ms) => {
         sleeps.push(ms);
       },
-      pollIntervalMs,
+      pollTicker: (tick) => {
+        pollTick = tick;
+        return () => {
+          pollTick = undefined;
+        };
+      },
     }),
+    poll: () => {
+      if (pollTick === undefined) throw new Error("polling is not running");
+      return pollTick();
+    },
     stop: () => server.stop(true),
   };
 }

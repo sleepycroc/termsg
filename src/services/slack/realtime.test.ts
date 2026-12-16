@@ -78,6 +78,23 @@ describe("slack realtime", () => {
     expect(mock.callsTo("apps.connections.open")).toHaveLength(2);
   });
 
+  test("Socket Mode backs off while sockets drop before hello and resets after hello", async () => {
+    mock.handle("apps.connections.open", () => ({ ok: true, url: mock.socketUrl }));
+    adapter = createSlackAdapter(
+      context({ userToken: "xoxp-owner", appToken: "xapp-app" }),
+      mock.options(),
+    );
+    adapter.subscribe(() => undefined);
+
+    for (let drop = 0; drop < 3; drop += 1) (await mock.connections.next()).close();
+    const greeted = await mock.connections.next();
+    greeted.send(JSON.stringify({ type: "hello", num_connections: 1 }));
+    greeted.close();
+    await mock.connections.next();
+
+    expect(mock.sleeps).toEqual([1000, 2000, 4000, 1000]);
+  });
+
   test("without an app token the open chat is polled for new messages", async () => {
     mock.handle("conversations.history", ({ oldest }) => {
       if (oldest === undefined) {
@@ -91,11 +108,12 @@ describe("slack realtime", () => {
         ],
       };
     });
-    adapter = createSlackAdapter(context({ userToken: "xoxp-owner" }), mock.options(5));
+    adapter = createSlackAdapter(context({ userToken: "xoxp-owner" }), mock.options());
     await adapter.fetchMessages(chatId("D1"), { limit: 30 });
     const received = events();
 
     adapter.subscribe(received.listener);
+    await mock.poll();
 
     expect(await received.next()).toMatchObject({ message: { text: "first", fromMe: true } });
     expect(await received.next()).toMatchObject({ message: { text: "second", sender: "Bob" } });
@@ -104,5 +122,60 @@ describe("slack realtime", () => {
       oldest: "1700000400.000000",
     });
     expect(mock.callsTo("apps.connections.open")).toHaveLength(0);
+  });
+
+  test("a poll follows has_more so a burst larger than one page arrives whole", async () => {
+    mock.handle("conversations.history", ({ oldest, cursor }) => {
+      if (oldest === undefined) {
+        return { ok: true, messages: [{ ts: "1700000500.000000", user: "U2", text: "old" }] };
+      }
+      if (cursor === undefined) {
+        return {
+          ok: true,
+          messages: [
+            { ts: "1700000503.000000", user: "U2", text: "third" },
+            { ts: "1700000502.000000", user: "U2", text: "second" },
+          ],
+          has_more: true,
+          response_metadata: { next_cursor: "page2" },
+        };
+      }
+      return {
+        ok: true,
+        messages: [{ ts: "1700000501.000000", user: "U2", text: "first" }],
+        has_more: false,
+      };
+    });
+    adapter = createSlackAdapter(context({ userToken: "xoxp-owner" }), mock.options());
+    await adapter.fetchMessages(chatId("D1"), { limit: 30 });
+    const texts: string[] = [];
+    adapter.subscribe((event) => {
+      if (event.type === "message") texts.push(event.message.text);
+    });
+
+    await mock.poll();
+
+    expect(texts).toEqual(["first", "second", "third"]);
+    expect(mock.callsTo("conversations.history").at(-1)?.params).toMatchObject({
+      channel: "D1",
+      oldest: "1700000500.000000",
+      cursor: "page2",
+    });
+  });
+
+  test("polling stops once the owner leaves the chat and resumes on the next fetch", async () => {
+    mock.handle("conversations.list", () => ({ ok: true, channels: [] }));
+    mock.handle("conversations.history", () => ({ ok: true, messages: [] }));
+    adapter = createSlackAdapter(context({ userToken: "xoxp-owner" }), mock.options());
+    await adapter.fetchMessages(chatId("D1"), { limit: 30 });
+    adapter.subscribe(() => undefined);
+
+    await adapter.listChats();
+    await mock.poll();
+    expect(mock.callsTo("conversations.history")).toHaveLength(1);
+
+    await adapter.fetchMessages(chatId("D1"), { limit: 30 });
+    await mock.poll();
+    expect(mock.callsTo("conversations.history")).toHaveLength(3);
   });
 });

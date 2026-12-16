@@ -46,7 +46,8 @@ function rowidOf(id: MessageId): number | undefined {
 export function createImessageAdapter({ db, contacts, run, ticker }: ImessageDeps): Adapter {
   const listeners = new Set<(event: AdapterEvent) => void>();
   let stopTicker: (() => void) | undefined;
-  let watermark = 0;
+  /** The newest ROWID already seen; set on the first subscribe and kept across re-subscribes. */
+  let watermark: number | undefined;
 
   const toMessage = (row: MessageRow): Message => {
     const fromMe = row.fromMe !== 0;
@@ -74,7 +75,9 @@ export function createImessageAdapter({ db, contacts, run, ticker }: ImessageDep
 
   const poll = (): void => {
     try {
-      for (const row of db.after(watermark)) {
+      const floor = watermark ?? db.maxRowid();
+      watermark = floor;
+      for (const row of db.after(floor)) {
         watermark = Math.max(watermark, row.rowid);
         emit({ type: "message", message: toMessage(row) });
       }
@@ -138,7 +141,7 @@ export function createImessageAdapter({ db, contacts, run, ticker }: ImessageDep
     subscribe(listener) {
       listeners.add(listener);
       if (stopTicker === undefined) {
-        watermark = db.maxRowid();
+        watermark ??= db.maxRowid();
         stopTicker = ticker(poll);
       }
       return () => {
