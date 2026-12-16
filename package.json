@@ -9,6 +9,7 @@
   "type": "module",
   "scripts": {
     "start": "bun src/main.ts",
+    "kakao:dump": "bun src/services/kakao/dump.ts",
     "lint": "oxlint --type-aware --deny-warnings",
     "fmt": "oxfmt",
     "fmt:check": "oxfmt --check",
