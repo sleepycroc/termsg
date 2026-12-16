@@ -51,7 +51,7 @@ const deps = {
   out: (text: string) => console.log(text),
   err: (text: string) => console.error(text),
   log: () => {},
-  startTui: async () => {},
+  startTui: async () => 0,
 };
 
 try {

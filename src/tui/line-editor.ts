@@ -1,4 +1,5 @@
 import type { Key } from "ink";
+import { graphemes, wrapGraphemes } from "./wrap.ts";
 
 /** The input line: text as grapheme clusters, so one Korean syllable is one cursor step. */
 export interface LineEditor {
@@ -14,12 +15,6 @@ export type KeyAction =
   | { readonly kind: "ignore" };
 
 export const emptyEditor: LineEditor = { chars: [], cursor: 0 };
-
-const segmenter = new Intl.Segmenter();
-
-function graphemes(text: string): readonly string[] {
-  return Array.from(segmenter.segment(text), (part) => part.segment);
-}
 
 /** Control characters never enter the line; IME commits arrive as plain text and pass. */
 function isPrintable(char: string): boolean {
@@ -47,17 +42,12 @@ export function cursorPosition(
   editor: LineEditor,
   columns: number,
 ): CursorPosition {
-  let x = 0;
-  let y = 0;
-  for (const char of [...graphemes(`${prompt} `), ...editor.chars.slice(0, editor.cursor)]) {
-    const width = Bun.stringWidth(char);
-    if (x > 0 && x + width > columns) {
-      x = 0;
-      y += 1;
-    }
-    x += width;
-  }
-  return x >= columns ? { x: 0, y: y + 1 } : { x, y };
+  const { rows, endX } = wrapGraphemes(
+    [...graphemes(`${prompt} `), ...editor.chars.slice(0, editor.cursor)],
+    columns,
+  );
+  const y = rows.length - 1;
+  return endX >= columns ? { x: 0, y: y + 1 } : { x: endX, y };
 }
 
 export function insert(editor: LineEditor, text: string): LineEditor {

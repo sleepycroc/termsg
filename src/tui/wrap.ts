@@ -1,0 +1,42 @@
+const segmenter = new Intl.Segmenter();
+
+export function graphemes(text: string): readonly string[] {
+  return Array.from(segmenter.segment(text), (part) => part.segment);
+}
+
+export interface Wrapped {
+  readonly rows: readonly (readonly string[])[];
+  readonly endX: number;
+}
+
+/**
+ * Hard-wraps graphemes into rows of at most `width` columns. A wide character that would
+ * straddle the right edge starts the next row, as it does in the terminal.
+ */
+export function wrapGraphemes(chars: readonly string[], width: number): Wrapped {
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let x = 0;
+  for (const char of chars) {
+    const charWidth = Bun.stringWidth(char);
+    if (x > 0 && x + charWidth > width) {
+      rows.push(row);
+      row = [];
+      x = 0;
+    }
+    row.push(char);
+    x += charWidth;
+  }
+  rows.push(row);
+  return { rows, endX: x };
+}
+
+export function wrapText(text: string, width: number): readonly string[] {
+  return wrapGraphemes(graphemes(text), width).rows.map((row) => row.join(""));
+}
+
+export function fit(text: string, width: number): string {
+  if (Bun.stringWidth(text) <= width) return text;
+  const [first = ""] = wrapText(text, Math.max(width - 1, 1));
+  return `${first}…`;
+}
