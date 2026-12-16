@@ -80,7 +80,7 @@ export interface Harness {
 export interface HarnessOptions {
   readonly services: readonly ServiceDefinition[];
   readonly answers?: readonly string[];
-  readonly startTui?: (adapters: AdapterMap) => Promise<void>;
+  readonly startTui?: (adapters: AdapterMap) => Promise<number>;
 }
 
 export async function harness(options: HarnessOptions): Promise<Harness> {
@@ -102,6 +102,7 @@ export async function harness(options: HarnessOptions): Promise<Harness> {
       options.startTui ??
       (async (adapters) => {
         started.push(adapters);
+        return 0;
       }),
   };
   return {

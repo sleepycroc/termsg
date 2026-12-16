@@ -76,7 +76,7 @@ describe("leaving the alternate screen", () => {
     const exited = startTui(createDemoAdapters(), term.streams);
     await term.shows("전체 대화");
     term.stdin.write(`/종료${KEYS.enter}`);
-    await within(exited, "the app to exit");
+    expect(await within(exited, "the app to exit")).toBe(0);
     expectRestored(term.output(), term.rawModes);
   });
 
@@ -119,25 +119,29 @@ async function inPty(mode: "signal" | "reject", signal?: NodeJS.Signals) {
   try {
     await within(started.promise, "the first frame");
     if (signal !== undefined) proc.kill(signal);
-    await within(proc.exited, "the process to exit");
+    const code = await within(proc.exited, "the process to exit");
+    return { output, code };
   } finally {
     proc.terminal?.close();
   }
-  return output;
 }
 
 describe("leaving the alternate screen in a real terminal", () => {
-  for (const signal of ["SIGTERM", "SIGHUP"] as const) {
-    test(`${signal} unmounts Ink, which restores the screen before the process ends`, async () => {
-      const output = await inPty("signal", signal);
+  for (const [signal, status] of [
+    ["SIGTERM", 143],
+    ["SIGHUP", 129],
+  ] as const) {
+    test(`${signal} restores the screen, then the process exits with ${status}`, async () => {
+      const { output, code } = await inPty("signal", signal);
       expect(output).toContain(ENTER_ALT);
       expect(output.indexOf(LEAVE_ALT)).toBeGreaterThan(output.indexOf(ENTER_ALT));
       expect(output.indexOf("RESTORED raw=false")).toBeGreaterThan(output.indexOf(LEAVE_ALT));
+      expect(code).toBe(status);
     });
   }
 
   test("an unhandled rejection restores the screen and surfaces the error", async () => {
-    const output = await inPty("reject");
+    const { output } = await inPty("reject");
     expect(output.indexOf(LEAVE_ALT)).toBeGreaterThan(output.indexOf(ENTER_ALT));
     expect(output).toContain("FAILED Error: late close raw=false");
   });

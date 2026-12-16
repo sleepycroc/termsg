@@ -49,6 +49,12 @@ describe("runCli", () => {
     expect([...(h.started[0]?.keys() ?? [])].toSorted()).toEqual(SERVICE_IDS.toSorted());
   });
 
+  test("--demo exits with the status the TUI reports, e.g. after SIGTERM", async () => {
+    const h = await harness({ services: [fakeService("slack")], startTui: async () => 143 });
+    current = h;
+    expect(await runCli(["--demo"], h.deps)).toBe(143);
+  });
+
   test("with nothing connected, explains how to connect and lists the services", async () => {
     const h = await setup([fakeService("slack"), fakeService("kakao")]);
     expect(await runCli([], h.deps)).toBe(1);

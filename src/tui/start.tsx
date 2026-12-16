@@ -1,4 +1,5 @@
 import { render, type RenderOptions } from "ink";
+import { constants } from "node:os";
 import type { ReactNode } from "react";
 import type { AdapterMap } from "../core/effects.ts";
 import { App } from "./App.tsx";
@@ -10,13 +11,15 @@ export type TuiStreams = Pick<
 >;
 
 const CLOSING_SIGNALS = ["SIGTERM", "SIGHUP"] as const;
+type ClosingSignal = (typeof CLOSING_SIGNALS)[number];
 
 /**
  * Renders `node` full screen in the terminal's alternate screen until it exits. A closing
  * signal, an uncaught exception or an unhandled rejection unmounts Ink first, which restores
  * the primary screen, the cursor and cooked mode; the error then rejects the returned promise.
+ * Resolves to the process exit status: 0, or 128 + the signal number after a closing signal.
  */
-export async function runFullScreen(node: ReactNode, streams: TuiStreams = {}): Promise<void> {
+export async function runFullScreen(node: ReactNode, streams: TuiStreams = {}): Promise<number> {
   const app = render(node, {
     ...streams,
     exitOnCtrlC: false,
@@ -25,7 +28,11 @@ export async function runFullScreen(node: ReactNode, streams: TuiStreams = {}): 
   });
   // `Instance.unmount` drops its argument, so the failure is kept here and rethrown.
   let failure: Error | undefined;
-  const stop = () => app.unmount();
+  let signalled: ClosingSignal | undefined;
+  const stop = (signal: ClosingSignal) => {
+    signalled ??= signal;
+    app.unmount();
+  };
   const fail = (error: unknown) => {
     failure ??= error instanceof Error ? error : new Error(String(error));
     app.unmount();
@@ -41,13 +48,17 @@ export async function runFullScreen(node: ReactNode, streams: TuiStreams = {}): 
     process.off("unhandledRejection", fail);
   }
   if (failure !== undefined) throw failure;
+  return signalled === undefined ? 0 : 128 + constants.signals[signalled];
 }
 
-/** Runs the terminal UI on `adapters` until the user quits, then closes every adapter. */
-export async function startTui(adapters: AdapterMap, streams: TuiStreams = {}): Promise<void> {
+/**
+ * Runs the terminal UI on `adapters` until the user quits or a closing signal arrives, then
+ * closes every adapter. Resolves to the exit status `runFullScreen` reports.
+ */
+export async function startTui(adapters: AdapterMap, streams: TuiStreams = {}): Promise<number> {
   const session = createSession(adapters);
   try {
-    await runFullScreen(<App session={session} />, streams);
+    return await runFullScreen(<App session={session} />, streams);
   } finally {
     await session.close();
   }

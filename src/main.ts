@@ -18,7 +18,8 @@ import { createDemoAdapters } from "./services/demo/adapter.ts";
 import { serviceDefinitions } from "./services/registry.ts";
 
 export interface CliDeps extends AccountsEnv, LoadEnv {
-  startTui(adapters: AdapterMap): Promise<void>;
+  /** Resolves to the exit status: 0 after the user quits, 128 + n after closing signal n. */
+  startTui(adapters: AdapterMap): Promise<number>;
 }
 
 const usage = `termsg ${pkg.version} - every messenger in one terminal UI
@@ -53,8 +54,7 @@ async function startConnected(deps: CliDeps): Promise<number> {
     deps.out(listServices(deps.services));
     return 1;
   }
-  await deps.startTui(adapters);
-  return 0;
+  return deps.startTui(adapters);
 }
 
 async function dispatch(argv: readonly string[], deps: CliDeps): Promise<number> {
@@ -70,8 +70,7 @@ async function dispatch(argv: readonly string[], deps: CliDeps): Promise<number>
     return 0;
   }
   if (first === "--demo" && rest.length === 0) {
-    await deps.startTui(createDemoAdapters());
-    return 0;
+    return deps.startTui(createDemoAdapters());
   }
   if (first === "status" && rest.length === 0) return status(deps);
   if (first === "connect" && service !== undefined && rest.length === 1) {
