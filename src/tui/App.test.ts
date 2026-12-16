@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { noticeText } from "../core/labels.ts";
 import { createDemoAdapters } from "../services/demo/adapter.ts";
 import { KEYS, regions, runTui } from "./terminal.test-support.ts";
 
@@ -82,14 +83,12 @@ describe("demo play-through at 80x24", () => {
     expectBoxAtBottom(results);
   });
 
-  test("a notice shows on the status line and the next submitted line clears it", async () => {
+  test("카톡 typed at home shows the /카톡 hint, and the next submitted line clears it", async () => {
     const tui = launch();
     await tui.waitFor(bodyHas("1. [카톡] 엄마 (2) · 밥 먹었니"), "the home timeline");
     tui.submit("카톡");
-    const noted = await tui.waitFor(
-      (f) => regions(f).status === "'카톡'와 맞는 대화가 없어요.",
-      "the no-match notice",
-    );
+    const hint = noticeText({ code: "commandHint", query: "카톡", command: "/카톡" });
+    const noted = await tui.waitFor((f) => regions(f).status === hint, "the command hint");
     expect(regions(noted).body).toContain("1. [카톡] 엄마 (2) · 밥 먹었니");
     tui.submit("/카톡");
     const list = await tui.waitFor(bodyHas("1. 엄마 (2) · 밥 먹었니"), "the kakao list");
