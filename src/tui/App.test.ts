@@ -19,6 +19,13 @@ afterEach(async () => {
 
 const has = (text: string) => (frame: string) => frame.includes(text);
 
+/** Both lines are on screen and `first` was printed above `second`. */
+function expectAbove(frame: string, first: string, second: string) {
+  const lines = frame.split("\n");
+  expect(lines).toContain(first);
+  expect(lines.indexOf(first)).toBeLessThan(lines.indexOf(second));
+}
+
 describe("demo play-through", () => {
   test("starts on the numbered, service-labelled home timeline", async () => {
     const tui = launch();
@@ -39,18 +46,15 @@ describe("demo play-through", () => {
     expect(tui.inputLine()).toBe("[카톡] >");
 
     tui.submit("엄마");
-    await tui.waitFor(has("엄마 09:00  밥 먹었니"), "the chat history");
-    expect(tui.frame()).toContain("── 카톡 · 엄마 ──");
+    const chat = await tui.waitFor(has("엄마 09:00  밥 먹었니"), "the chat history");
+    expectAbove(chat, "[카톡] > 엄마", "── 카톡 · 엄마 ──");
     expect(tui.frame()).toContain("나 05:00  오늘 늦어요");
     expect(tui.inputLine()).toBe("[카톡 → 엄마] >");
 
     tui.submit("안녕");
     const sent = await tui.waitFor(has("나 21:30  안녕"), "the sent line");
-    const sentLines = sent.split("\n");
-    expect(sentLines.filter((line) => line === "나 21:30  안녕")).toHaveLength(1);
-    expect(sentLines.indexOf("[카톡 → 엄마] > 안녕")).toBeLessThan(
-      sentLines.indexOf("나 21:30  안녕"),
-    );
+    expect(sent.split("\n").filter((line) => line === "나 21:30  안녕")).toHaveLength(1);
+    expectAbove(sent, "[카톡 → 엄마] > 안녕", "나 21:30  안녕");
 
     tui.submit("/뒤로");
     await tui.waitFor(() => tui.inputLine() === "[카톡] >", "the list prompt after /뒤로");
