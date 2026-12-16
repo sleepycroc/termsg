@@ -1,30 +1,44 @@
 #!/usr/bin/env bun
 /**
- * Runs a command in a real PTY, types scripted lines into it, renders the captured bytes with
- * xterm.js in a headless WebView, and writes `terminal.png` and `terminal.txt` for PR evidence.
+ * Runs a command in a real PTY of a set size, types scripted lines into it and captures the
+ * screen after every step as `NN-<step>.png` and `.txt` (rendered with xterm.js) for PR evidence.
  *
  *   bun scripts/qa/terminal-capture.ts --out <dir> [--cols 100] [--rows 32] \
- *     [--line <text>]... [--quit <text>] -- <command> [args...]
+ *     [--line <text>]... [--resize <cols>x<rows>] [--quit <text>] -- <command> [args...]
  *
- * Each `--line` is typed, then Enter is pressed; the script waits for the output to go quiet
- * after every step. `--quit` is typed last (after the capture) to end the program.
+ * Steps: `start`, then each `--line` (typed, then Enter), then `--resize` if given, then
+ * `--quit` (typed, then Enter) with a last capture once the command has exited. The script
+ * waits for the output to go quiet after every step.
  */
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
+import { render, type Segment } from "./xterm-render.ts";
 
 const QUIET_MS = 400;
+/** Startup prints a shell line well before the program's first frame. */
+const STARTUP_QUIET_MS = 2_000;
 const STEP_TIMEOUT_MS = 10_000;
 const EXIT_TIMEOUT_MS = 5_000;
-const PADDING_PX = 12;
+
+interface Size {
+  readonly cols: number;
+  readonly rows: number;
+}
 
 interface Options {
   readonly out: string;
-  readonly cols: number;
-  readonly rows: number;
+  readonly size: Size;
   readonly lines: readonly string[];
+  readonly resize: Size | undefined;
   readonly quit: string | undefined;
   readonly command: readonly string[];
+}
+
+function parseSize(text: string): Size {
+  const match = /^(\d+)x(\d+)$/.exec(text);
+  if (match === null) throw new Error(`--resize takes <cols>x<rows>, got ${text}`);
+  return { cols: Number(match[1]), rows: Number(match[2]) };
 }
 
 function parseOptions(argv: readonly string[]): Options {
@@ -35,6 +49,7 @@ function parseOptions(argv: readonly string[]): Options {
       cols: { type: "string", default: "100" },
       rows: { type: "string", default: "32" },
       line: { type: "string", multiple: true, default: [] },
+      resize: { type: "string" },
       quit: { type: "string" },
     },
     allowPositionals: true,
@@ -44,34 +59,38 @@ function parseOptions(argv: readonly string[]): Options {
   }
   return {
     out: values.out,
-    cols: Number(values.cols),
-    rows: Number(values.rows),
+    size: { cols: Number(values.cols), rows: Number(values.rows) },
     lines: values.line,
+    resize: values.resize === undefined ? undefined : parseSize(values.resize),
     quit: values.quit,
     command: positionals,
   };
 }
 
-/** Collects PTY output and resolves `quiet()` once no bytes arrived for `QUIET_MS`. */
-function outputRecorder() {
-  const chunks: Uint8Array[] = [];
+/** Collects PTY output per terminal size and resolves `quiet()` once no bytes arrived for `QUIET_MS`. */
+function outputRecorder(initial: Size) {
+  const segments: { size: Size; chunks: Uint8Array[] }[] = [{ size: initial, chunks: [] }];
   let onData = () => {};
   return {
-    chunks,
     record(data: Uint8Array) {
-      chunks.push(data.slice());
+      segments.at(-1)?.chunks.push(data.slice());
       onData();
     },
-    quiet(): Promise<void> {
+    resized(size: Size) {
+      segments.push({ size, chunks: [] });
+    },
+    snapshot: (): readonly Segment[] =>
+      segments.map(({ size, chunks }) => ({ ...size, bytes: Buffer.concat(chunks) })),
+    quiet(quietMs = QUIET_MS): Promise<void> {
       return new Promise((resolve, reject) => {
-        let timer = setTimeout(finish, QUIET_MS);
+        let timer = setTimeout(finish, quietMs);
         const deadline = setTimeout(() => {
           clearTimeout(timer);
           reject(new Error(`output did not settle within ${STEP_TIMEOUT_MS} ms`));
         }, STEP_TIMEOUT_MS);
         onData = () => {
           clearTimeout(timer);
-          timer = setTimeout(finish, QUIET_MS);
+          timer = setTimeout(finish, quietMs);
         };
         function finish() {
           clearTimeout(deadline);
@@ -83,102 +102,61 @@ function outputRecorder() {
   };
 }
 
-async function capture(options: Options): Promise<Uint8Array> {
-  const recorder = outputRecorder();
+const stepName = (index: number, label: string) =>
+  `${String(index).padStart(2, "0")}-${label.replace(/[/\s]+/g, "_").replace(/^_/, "")}`;
+
+async function save(out: string, name: string, segments: readonly Segment[]) {
+  const { png, text } = await render(segments);
+  await Bun.write(join(out, `${name}.png`), png);
+  await Bun.write(join(out, `${name}.txt`), `${text}\n`);
+  console.log(`wrote ${join(out, `${name}.png`)}`);
+}
+
+async function run(options: Options): Promise<void> {
+  const recorder = outputRecorder(options.size);
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => key !== "CI"));
   const proc = Bun.spawn([...options.command], {
     env: { ...env, TERM: "xterm-256color", COLORTERM: "truecolor" },
     terminal: {
-      cols: options.cols,
-      rows: options.rows,
+      cols: options.size.cols,
+      rows: options.size.rows,
       data: (_terminal, data) => recorder.record(data),
     },
   });
   const { terminal } = proc;
   if (terminal === undefined) throw new Error("the PTY was not created");
+  let step = 0;
+  const capture = async (label: string) =>
+    save(options.out, stepName(step++, label), recorder.snapshot());
   try {
-    await recorder.quiet();
+    await recorder.quiet(STARTUP_QUIET_MS);
+    await capture("start");
     for (const line of options.lines) {
       terminal.write(line);
       await recorder.quiet();
       terminal.write("\r");
       await recorder.quiet();
+      await capture(line);
     }
-    return Buffer.concat(recorder.chunks);
+    if (options.resize !== undefined) {
+      recorder.resized(options.resize);
+      terminal.resize(options.resize.cols, options.resize.rows);
+      await recorder.quiet();
+      await capture(`resize-${options.resize.cols}x${options.resize.rows}`);
+    }
+    if (options.quit !== undefined) {
+      terminal.write(`${options.quit}\r`);
+      await Promise.race([proc.exited, Bun.sleep(EXIT_TIMEOUT_MS)]);
+      await recorder.quiet();
+      await capture(`exit`);
+    }
   } finally {
-    if (options.quit !== undefined) terminal.write(`${options.quit}\r`);
     const exited = await Promise.race([proc.exited, Bun.sleep(EXIT_TIMEOUT_MS).then(() => null)]);
     if (exited === null) proc.kill("SIGKILL");
     terminal.close();
   }
 }
 
-function page(cols: number, rows: number): string {
-  return `<!doctype html><html><head><meta charset="utf-8">
-<link rel="stylesheet" href="/xterm.css"><script src="/xterm.js"></script>
-<style>html,body{margin:0;background:#1e1e1e}#t{display:inline-block;padding:${PADDING_PX}px}</style>
-</head><body><div id="t"></div><script>
-window.term = new Terminal({ cols: ${cols}, rows: ${rows}, fontSize: 14, allowProposedApi: true,
-  fontFamily: 'Menlo, "Apple SD Gothic Neo", monospace', theme: { background: "#1e1e1e" } });
-term.open(document.getElementById("t"));
-</script></body></html>`;
-}
-
-interface Rendered {
-  readonly png: Blob;
-  readonly text: string;
-}
-
-async function render(bytes: Uint8Array, cols: number, rows: number): Promise<Rendered> {
-  const html = page(cols, rows);
-  const server = Bun.serve({
-    port: 0,
-    hostname: "127.0.0.1",
-    routes: {
-      "/": new Response(html, { headers: { "content-type": "text/html; charset=utf-8" } }),
-      "/xterm.js": new Response(
-        Bun.file(Bun.resolveSync("@xterm/xterm/lib/xterm.js", import.meta.dir)),
-      ),
-      "/xterm.css": new Response(
-        Bun.file(Bun.resolveSync("@xterm/xterm/css/xterm.css", import.meta.dir)),
-      ),
-    },
-  });
-  const load = async (view: Bun.WebView) => {
-    await view.navigate(server.url.href);
-    await view.evaluate(
-      `document.fonts.ready.then(() => new Promise((done) => term.write(Uint8Array.fromBase64(${JSON.stringify(
-        Buffer.from(bytes).toString("base64"),
-      )}), done)))
-        .then(() => new Promise((painted) => requestAnimationFrame(() => requestAnimationFrame(painted))))`,
-    );
-  };
-  try {
-    const size = await (async () => {
-      await using probe = new Bun.WebView({ width: 2000, height: 1400 });
-      await load(probe);
-      return await probe.evaluate<{ width: number; height: number }>(
-        `(() => { const r = document.getElementById("t").getBoundingClientRect();
-          return { width: Math.ceil(r.width), height: Math.ceil(r.height) }; })()`,
-      );
-    })();
-    await using view = new Bun.WebView(size);
-    await load(view);
-    const text = await view.evaluate<string>(
-      `(() => { const b = term.buffer.active; const out = [];
-        for (let i = 0; i < b.length; i++) out.push(b.getLine(i)?.translateToString(true) ?? "");
-        return out.join("\\n").trimEnd(); })()`,
-    );
-    return { png: await view.screenshot(), text };
-  } finally {
-    await server.stop(true);
-  }
-}
-
 const options = parseOptions(Bun.argv.slice(2));
-const bytes = await capture(options);
-const { png, text } = await render(bytes, options.cols, options.rows);
 await mkdir(options.out, { recursive: true });
-await Bun.write(join(options.out, "terminal.png"), png);
-await Bun.write(join(options.out, "terminal.txt"), `${text}\n`);
-console.log(`wrote ${join(options.out, "terminal.png")} and terminal.txt`);
+await run(options);
