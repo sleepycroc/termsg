@@ -26,6 +26,9 @@ interface Size {
   readonly rows: number;
 }
 
+const USAGE = `usage: bun scripts/qa/terminal-capture.ts --out <dir> [--cols 100] [--rows 32]
+  [--line <text>]... [--resize <cols>x<rows>] [--quit <text>] -- <command> [args...]`;
+
 interface Options {
   readonly out: string;
   readonly size: Size;
@@ -35,16 +38,31 @@ interface Options {
   readonly command: readonly string[];
 }
 
-function parseSize(text: string): Size {
+type Parsed =
+  | { readonly kind: "run"; readonly options: Options }
+  | { readonly kind: "help" }
+  | { readonly kind: "invalid"; readonly problem: string };
+
+function parseSize(text: string): Size | undefined {
   const match = /^(\d+)x(\d+)$/.exec(text);
-  if (match === null) throw new Error(`--resize takes <cols>x<rows>, got ${text}`);
-  return { cols: Number(match[1]), rows: Number(match[2]) };
+  return match === null ? undefined : { cols: Number(match[1]), rows: Number(match[2]) };
 }
 
-function parseOptions(argv: readonly string[]): Options {
-  const { values, positionals } = parseArgs({
+/** `parseArgs` reports an unknown or malformed flag as a `TypeError` with an `ERR_PARSE_ARGS_*` code. */
+function isArgsError(error: unknown): error is TypeError {
+  return (
+    error instanceof TypeError &&
+    "code" in error &&
+    typeof error.code === "string" &&
+    error.code.startsWith("ERR_PARSE_ARGS_")
+  );
+}
+
+function readArgs(argv: readonly string[]) {
+  return parseArgs({
     args: [...argv],
     options: {
+      help: { type: "boolean", short: "h", default: false },
       out: { type: "string" },
       cols: { type: "string", default: "100" },
       rows: { type: "string", default: "32" },
@@ -54,16 +72,35 @@ function parseOptions(argv: readonly string[]): Options {
     },
     allowPositionals: true,
   });
+}
+
+function parseOptions(argv: readonly string[]): Parsed {
+  let args: ReturnType<typeof readArgs>;
+  try {
+    args = readArgs(argv);
+  } catch (error) {
+    if (isArgsError(error)) return { kind: "invalid", problem: error.message };
+    throw error;
+  }
+  const { values, positionals } = args;
+  if (values.help) return { kind: "help" };
   if (values.out === undefined || positionals.length === 0) {
-    throw new Error("usage: terminal-capture.ts --out <dir> [--line <text>]... -- <command...>");
+    return { kind: "invalid", problem: "--out and a command after -- are required" };
+  }
+  const resize = values.resize === undefined ? undefined : parseSize(values.resize);
+  if (values.resize !== undefined && resize === undefined) {
+    return { kind: "invalid", problem: `--resize takes <cols>x<rows>, got ${values.resize}` };
   }
   return {
-    out: values.out,
-    size: { cols: Number(values.cols), rows: Number(values.rows) },
-    lines: values.line,
-    resize: values.resize === undefined ? undefined : parseSize(values.resize),
-    quit: values.quit,
-    command: positionals,
+    kind: "run",
+    options: {
+      out: values.out,
+      size: { cols: Number(values.cols), rows: Number(values.rows) },
+      lines: values.line,
+      resize,
+      quit: values.quit,
+      command: positionals,
+    },
   };
 }
 
@@ -157,6 +194,19 @@ async function run(options: Options): Promise<void> {
   }
 }
 
-const options = parseOptions(Bun.argv.slice(2));
-await mkdir(options.out, { recursive: true });
-await run(options);
+const parsed = parseOptions(Bun.argv.slice(2));
+switch (parsed.kind) {
+  case "help":
+    console.log(USAGE);
+    break;
+  case "invalid":
+    console.error(`terminal-capture: ${parsed.problem}\n${USAGE}`);
+    process.exitCode = 2;
+    break;
+  case "run":
+    await mkdir(parsed.options.out, { recursive: true });
+    await run(parsed.options);
+    break;
+  default:
+    parsed satisfies never;
+}
