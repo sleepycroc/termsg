@@ -1,4 +1,4 @@
-import { SERVICES, serviceCommands } from "./services.ts";
+import { SERVICES, serviceCommands, serviceNames } from "./services.ts";
 import type { ServiceId } from "./types.ts";
 
 export type Command =
@@ -22,7 +22,8 @@ export type ParsedInput =
 const FIXED = ["search", "back", "home", "help", "quit"] as const;
 type Fixed = (typeof FIXED)[number];
 
-const FIXED_WORDS: Readonly<Record<Fixed, readonly string[]>> = {
+/** Korean word first; it is the form a command hint suggests. */
+const FIXED_WORDS: Readonly<Record<Fixed, readonly [ko: string, en: string]>> = {
   search: ["검색", "search"],
   back: ["뒤로", "back"],
   home: ["홈", "home"],
@@ -75,6 +76,15 @@ export function parseInput(line: string): ParsedInput {
   return word === undefined
     ? { kind: "invalid", problem: { kind: "unknownCommand", command: name } }
     : toCommand(word, arg);
+}
+
+/** The slash form of plain text whose first word is a command word: `KAKAO x` -> `/카톡 x`. */
+export function commandHint(text: string): string | undefined {
+  const [first = "", ...rest] = text.trim().split(/\s+/);
+  const word = WORDS.get(first.toLowerCase());
+  if (word === undefined) return undefined;
+  const ko = word.kind === "service" ? serviceNames(word.service).ko : FIXED_WORDS[word.kind][0];
+  return [`/${ko}`, ...rest].join(" ");
 }
 
 export interface HelpEntry {
