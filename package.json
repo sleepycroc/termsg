@@ -17,8 +17,14 @@
     "test": "bun test",
     "check": "bun run lint && bun run fmt:check && bun run typecheck && bun run test"
   },
+  "dependencies": {
+    "ink": "8.0.0",
+    "react": "19.3.1"
+  },
   "devDependencies": {
     "@types/bun": "1.4.5",
+    "@types/react": "19.3.4",
+    "@xterm/xterm": "6.0.0",
     "oxfmt": "0.74.0",
     "oxlint": "1.89.0",
     "oxlint-tsgolint": "7.0.2005",
