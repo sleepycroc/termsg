@@ -1,5 +1,6 @@
 import type { AdapterErrorKind } from "./errors.ts";
 import type { HelpEntry } from "./input.ts";
+import type { ReadMarks } from "./read-marks.ts";
 import type { AdapterEvent, Chat, ChatId, Message, MessageId, ServiceId } from "./types.ts";
 
 export const MESSAGE_PAGE_SIZE = 50;
@@ -27,6 +28,8 @@ export interface NavigatorState {
   readonly candidates: readonly Chat[];
   /** Messages already printed in the open chat, so a send echo is not printed twice. */
   readonly seen: readonly MessageId[];
+  /** Unread messages the owner already read here; kept across screens. */
+  readonly read: ReadMarks;
 }
 
 export interface ServiceFailure {
