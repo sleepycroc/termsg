@@ -86,9 +86,10 @@ export function createSession(adapters: AdapterMap): Session {
     } catch (error) {
       if (error instanceof AdapterError) {
         dispatch({ kind: "incoming", service, event: { type: "error", error } });
-        return [];
+      } else {
+        publish([unexpected(error)]);
       }
-      throw error;
+      return [];
     }
   });
 
