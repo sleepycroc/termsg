@@ -1,0 +1,27 @@
+{
+  "name": "termsg",
+  "version": "0.1.0",
+  "description": "Every messenger in one terminal UI.",
+  "license": "MIT",
+  "bin": {
+    "termsg": "src/main.ts"
+  },
+  "type": "module",
+  "scripts": {
+    "start": "bun src/main.ts",
+    "lint": "oxlint --type-aware --deny-warnings",
+    "fmt": "oxfmt",
+    "fmt:check": "oxfmt --check",
+    "typecheck": "tsc --noEmit",
+    "test": "bun test",
+    "check": "bun run lint && bun run fmt:check && bun run typecheck && bun run test"
+  },
+  "devDependencies": {
+    "@types/bun": "1.4.5",
+    "oxfmt": "0.74.0",
+    "oxlint": "1.89.0",
+    "oxlint-tsgolint": "7.0.2005",
+    "typescript": "7.0.2"
+  },
+  "packageManager": "bun@1.4.2"
+}
