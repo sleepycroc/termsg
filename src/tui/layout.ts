@@ -1,24 +1,21 @@
 import type { CursorPosition, LineEditor } from "./line-editor.ts";
 import { cursorPosition } from "./line-editor.ts";
-import type { LineText } from "./lines.ts";
-import { fit, graphemes, wrapGraphemes, wrapText } from "./wrap.ts";
+import { fit, graphemes, wrapGraphemes } from "./wrap.ts";
 
-export const MIN_ROWS = 6;
-export const MIN_COLUMNS = 20;
 export const MAX_INPUT_ROWS = 5;
-/** The header and the status line. */
-const LINE_ROWS = 2;
-/** Border and one column of padding on each side of the input box. */
-const BOX_INSET = 2;
-const BOX_BORDER_ROWS = 2;
-const MIN_BODY_ROWS = 1;
 
 export interface TerminalSize {
   readonly columns: number;
   readonly rows: number;
 }
 
-/** One row of the input box: the part of the prompt on it, then the typed text. */
+/**
+ * Every live-region line and every user-block line is one column narrower than the terminal,
+ * so nothing is written into the last column, where the terminal would hold a pending wrap.
+ */
+export const lineWidth = (columns: number): number => Math.max(columns - 1, 1);
+
+/** One row of the editor: the part of the prompt on it, then the typed text. */
 export interface InputRow {
   readonly prompt: string;
   readonly text: string;
@@ -28,6 +25,8 @@ export interface InputLayout {
   readonly rows: readonly InputRow[];
   /** Edit point relative to the first shown row. */
   readonly cursor: CursorPosition;
+  readonly above: number;
+  readonly below: number;
 }
 
 /**
@@ -38,7 +37,7 @@ export function inputLayout(
   prompt: string,
   editor: LineEditor,
   width: number,
-  maxRows: number,
+  maxRows = MAX_INPUT_ROWS,
 ): InputLayout {
   const promptLength = graphemes(prompt).length;
   const { rows } = wrapGraphemes([...graphemes(`${prompt} `), ...editor.chars], width);
@@ -58,53 +57,42 @@ export function inputLayout(
       text: row.slice(promptChars).join(""),
     };
   });
-  return { rows: shownRows, cursor: { x: cursor.x, y: cursor.y - first } };
-}
-
-export type FrameLayout =
-  | { readonly kind: "tooSmall" }
-  | {
-      readonly kind: "full";
-      readonly bodyHeight: number;
-      readonly bodyWidth: number;
-      readonly input: InputLayout;
-      /** The real cursor in the full-height frame, inside the input box. */
-      readonly cursor: CursorPosition;
-    };
-
-export function frameLayout(size: TerminalSize, prompt: string, editor: LineEditor): FrameLayout {
-  if (size.rows < MIN_ROWS || size.columns < MIN_COLUMNS) return { kind: "tooSmall" };
-  const maxInputRows = Math.min(
-    MAX_INPUT_ROWS,
-    size.rows - LINE_ROWS - MIN_BODY_ROWS - BOX_BORDER_ROWS,
-  );
-  const input = inputLayout(prompt, editor, size.columns - 2 * BOX_INSET, maxInputRows);
-  const boxHeight = input.rows.length + BOX_BORDER_ROWS;
-  const boxTop = size.rows - boxHeight;
   return {
-    kind: "full",
-    bodyHeight: size.rows - LINE_ROWS - boxHeight,
-    bodyWidth: size.columns,
-    input,
-    cursor: { x: BOX_INSET + input.cursor.x, y: boxTop + 1 + input.cursor.y },
+    rows: shownRows,
+    cursor: { x: cursor.x, y: cursor.y - first },
+    above: first,
+    below: total - first - shown,
   };
 }
 
-/** Pads `rows` above up to `height`, so the last row sits right above the status line. */
-export function anchoredBottom(rows: readonly LineText[], height: number): readonly LineText[] {
-  const blank: LineText = { tone: "plain", text: "" };
-  return [...Array.from({ length: Math.max(0, height - rows.length) }, () => blank), ...rows];
+function rule(labels: readonly string[], width: number): string {
+  if (labels.length === 0) return "─".repeat(width);
+  const head = fit(`─── ${labels.join(" ─── ")} `, width);
+  return head + "─".repeat(Math.max(0, width - Bun.stringWidth(head)));
 }
 
-export function bodyRows(lines: readonly LineText[], width: number): readonly LineText[] {
-  return lines.flatMap((line) => wrapText(line.text, width).map((text) => ({ ...line, text })));
+const more = (arrow: "↑" | "↓", count: number): readonly string[] =>
+  count > 0 ? [`${arrow} ${count} more`] : [];
+
+export function topBorder(width: number, status: string | undefined, above: number): string {
+  return rule([...(status === undefined ? [] : [status]), ...more("↑", above)], width);
 }
 
-/** Every part on one line; when they do not fit, the first one and how many more there are. */
-export function statusLine(parts: readonly string[], width: number): string {
-  const joined = parts.join(" · ");
-  const [first = "", ...rest] = parts;
-  if (Bun.stringWidth(joined) <= width || rest.length === 0) return fit(joined, width);
-  const more = ` 외 ${rest.length}건`;
-  return `${fit(first, Math.max(width - Bun.stringWidth(more), 1))}${more}`;
+export function bottomBorder(width: number, below: number): string {
+  return rule(more("↓", below), width);
+}
+
+export interface FooterInfo {
+  readonly location: string;
+  readonly services: readonly string[];
+  readonly unread: number;
+  readonly version: string;
+}
+
+export function footerLines(info: FooterInfo, width: number): readonly [string, string] {
+  const first = fit(`${info.location} • ${info.services.join(" · ")}`, width);
+  const left = `안 읽음 ${info.unread}`;
+  const gap = width - Bun.stringWidth(left) - Bun.stringWidth(info.version);
+  const second = gap >= 1 ? left + " ".repeat(gap) + info.version : fit(left, width);
+  return [first, second];
 }

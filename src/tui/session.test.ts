@@ -4,7 +4,6 @@ import type { AdapterMap } from "../core/effects.ts";
 import { AdapterError } from "../core/errors.ts";
 import { chatId, messageId, type AdapterEvent, type ServiceId } from "../core/types.ts";
 import { createDemoAdapters } from "../services/demo/adapter.ts";
-import { bodyLines } from "./lines.ts";
 import { createSession, type Session, type Snapshot } from "./session.ts";
 
 const WAIT_MS = 2_000;
@@ -37,14 +36,15 @@ function until(session: Session, predicate: (s: Snapshot) => boolean, what: stri
   });
 }
 
-const texts = (s: Snapshot) => [
-  ...bodyLines(s.screen).map((line) => line.text),
-  ...s.screen.status,
-];
+const texts = (s: Snapshot) =>
+  s.entries.flatMap((entry) => {
+    if (entry.kind === "output") return entry.lines.map((line) => line.text);
+    return entry.kind === "user" ? [`USER ${entry.text}`] : [];
+  });
 const hasLine = (text: string) => (s: Snapshot) => texts(s).includes(text);
 
 describe("createSession", () => {
-  test("two failing adapters both reach the status line and the others still load", async () => {
+  test("two failing adapters both print their error and the others still load", async () => {
     const adapters = new Map(
       demoWith("slack", {
         listChats: () => Promise.reject(new AdapterError("network", "offline")),
@@ -58,7 +58,7 @@ describe("createSession", () => {
     });
     const session = createSession(adapters);
     const home = await until(session, hasLine("[슬랙] network: offline"), "the slack error");
-    expect(home.screen.status).toEqual(["[슬랙] network: offline", "[메일] auth: expired"]);
+    expect(texts(home)).toContain("[메일] auth: expired");
     expect(texts(home)).toContain("1. [카톡] 엄마 (2) · 밥 먹었니");
 
     session.submit("/카톡");
@@ -163,6 +163,49 @@ describe("createSession", () => {
     expect(session.snapshot().busy).toBe("sending");
     release.resolve();
     await until(session, (s) => s.busy === "idle", "the send to settle");
+    await session.close();
+  });
+
+  test("a send prints only its user block, even when the service echoes it first", async () => {
+    const session = createSession(createDemoAdapters(() => new Date(0)));
+    await until(session, hasLine("1. [카톡] 엄마 (2) · 밥 먹었니"), "the home timeline");
+    session.submit("엄마");
+    await until(session, (s) => s.busy === "idle", "the chat to load");
+    session.submit("안녕");
+    const sent = await until(session, (s) => s.busy === "idle", "the send to settle");
+    const lines = texts(sent);
+    expect(lines.slice(lines.indexOf("USER 안녕"))).toEqual(["USER 안녕"]);
+    await session.close();
+  });
+
+  test("the owner's message from another device appends as a message line", async () => {
+    const listeners: ((event: AdapterEvent) => void)[] = [];
+    const session = createSession(
+      demoWith("kakao", {
+        subscribe: (listener) => {
+          listeners.push(listener);
+          return () => {};
+        },
+      }),
+    );
+    await until(session, hasLine("1. [카톡] 엄마 (2) · 밥 먹었니"), "the home timeline");
+    session.submit("엄마");
+    await until(session, (s) => s.busy === "idle", "the chat to load");
+    for (const listener of listeners) {
+      listener({
+        type: "message",
+        message: {
+          service: "kakao",
+          chatId: chatId("kakao-1"),
+          id: messageId("kakao-1-phone"),
+          sender: "나",
+          fromMe: true,
+          text: "폰에서 보냄",
+          sentAt: new Date(0),
+        },
+      });
+    }
+    await until(session, (s) => texts(s).some((t) => t.endsWith("  폰에서 보냄")), "the message");
     await session.close();
   });
 

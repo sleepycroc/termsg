@@ -1,8 +1,9 @@
-import { render, type RenderOptions } from "ink";
+import { render, type Instance, type RenderOptions } from "ink";
 import { constants } from "node:os";
-import type { ReactNode } from "react";
+import { Component, useMemo, useSyncExternalStore, type ReactNode } from "react";
 import type { AdapterMap } from "../core/effects.ts";
 import { App } from "./App.tsx";
+import { RegularContext } from "./regular-context.ts";
 import { createSession, type Session } from "./session.ts";
 
 export type TuiStreams = Pick<
@@ -18,43 +19,157 @@ export type TuiStreams = Pick<
 const isTerminal = (stream: NodeJS.WritableStream): boolean =>
   "isTTY" in stream && stream.isTTY === true;
 
+const columnsOf = (stream: NodeJS.WritableStream): number | undefined =>
+  "columns" in stream && typeof stream.columns === "number" ? stream.columns : undefined;
+
 /** How long closing the adapters may take once the screen is gone; a stuck one is left behind. */
 const CLOSE_TIMEOUT_MS = 2_000;
 
 const CLOSING_SIGNALS = ["SIGTERM", "SIGHUP"] as const;
 type ClosingSignal = (typeof CLOSING_SIGNALS)[number];
 
+const BEGIN_SYNC = "\u001b[?2026h";
+const END_SYNC = "\u001b[?2026l";
+export const CLEAR_ALL = "\u001b[2J\u001b[H\u001b[3J";
+
+interface RunState {
+  readonly epoch: number;
+  readonly closing: boolean;
+}
+
+function runStore() {
+  let state: RunState = { epoch: 0, closing: false };
+  const listeners = new Set<() => void>();
+  const set = (next: RunState) => {
+    state = next;
+    for (const listener of listeners) listener();
+  };
+  return {
+    get: () => state,
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    redraw: () => set({ ...state, epoch: state.epoch + 1 }),
+    close: () => set({ ...state, closing: true }),
+  };
+}
+
+type RunStore = ReturnType<typeof runStore>;
+
+interface BoundaryProps {
+  readonly onError: (error: Error) => void;
+  readonly children: ReactNode;
+}
+
+class Boundary extends Component<BoundaryProps, { failed: boolean }> {
+  override state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  override componentDidCatch(error: Error) {
+    this.props.onError(error);
+  }
+  override render() {
+    return this.state.failed ? null : this.props.children;
+  }
+}
+
+interface RootProps extends BoundaryProps {
+  readonly store: RunStore;
+  readonly close: () => void;
+}
+
+function Root({ store, close, onError, children }: RootProps) {
+  const { epoch, closing } = useSyncExternalStore(store.subscribe, store.get);
+  const controls = useMemo(() => ({ epoch, close }), [epoch, close]);
+  if (closing) return null;
+  return (
+    <Boundary onError={onError}>
+      <RegularContext value={controls}>{children}</RegularContext>
+    </Boundary>
+  );
+}
+
 /**
- * Renders `node` full screen in the terminal's alternate screen until it exits. A closing
- * signal, an uncaught exception or an unhandled rejection unmounts Ink first, which restores
- * the primary screen, the cursor and cooked mode; the error then rejects the returned promise.
+ * Renders `node` on the main screen: the terminal keeps the scrollback, `<Static>` output stays
+ * where it was printed and only the live frame is redrawn. A width change clears the screen and
+ * the scrollback once per tick and prints the transcript again at the new width.
+ *
+ * Every exit (`close`, a closing signal, a render error, an uncaught exception or an unhandled
+ * rejection) first renders an empty live region and waits for it to reach the terminal, then
+ * unmounts, so the scrollback ends with the transcript; an error then rejects the promise.
  * Resolves to the process exit status: 0, or 128 + the signal number after a closing signal.
  */
-export async function runFullScreen(node: ReactNode, streams: TuiStreams = {}): Promise<number> {
-  const app = render(node, {
-    ...streams,
-    interactive: streams.interactive ?? isTerminal(streams.stdout ?? process.stdout),
-    exitOnCtrlC: false,
-    alternateScreen: true,
-    incrementalRendering: true,
-  });
-  // `Instance.unmount` drops its argument, so the failure is kept here and rethrown.
+export async function runRegular(node: ReactNode, streams: TuiStreams = {}): Promise<number> {
+  const stdout = streams.stdout ?? process.stdout;
+  const store = runStore();
   let failure: Error | undefined;
   let signalled: ClosingSignal | undefined;
-  const stop = (signal: ClosingSignal) => {
-    signalled ??= signal;
-    app.unmount();
+  let closing: Promise<void> | undefined;
+  // An error in the first commit closes from inside `render`, before it has returned.
+  const mounted = Promise.withResolvers<Instance>();
+  const close = () => {
+    closing ??= (async () => {
+      const instance = await mounted.promise;
+      store.close();
+      await instance.waitUntilRenderFlush();
+      instance.unmount();
+    })();
   };
   const fail = (error: unknown) => {
     failure ??= error instanceof Error ? error : new Error(String(error));
-    app.unmount();
+    close();
   };
+  const stop = (signal: ClosingSignal) => {
+    signalled ??= signal;
+    close();
+  };
+  const app = render(
+    <Root store={store} close={close} onError={fail}>
+      {node}
+    </Root>,
+    {
+      ...streams,
+      interactive: streams.interactive ?? isTerminal(stdout),
+      exitOnCtrlC: false,
+      incrementalRendering: true,
+    },
+  );
+  mounted.resolve(app);
+
+  // Ink's own resize handler runs first and redraws the live frame; this one, registered after
+  // it, only marks a width change, and one step per tick does the full redraw.
+  let columns = columnsOf(stdout);
+  let redrawPending = false;
+  const redraw = async () => {
+    redrawPending = false;
+    if (closing !== undefined) return;
+    stdout.write(BEGIN_SYNC);
+    app.clear();
+    stdout.write(CLEAR_ALL);
+    store.redraw();
+    await app.waitUntilRenderFlush();
+    stdout.write(END_SYNC);
+  };
+  const resized = () => {
+    if (columnsOf(stdout) === columns) return;
+    columns = columnsOf(stdout);
+    if (redrawPending) return;
+    redrawPending = true;
+    setImmediate(() => void redraw());
+  };
+
+  stdout.on("resize", resized);
   for (const signal of CLOSING_SIGNALS) process.on(signal, stop);
   process.on("uncaughtException", fail);
   process.on("unhandledRejection", fail);
   try {
     await app.waitUntilExit();
   } finally {
+    stdout.off("resize", resized);
     for (const signal of CLOSING_SIGNALS) process.off(signal, stop);
     process.off("uncaughtException", fail);
     process.off("unhandledRejection", fail);
@@ -75,15 +190,24 @@ async function closeWithin(session: Session, ms: number): Promise<void> {
   }
 }
 
+export interface TuiOptions {
+  readonly demo: boolean;
+}
+
 /**
  * Runs the terminal UI on `adapters` until the user quits or a closing signal arrives, then
  * closes every adapter, waiting at most `CLOSE_TIMEOUT_MS`. Resolves to the exit status
- * `runFullScreen` reports.
+ * `runRegular` reports.
  */
-export async function startTui(adapters: AdapterMap, streams: TuiStreams = {}): Promise<number> {
+export async function startTui(
+  adapters: AdapterMap,
+  streams: TuiStreams = {},
+  options: TuiOptions = { demo: false },
+): Promise<number> {
   const session = createSession(adapters);
+  const info = { services: [...adapters.keys()], demo: options.demo };
   try {
-    return await runFullScreen(<App session={session} />, streams);
+    return await runRegular(<App session={session} info={info} />, streams);
   } finally {
     await closeWithin(session, CLOSE_TIMEOUT_MS);
   }

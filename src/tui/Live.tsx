@@ -1,0 +1,40 @@
+import { Box, Text } from "ink";
+import { bottomBorder, topBorder, type InputLayout } from "./layout.ts";
+import { COLORS } from "./theme.ts";
+
+export interface LiveProps {
+  readonly width: number;
+  readonly input: InputLayout;
+  readonly status: string | undefined;
+  readonly footer: readonly [string, string];
+}
+
+/** Rows of the live region above the first editor row: one blank line and the top border. */
+export const ROWS_ABOVE_INPUT = 2;
+
+/** Ink drops an empty `<Text>` from the layout, so a blank row holds a space. */
+const shown = (text: string): string => (text === "" ? " " : text);
+
+export function Live({ width, input, status, footer }: LiveProps) {
+  return (
+    <Box flexDirection="column" width={width} marginTop={ROWS_ABOVE_INPUT - 1}>
+      <Text color={COLORS.border} wrap="truncate">
+        {topBorder(width, status, input.above)}
+      </Text>
+      {input.rows.map((row, index) => (
+        <Text key={index} color={COLORS.text} wrap="truncate">
+          <Text bold>{row.prompt}</Text>
+          {shown(row.text)}
+        </Text>
+      ))}
+      <Text color={COLORS.border} wrap="truncate">
+        {bottomBorder(width, input.below)}
+      </Text>
+      {footer.map((line, index) => (
+        <Text key={index} color={COLORS.dim} wrap="truncate">
+          {shown(line)}
+        </Text>
+      ))}
+    </Box>
+  );
+}

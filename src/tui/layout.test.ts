@@ -1,59 +1,46 @@
 import { describe, expect, test } from "bun:test";
-import { bodyRows, frameLayout, inputLayout, MAX_INPUT_ROWS, statusLine } from "./layout.ts";
+import { bottomBorder, footerLines, inputLayout, topBorder } from "./layout.ts";
 import { emptyEditor, insert, moveTo } from "./line-editor.ts";
 
 const SYLLABLES = "가나다라마바사아자차카타파하";
 const korean = (count: number) =>
   Array.from({ length: count }, (_, index) => SYLLABLES[index % SYLLABLES.length]).join("");
 
-describe("frameLayout", () => {
-  test("an empty line keeps a one-row box on the last three rows with the cursor after the prompt", () => {
-    expect(frameLayout({ columns: 80, rows: 24 }, ">", emptyEditor)).toEqual({
-      kind: "full",
-      bodyHeight: 19,
-      bodyWidth: 80,
-      input: { rows: [{ prompt: ">", text: " " }], cursor: { x: 2, y: 0 } },
-      cursor: { x: 4, y: 22 },
+describe("inputLayout", () => {
+  test("an empty line is one row with the cursor after the prompt and its space", () => {
+    expect(inputLayout(">", emptyEditor, 79)).toEqual({
+      rows: [{ prompt: ">", text: " " }],
+      cursor: { x: 2, y: 0 },
+      above: 0,
+      below: 0,
     });
   });
 
-  test("wrapped Korean input grows the box upward and puts the cursor at the edit point", () => {
-    const editor = insert(emptyEditor, korean(20));
-    const layout = frameLayout({ columns: 40, rows: 12 }, ">", editor);
-    if (layout.kind !== "full") throw new Error("expected the full layout");
-    expect(layout.input.rows).toEqual([
-      { prompt: ">", text: ` ${korean(17)}` },
-      { prompt: "", text: korean(20).slice(17) },
+  test("wraps Korean by display width and puts the cursor at the edit point", () => {
+    const layout = inputLayout(">", insert(emptyEditor, korean(20)), 39);
+    expect(layout.rows).toEqual([
+      { prompt: ">", text: ` ${korean(18)}` },
+      { prompt: "", text: korean(20).slice(18) },
     ]);
-    expect(layout.bodyHeight).toBe(6);
-    expect(layout.cursor).toEqual({ x: 8, y: 10 });
+    expect(layout.cursor).toEqual({ x: 4, y: 1 });
   });
 
-  test("input taller than the box shows the rows holding the cursor", () => {
+  test("past five rows it shows the rows holding the cursor and counts the hidden ones", () => {
     const long = insert(emptyEditor, korean(200));
-    const atEnd = frameLayout({ columns: 40, rows: 24 }, ">", long);
-    const atStart = frameLayout({ columns: 40, rows: 24 }, ">", moveTo(long, 0));
-    if (atEnd.kind !== "full" || atStart.kind !== "full") throw new Error("expected full layouts");
-    expect(atEnd.input.rows).toHaveLength(MAX_INPUT_ROWS);
-    expect(atEnd.cursor.y).toBe(22);
-    expect(atStart.input.rows[0]?.prompt).toBe(">");
-    expect(atStart.cursor).toEqual({ x: 4, y: 18 });
+    const atEnd = inputLayout(">", long, 39);
+    expect(atEnd.rows).toHaveLength(5);
+    expect({ above: atEnd.above, below: atEnd.below, y: atEnd.cursor.y }).toEqual({
+      above: 6,
+      below: 0,
+      y: 4,
+    });
+    const atStart = inputLayout(">", moveTo(long, 0), 39);
+    expect(atStart.rows[0]?.prompt).toBe(">");
+    expect({ above: atStart.above, below: atStart.below }).toEqual({ above: 0, below: 6 });
   });
 
-  test("below 6 rows or 20 columns the frame is too small", () => {
-    expect(frameLayout({ columns: 20, rows: 5 }, ">", emptyEditor).kind).toBe("tooSmall");
-    expect(frameLayout({ columns: 19, rows: 24 }, ">", emptyEditor).kind).toBe("tooSmall");
-  });
-
-  test("at the minimum size one body row remains", () => {
-    const layout = frameLayout({ columns: 20, rows: 6 }, ">", insert(emptyEditor, korean(30)));
-    expect(layout.kind === "full" && layout.bodyHeight).toBe(1);
-  });
-});
-
-describe("inputLayout", () => {
   test("a prompt wider than a row keeps its bold part on every row it spans", () => {
-    expect(inputLayout("[카톡] >", insert(emptyEditor, "안녕"), 4, 5).rows).toEqual([
+    expect(inputLayout("[카톡] >", insert(emptyEditor, "안녕"), 4).rows).toEqual([
       { prompt: "[카", text: "" },
       { prompt: "톡] ", text: "" },
       { prompt: ">", text: " 안" },
@@ -62,25 +49,42 @@ describe("inputLayout", () => {
   });
 });
 
-describe("bodyRows", () => {
-  test("wraps by display width so Korean never crosses the edge", () => {
-    expect(bodyRows([{ tone: "dim", text: "가나다라" }], 5)).toEqual([
-      { tone: "dim", text: "가나" },
-      { tone: "dim", text: "다라" },
-    ]);
+describe("borders", () => {
+  test("plain borders are a rule exactly as wide as asked", () => {
+    expect(topBorder(10, undefined, 0)).toBe("─".repeat(10));
+    expect(bottomBorder(10, 0)).toBe("─".repeat(10));
+  });
+
+  test("the top border carries the working status and the rows hidden above", () => {
+    expect(topBorder(40, "⠋ 불러오는 중…", 2)).toBe(
+      `─── ⠋ 불러오는 중… ─── ↑ 2 more ${"─".repeat(8)}`,
+    );
+    expect(bottomBorder(20, 3)).toBe(`─── ↓ 3 more ${"─".repeat(7)}`);
+  });
+
+  test("a label wider than the border is cut to its width", () => {
+    expect(Bun.stringWidth(topBorder(8, "⠋ 불러오는 중…", 0))).toBe(8);
   });
 });
 
-describe("statusLine", () => {
-  test("joins every part when they fit", () => {
-    expect(statusLine(["[슬랙] network: offline", "[메일] auth: expired"], 80)).toBe(
-      "[슬랙] network: offline · [메일] auth: expired",
-    );
+describe("footerLines", () => {
+  const info = {
+    location: "카톡 › 엄마",
+    services: ["카톡", "슬랙"],
+    unread: 7,
+    version: "termsg 0.1.0 demo",
+  };
+
+  test("puts the location and services first, then unread left and the version right", () => {
+    expect(footerLines(info, 40)).toEqual([
+      "카톡 › 엄마 • 카톡 · 슬랙",
+      `안 읽음 7${" ".repeat(40 - 9 - 17)}termsg 0.1.0 demo`,
+    ]);
   });
 
-  test("summarizes the rest as a count when they do not fit", () => {
-    expect(statusLine(["[카톡] 엄마: 밥 먹었니", "[디코] 게임방: 11시"], 24)).toBe(
-      "[카톡] 엄마: 밥 … 외 1건",
-    );
+  test("both lines are cut to the width", () => {
+    const [first, second] = footerLines(info, 12);
+    expect(Bun.stringWidth(first)).toBeLessThanOrEqual(12);
+    expect(second).toBe("안 읽음 7");
   });
 });

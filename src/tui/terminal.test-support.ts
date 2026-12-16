@@ -1,4 +1,4 @@
-import { EventEmitter } from "node:events";
+export { FORCED_COLOR_LEVEL } from "./truecolor.test-support.ts";
 import { PassThrough, Writable } from "node:stream";
 import type { Adapter } from "../core/adapter.ts";
 import type { AdapterMap } from "../core/effects.ts";
@@ -6,9 +6,8 @@ import { SERVICE_IDS, type AdapterEvent, type ServiceId } from "../core/types.ts
 import { createDemoAdapter } from "../services/demo/adapter.ts";
 import type { SeedChat } from "../services/demo/data.ts";
 import type { TerminalSize } from "./layout.ts";
-import { startTui } from "./start.tsx";
-
-const WAIT_MS = 2_000;
+import { startTui, type TuiOptions, type TuiStreams } from "./start.tsx";
+import { xtermMirror, type XtermMirror } from "./xterm-mirror.test-support.ts";
 
 export const KEYS = {
   enter: "\r",
@@ -19,8 +18,6 @@ export const KEYS = {
   down: "\u001b[B",
   home: "\u001b[H",
   end: "\u001b[F",
-  pageUp: "\u001b[5~",
-  pageDown: "\u001b[6~",
   ctrlC: "\u0003",
 } as const;
 
@@ -39,73 +36,68 @@ export function fakeStdin() {
   return { stdin, rawModes };
 }
 
-/** Splits a full-height frame into the header, body, status line and input box rows. */
-export function regions(frame: string) {
-  const lines = frame.split("\n");
-  const boxTop = lines.findLastIndex((line) => line.startsWith("╭"));
-  return {
-    lines,
-    header: lines[0] ?? "",
-    body: lines.slice(1, boxTop - 1).map((line) => line.trimEnd()),
-    status: (lines[boxTop - 1] ?? "").trimEnd(),
-    input: lines.slice(boxTop + 1, -1).map((line) => line.slice(2, -2).trimEnd()),
-    last: lines.at(-1) ?? "",
-  };
-}
-
 /**
- * Runs `startTui` on a fake TTY of `size`. Ink runs in debug mode, so every frame written is
- * the whole screen.
+ * A fake interactive terminal of `size` whose output is mirrored into xterm.js. Ink runs its
+ * real interactive renderer (`debug: false`), so frames are erased and redrawn as for users.
  */
-export function runTui(adapters: AdapterMap, size: TerminalSize = { columns: 100, rows: 40 }) {
-  const frames = new EventEmitter();
-  let frame = "";
+export function fakeTerminal(size: TerminalSize) {
+  const screen = xtermMirror(size.columns, size.rows);
   const stdout = Object.assign(
     new Writable({
       write(chunk: Buffer | string, _encoding, done) {
-        const text = Bun.stripANSI(String(chunk));
-        if (text !== "") {
-          frame = text;
-          frames.emit("frame");
-        }
+        screen.write(String(chunk));
         done();
       },
     }),
     { columns: size.columns, rows: size.rows, isTTY: true },
   );
-  const { stdin } = fakeStdin();
-  const exited = startTui(adapters, { stdin, stdout, debug: true, interactive: true });
-
-  const waitFor = (predicate: (frame: string) => boolean, what: string) =>
-    new Promise<string>((resolve, reject) => {
-      const check = () => {
-        if (!predicate(frame)) return;
-        cleanup();
-        resolve(frame);
-      };
-      const timer = setTimeout(() => {
-        cleanup();
-        reject(new Error(`timed out waiting for ${what}; last frame:\n${frame}`));
-      }, WAIT_MS);
-      const cleanup = () => {
-        clearTimeout(timer);
-        frames.off("frame", check);
-      };
-      frames.on("frame", check);
-      check();
-    });
-
+  const stderr = new Writable({ write: (_chunk, _encoding, done) => done() });
+  const { stdin, rawModes } = fakeStdin();
+  const streams: TuiStreams = { stdin, stdout, stderr, debug: false, interactive: true };
   return {
-    exited,
-    waitFor,
-    screen: () => regions(frame),
-    inputLine: () => regions(frame).input.join(""),
+    streams,
+    screen,
+    rawModes,
     press: (keys: string) => stdin.write(keys),
-    submit: (text: string) => stdin.write(text + KEYS.enter),
     resize(columns: number, rows: number) {
+      screen.resize(columns, rows);
       Object.assign(stdout, { columns, rows });
       stdout.emit("resize");
     },
+  };
+}
+
+export function liveRegion(screen: XtermMirror) {
+  const content = screen.content();
+  const bottom = content.length - 3;
+  const top = content.findLastIndex((line, index) => index < bottom && line.startsWith("─"));
+  return {
+    top: content[top] ?? "",
+    input: content.slice(top + 1, bottom),
+    bottom: content[bottom] ?? "",
+    footer: content.slice(bottom + 1),
+    transcript: content.slice(0, Math.max(top - 1, 0)),
+  };
+}
+
+export function runTui(
+  adapters: AdapterMap,
+  size: TerminalSize = { columns: 100, rows: 40 },
+  options: TuiOptions = { demo: false },
+) {
+  const terminal = fakeTerminal(size);
+  const exited = startTui(adapters, terminal.streams, options);
+  return {
+    ...terminal,
+    exited,
+    waitFor: (predicate: (text: string) => boolean, what: string) =>
+      terminal.screen.waitFor(predicate, what),
+    live: () => liveRegion(terminal.screen),
+    inputLine: () =>
+      liveRegion(terminal.screen)
+        .input.map((line) => line.trimEnd())
+        .join(""),
+    submit: (text: string) => terminal.press(text + KEYS.enter),
   };
 }
 
