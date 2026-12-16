@@ -1,7 +1,5 @@
 import type { Key } from "ink";
 
-const LINE_STEP = 3;
-
 export interface Scroll {
   /** The `Screen.id` this scroll belongs to; another id starts a fresh scroll. */
   readonly screenId: number;
@@ -47,7 +45,5 @@ export function unseenItems(scroll: Scroll, items: number): number {
 export function scrollDelta(key: Key, height: number): number | undefined {
   if (key.pageUp) return -height;
   if (key.pageDown) return height;
-  if (key.upArrow) return -LINE_STEP;
-  if (key.downArrow) return LINE_STEP;
   return undefined;
 }
