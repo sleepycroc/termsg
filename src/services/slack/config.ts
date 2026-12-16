@@ -2,15 +2,33 @@ import type { Credentials } from "../../core/adapter.ts";
 import { AdapterError } from "../../core/errors.ts";
 import { SLACK_API_BASE_URL, type SlackApiOptions } from "./api.ts";
 
+const POLL_INTERVAL_MS = 5000;
+
+/** Runs `tick` repeatedly until the returned stop function runs. */
+export type PollTicker = (tick: () => Promise<void>) => () => void;
+
 export interface SlackOptions extends SlackApiOptions {
-  /** How often the open chat is polled when no app token enables Socket Mode. */
-  readonly pollIntervalMs: number;
+  /** Drives polling of the open chat when no app token enables Socket Mode. */
+  readonly pollTicker: PollTicker;
 }
+
+/** Ticks every 5 s and skips a tick while the previous one is still running. */
+const intervalPollTicker: PollTicker = (tick) => {
+  let busy = false;
+  const timer = setInterval(() => {
+    if (busy) return;
+    busy = true;
+    void tick().finally(() => {
+      busy = false;
+    });
+  }, POLL_INTERVAL_MS);
+  return () => clearInterval(timer);
+};
 
 export const DEFAULT_SLACK_OPTIONS: SlackOptions = {
   baseUrl: SLACK_API_BASE_URL,
   sleep: (ms) => Bun.sleep(ms),
-  pollIntervalMs: 5000,
+  pollTicker: intervalPollTicker,
 };
 
 export interface SlackTokens {

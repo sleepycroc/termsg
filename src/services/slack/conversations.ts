@@ -111,20 +111,31 @@ export interface HistoryWindow {
   readonly afterTs?: string;
 }
 
-/** Oldest first. */
+/**
+ * Oldest first. Slack pages newest first, so a window with `afterTs` follows
+ * `has_more` until every message after it is read; otherwise one page is read.
+ */
 export async function history(
   workspace: Workspace,
   chat: ChatId,
   window: HistoryWindow,
 ): Promise<Message[]> {
-  const body = await workspace.call("conversations.history", {
-    channel: chat,
-    limit: window.limit,
-    inclusive: false,
-    ...(window.beforeTs === undefined ? {} : { latest: window.beforeTs }),
-    ...(window.afterTs === undefined ? {} : { oldest: window.afterTs }),
-  });
-  const shown = parseMessages(body["messages"]).filter(isShownMessage);
+  const found: SlackMessage[] = [];
+  let cursor: string | undefined;
+  do {
+    const body = await workspace.call("conversations.history", {
+      channel: chat,
+      limit: window.limit,
+      inclusive: false,
+      ...(window.beforeTs === undefined ? {} : { latest: window.beforeTs }),
+      ...(window.afterTs === undefined ? {} : { oldest: window.afterTs }),
+      ...(cursor === undefined ? {} : { cursor }),
+    });
+    found.push(...parseMessages(body["messages"]));
+    cursor =
+      window.afterTs !== undefined && body["has_more"] === true ? nextCursor(body) : undefined;
+  } while (cursor !== undefined);
+  const shown = found.filter(isShownMessage);
   const oldestFirst = shown.toSorted((a, b) => Number(a.ts) - Number(b.ts));
   return Promise.all(oldestFirst.map((raw) => toMessage(workspace, chat, raw)));
 }

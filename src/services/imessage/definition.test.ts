@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync } from "node:fs";
+import { Database } from "bun:sqlite";
+import { chmodSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { AdapterContext } from "../../core/adapter.ts";
 import { rejection } from "../../core/fixtures.test-support.ts";
@@ -46,6 +47,30 @@ describe("imessage service definition", () => {
     chmodSync(path, 0o000);
     const error = await rejection(imessageService.verify(context(path)));
     expect(error).toMatchObject({ kind: "permission" });
+  });
+
+  test("a path that cannot be stat'ed for a reason other than absence is a permission error", async () => {
+    const dir = tempDir();
+    dirs.push(dir);
+    const file = join(dir.path, "file");
+    writeFileSync(file, "");
+    const error = await rejection(imessageService.verify(context(join(file, "chat.db"))));
+    expect(error).toMatchObject({
+      kind: "permission",
+      message: expect.stringContaining("Full Disk Access"),
+    });
+  });
+
+  test("verify reports a database whose query fails as a permission error", async () => {
+    const dir = tempDir();
+    dirs.push(dir);
+    const path = join(dir.path, "chat.db");
+    new Database(path, { create: true }).close();
+    const error = await rejection(imessageService.verify(context(path)));
+    expect(error).toMatchObject({
+      kind: "permission",
+      message: expect.stringContaining("Full Disk Access"),
+    });
   });
 });
 

@@ -64,6 +64,25 @@ function sendFailure(error: unknown): unknown {
   }
 }
 
+/** `auth.test` or `users.info` failed before `chat.postMessage` ran, so nothing was posted. */
+function preSendFailure(error: unknown): unknown {
+  if (!(error instanceof AdapterError)) return error;
+  switch (error.kind) {
+    case "network":
+    case "unavailable":
+    case "uncertain":
+      return new AdapterError("not_sent", error.message, { cause: error });
+    case "auth":
+    case "permission":
+    case "rate_limited":
+    case "unsupported":
+    case "not_sent":
+      return error;
+    default:
+      return assertNever(error.kind);
+  }
+}
+
 function urlOf(body: Readonly<Record<string, unknown>>): string {
   const url = stringField(body, "url");
   if (url === undefined) throw new AdapterError("unavailable", "Slack returned no Socket Mode URL");
@@ -106,22 +125,9 @@ export function createSlackAdapter(ctx: AdapterContext, options: SlackOptions): 
     for (const message of fresh) emit({ type: "message", message });
   };
 
-  const startPolling = (): (() => void) => {
-    let busy = false;
-    const timer = setInterval(() => {
-      if (busy) return;
-      busy = true;
-      pollOpenChat()
-        .catch(emitError)
-        .finally(() => {
-          busy = false;
-        });
-    }, options.pollIntervalMs);
-    return () => clearInterval(timer);
-  };
-
   const startRealtime = (): (() => void) => {
-    if (tokens.appToken === undefined) return startPolling();
+    if (tokens.appToken === undefined)
+      return options.pollTicker(() => pollOpenChat().catch(emitError));
     const appCall = slackApi(tokens.appToken, options);
     const socket = startSocketMode({
       openUrl: async () => urlOf(await appCall("apps.connections.open")),
@@ -133,7 +139,13 @@ export function createSlackAdapter(ctx: AdapterContext, options: SlackOptions): 
   };
 
   return {
-    listChats: () => listChats(workspace),
+    listChats() {
+      // Every Slack screen but a chat (and home and search) loads the Slack chat list, so the
+      // owner has left the open chat. Another service's list does not call this; polling then
+      // continues until the next home, search or Slack list.
+      openChat = undefined;
+      return listChats(workspace);
+    },
     async fetchMessages(id: ChatId, page: MessagePage) {
       const messages = await history(workspace, id, {
         limit: page.limit,
@@ -146,8 +158,12 @@ export function createSlackAdapter(ctx: AdapterContext, options: SlackOptions): 
       return messages;
     },
     async send(id: ChatId, text: string): Promise<Message> {
-      const me = await workspace.self();
-      const sender = await workspace.names(me);
+      const sender = await workspace
+        .self()
+        .then(workspace.names)
+        .catch((error: unknown) => {
+          throw preSendFailure(error);
+        });
       const body = await call("chat.postMessage", { channel: id, text }).catch((error: unknown) => {
         throw sendFailure(error);
       });

@@ -26,8 +26,9 @@ const CHATS_SQL = `
   SELECT c.guid AS guid, c.chat_identifier AS identifier, c.display_name AS displayName,
     (SELECT GROUP_CONCAT(h.id, char(31)) FROM chat_handle_join chj
        JOIN handle h ON h.ROWID = chj.handle_id WHERE chj.chat_id = c.ROWID) AS handles,
-    (SELECT MAX(cmj.message_id) FROM chat_message_join cmj
-       WHERE cmj.chat_id = c.ROWID) AS lastRowid,
+    (SELECT MAX(cmj.message_id) FROM chat_message_join cmj JOIN message m ON m.ROWID = cmj.message_id
+       WHERE cmj.chat_id = c.ROWID
+         AND (m.text IS NOT NULL OR m.attributedBody IS NOT NULL)) AS lastRowid,
     (SELECT COUNT(*) FROM chat_message_join cmj JOIN message m ON m.ROWID = cmj.message_id
        WHERE cmj.chat_id = c.ROWID AND m.is_read = 0 AND m.is_from_me = 0) AS unread
   FROM chat c`;

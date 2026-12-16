@@ -1,0 +1,9 @@
+From: "Bob Lee" <bob@example.org>
+To: me@example.com
+Subject: Invoice ready
+Date: Tue, 15 Dec 2026 07:00:00 +0900
+Message-ID: <b1@example.org>
+MIME-Version: 1.0
+Content-Type: text/html; charset=utf-8
+
+<html><body><p>Your <b>invoice</b> is ready.</p><p>Thanks,<br>Bob</p></body></html>

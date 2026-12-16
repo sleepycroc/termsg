@@ -17,6 +17,7 @@ import type {
   ServiceFailure,
   Step,
 } from "./navigation.ts";
+import { applyMarks, markShown } from "./read-marks.ts";
 import { back, enter, goHome, notice, openChat, openList, scopeOf, step } from "./transitions.ts";
 import { assertNever, type Chat, type Message, type ServiceId } from "./types.ts";
 
@@ -28,13 +29,13 @@ function pickFromList(state: NavigatorState, text: string): Step {
     const chat = pickByNumber(state.candidates, number);
     return chat === undefined
       ? notice(state, { code: "badNumber", number, max: state.candidates.length })
-      : openChat(chat);
+      : openChat(state, chat);
   }
   const result = pickChat(state.chats, text);
   const cleared = { ...state, candidates: [] };
   switch (result.kind) {
     case "picked":
-      return openChat(result.chat);
+      return openChat(state, result.chat);
     case "ambiguous":
       return step(
         { ...state, candidates: result.candidates },
@@ -56,7 +57,7 @@ function pickHit(state: NavigatorState, text: string): Step {
   const hit = pickByNumber(state.hits, number);
   return hit === undefined
     ? notice(state, { code: "badNumber", number, max: state.hits.length })
-    : openChat(hit.chat);
+    : openChat(state, hit.chat);
 }
 
 function onText(state: NavigatorState, text: string): Step {
@@ -91,10 +92,11 @@ function onLine(state: NavigatorState, parsed: ParsedInput): Step {
       const { command } = parsed;
       switch (command.name) {
         case "service":
-          return openList(command.service);
+          return openList(state, command.service);
         case "search": {
           const scope = scopeOf(state.view);
           return enter(
+            state,
             { kind: "results", scope, query: command.query },
             { kind: "search", scope, query: command.query },
           );
@@ -102,7 +104,7 @@ function onLine(state: NavigatorState, parsed: ParsedInput): Step {
         case "back":
           return back(state);
         case "home":
-          return goHome();
+          return goHome(state);
         case "help":
           return step(state, [], [{ kind: "help", entries: helpEntries() }]);
         case "quit":
@@ -135,7 +137,10 @@ function show(state: NavigatorState, messages: readonly Message[]): Step {
 
 function onIncoming(state: NavigatorState, message: Message): Step {
   const chat = openChatOf(state);
-  if (chat !== undefined && isMessageOf(chat, message)) return show(state, [message]);
+  if (chat !== undefined && isMessageOf(chat, message)) {
+    if (state.seen.includes(message.id)) return step(state);
+    return show({ ...state, read: markShown(state.read, message) }, [message]);
+  }
   const known = state.chats.find((candidate) => isMessageOf(candidate, message));
   const next = { ...state, chats: applyIncoming(state.chats, message) };
   return message.fromMe
@@ -180,9 +185,10 @@ export function reduce(state: NavigatorState, input: NavigatorInput): Step {
       return onLine(state, parseInput(input.line));
     case "homeLoaded": {
       if (view.kind !== "home") return step(state);
-      const chats = sortTimeline(input.chats);
+      const marked = applyMarks(state.read, input.chats);
+      const chats = sortTimeline(marked.chats);
       return step(
-        { ...state, chats, candidates: [] },
+        { ...state, chats, read: marked.marks, candidates: [] },
         [],
         [
           { kind: "chatList", entries: numbered(chats), showService: true },
@@ -192,9 +198,10 @@ export function reduce(state: NavigatorState, input: NavigatorInput): Step {
     }
     case "chatsLoaded": {
       if (view.kind !== "list" || view.service !== input.service) return step(state);
-      const chats = sortTimeline(input.chats);
+      const marked = applyMarks(state.read, input.chats);
+      const chats = sortTimeline(marked.chats);
       return step(
-        { ...state, chats, candidates: [] },
+        { ...state, chats, read: marked.marks, candidates: [] },
         [],
         [{ kind: "chatList", entries: numbered(chats), showService: false }],
       );
@@ -207,7 +214,8 @@ export function reduce(state: NavigatorState, input: NavigatorInput): Step {
       if (view.kind !== "results" || view.scope !== input.scope || view.query !== input.query) {
         return step(state);
       }
-      const hits = hitsOf(input.messages, input.chats);
+      const marked = applyMarks(state.read, input.chats);
+      const hits = hitsOf(input.messages, marked.chats);
       const found: Output =
         hits.length === 0
           ? { kind: "notice", notice: { code: "noResults", query: input.query } }
@@ -217,7 +225,7 @@ export function reduce(state: NavigatorState, input: NavigatorInput): Step {
               query: input.query,
               entries: hits.map((hit, index) => ({ number: index + 1, ...hit })),
             };
-      return step({ ...state, hits }, [], [found, ...errors(input.failures)]);
+      return step({ ...state, hits, read: marked.marks }, [], [found, ...errors(input.failures)]);
     }
     case "effectFailed":
       return step(state, [], errors([input.failure]));
