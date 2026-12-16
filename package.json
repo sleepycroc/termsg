@@ -18,11 +18,15 @@
   },
   "dependencies": {
     "imapflow": "2.15.0",
+    "ink": "8.0.0",
     "mailparser": "3.15.5",
-    "nodemailer": "10.6.7"
+    "nodemailer": "10.6.7",
+    "react": "19.3.1"
   },
   "devDependencies": {
     "@types/bun": "1.4.5",
+    "@types/react": "19.3.4",
+    "@xterm/xterm": "6.0.0",
     "oxfmt": "0.74.0",
     "oxlint": "1.89.0",
     "oxlint-tsgolint": "7.0.2005",
