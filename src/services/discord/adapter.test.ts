@@ -149,6 +149,26 @@ describe("discord rate limits", () => {
     expect(sleeps[0]).toBeLessThanOrEqual(5000);
   });
 
+  test("a global 429 delays calls on every other route too", async () => {
+    let calls = 0;
+    const server = serve({
+      "GET /channels/34/messages": () => {
+        calls += 1;
+        return calls === 1 ? json({ retry_after: 5, global: true }, { status: 429 }) : json([]);
+      },
+      "GET /channels/35/messages": () => json([]),
+    });
+    const sleeps: number[] = [];
+    const adapter = adapterFor(server, "bot", sleeps);
+    await adapter.fetchMessages(chatId("34"), { limit: 1 });
+    expect(sleeps[0]).toBe(5000);
+    sleeps.length = 0;
+    await adapter.fetchMessages(chatId("35"), { limit: 1 });
+    expect(sleeps).toHaveLength(1);
+    expect(sleeps[0]).toBeGreaterThan(4000);
+    expect(sleeps[0]).toBeLessThanOrEqual(5000);
+  });
+
   test("repeated 429s end in a rate_limited error", async () => {
     const server = serve({
       "GET /channels/33/messages": () => json({ retry_after: 0 }, { status: 429 }),
