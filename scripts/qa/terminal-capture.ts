@@ -4,9 +4,10 @@
  * screen after every step as `NN-<step>.png` and `.txt` (rendered with xterm.js) for PR evidence.
  *
  *   bun scripts/qa/terminal-capture.ts --out <dir> [--cols 100] [--rows 32] \
- *     [--line <text>]... [--resize <cols>x<rows>]... [--quit <text>] -- <command> [args...]
+ *     [--line <text>]... [--key pageup|pagedown]... [--resize <cols>x<rows>]... [--quit <text>] \
+ *     -- <command> [args...]
  *
- * Steps: `start`, then each `--line` (typed, then Enter), then each `--resize`, then `--quit`
+ * Steps: `start`, then each `--line` (typed, then Enter), then each `--key`, then each `--resize`, then `--quit`
  * (typed, then Enter) with two last captures once the command has exited: `exit`, the screen,
  * and `exit-scrollback`, the whole buffer including the scrollback. The script waits for the
  * output to go quiet after every step.
@@ -28,12 +29,16 @@ interface Size {
 }
 
 const USAGE = `usage: bun scripts/qa/terminal-capture.ts --out <dir> [--cols 100] [--rows 32]
-  [--line <text>]... [--resize <cols>x<rows>]... [--quit <text>] -- <command> [args...]`;
+  [--line <text>]... [--key pageup|pagedown]... [--resize <cols>x<rows>]... [--quit <text>]
+  -- <command> [args...]`;
+
+const KEYS: Readonly<Record<string, string>> = { pageup: "\u001b[5~", pagedown: "\u001b[6~" };
 
 interface Options {
   readonly out: string;
   readonly size: Size;
   readonly lines: readonly string[];
+  readonly keys: readonly string[];
   readonly resizes: readonly Size[];
   readonly quit: string | undefined;
   readonly command: readonly string[];
@@ -68,6 +73,7 @@ function readArgs(argv: readonly string[]) {
       cols: { type: "string", default: "100" },
       rows: { type: "string", default: "32" },
       line: { type: "string", multiple: true, default: [] },
+      key: { type: "string", multiple: true, default: [] },
       resize: { type: "string", multiple: true, default: [] },
       quit: { type: "string" },
     },
@@ -93,12 +99,17 @@ function parseOptions(argv: readonly string[]): Parsed {
   if (bad !== undefined) {
     return { kind: "invalid", problem: `--resize takes <cols>x<rows>, got ${bad}` };
   }
+  const unknownKey = values.key.find((key) => KEYS[key] === undefined);
+  if (unknownKey !== undefined) {
+    return { kind: "invalid", problem: `--key takes pageup or pagedown, got ${unknownKey}` };
+  }
   return {
     kind: "run",
     options: {
       out: values.out,
       size: { cols: Number(values.cols), rows: Number(values.rows) },
       lines: values.line,
+      keys: values.key,
       resizes: resizes.filter((size) => size !== undefined),
       quit: values.quit,
       command: positionals,
@@ -181,6 +192,11 @@ async function run(options: Options): Promise<void> {
       terminal.write("\r");
       await recorder.quiet();
       await capture(line);
+    }
+    for (const key of options.keys) {
+      terminal.write(KEYS[key] ?? "");
+      await recorder.quiet();
+      await capture(`key-${key}`);
     }
     for (const size of options.resizes) {
       recorder.resized(size);
