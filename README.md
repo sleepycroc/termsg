@@ -17,11 +17,11 @@ picks chats and runs `/` commands.
 3. 김팀장 · 네 알겠습니다
 [카톡] > 엄마
 ── 카톡 · 엄마 ──
-나 14:00 오늘 늦어요
-엄마 14:02 알겠어
-엄마 18:00 밥 먹었니
+나 14:00  오늘 늦어요
+엄마 14:02  알겠어
+엄마 18:00  밥 먹었니
 [카톡 → 엄마] > 안녕
-나 00:28 안녕
+나 00:52  안녕
 [카톡 → 엄마] > /뒤로
 ── 카톡 ──
 1. 엄마 · 안녕
@@ -90,17 +90,17 @@ Each page explains how to get the credentials, the permissions involved, the lim
 | [iMessage / SMS](docs/services/imessage.md) | reads `chat.db`, sends through the Messages app (AppleScript) | Full Disk Access, Automation > Messages                    | official: local automation of Apple's own app            |
 | [Slack](docs/services/slack.md)             | Slack Web API + Socket Mode with your own internal app        | user token `xoxp-`, optional app token `xapp-`             | official API                                             |
 | [Email](docs/services/mail.md)              | IMAP (IDLE) + SMTP                                            | address + app password                                     | official protocols                                       |
-| [Discord](docs/services/discord.md)         | REST v10 + Gateway v10                                        | bot token, or user token                                   | bot: official; user token: against Discord ToS, ban risk |
-| [KakaoTalk](docs/services/kakao.md)         | macOS Accessibility automation of KakaoTalk for Mac           | Accessibility for your terminal app; no stored credentials | unofficial; Kakao decides enforcement                    |
+| [Discord](docs/services/discord.md)         | REST v10 + Gateway v10                                        | bot token (+ Message Content intent), or user token        | bot: official; user token: against Discord ToS, ban risk |
+| [KakaoTalk](docs/services/kakao.md)         | macOS Accessibility automation of KakaoTalk for Mac           | Accessibility for your terminal app; no stored credentials | unofficial automation; account restriction risk          |
 | [Instagram](docs/services/instagram.md)     | private Direct endpoints with your browser's session cookies  | `sessionid`, `csrftoken`, `ds_user_id` cookies             | unofficial; checkpoint, re-login or ban risk             |
 
 ## v1 limits
 
 - iMessage / SMS and KakaoTalk work only on macOS.
 - KakaoTalk for Mac must be running and signed in, the screen must be unlocked, and only messages loaded
-  in its chat windows are visible.
-- Discord user tokens and Instagram session cookies use your own account in ways those services do not allow;
-  either can get the account challenged or banned. Keep the volume low.
+  in its chat windows are visible. KakaoTalk keeps one PC session: signing in on another PC signs this Mac out.
+- Discord user tokens, Instagram session cookies and KakaoTalk automation use your own account in ways those
+  services do not allow; any of them can get the account challenged, restricted or banned. Keep the volume low.
 - Attachments are shown as labels (for example `[사진]`); sending is text only.
 
 ## Development
