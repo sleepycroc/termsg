@@ -125,6 +125,13 @@ describe("imessage adapter", () => {
     });
   });
 
+  test("a group event newer than the last message does not hide it in the list", async () => {
+    const { adapter, fixture } = setup();
+    fixture.message({ chat: GROUP, date: appleNanos("2026-12-16T07:30:00Z") });
+    const group = (await adapter.listChats()).find((c) => c.id === GROUP);
+    expect(group?.lastMessage).toMatchObject({ text: "회의 시작", sender: "Jane Doe" });
+  });
+
   test("fetches oldest first, decodes attributedBody-only rows and pages with before", async () => {
     const { adapter } = setup();
     const all = await adapter.fetchMessages(chatId(MOM), { limit: 10 });
@@ -175,6 +182,24 @@ describe("imessage adapter", () => {
 
     unsubscribe();
     expect(stops()).toBe(1);
+  });
+
+  test("re-subscribing keeps the watermark: no replay, nothing skipped", async () => {
+    const { adapter, fixture, tick } = setup();
+    const texts: string[] = [];
+    const listener = (event: AdapterEvent) => {
+      if (event.type === "message") texts.push(event.message.text);
+    };
+    const unsubscribe = adapter.subscribe(listener);
+    fixture.message({ chat: SMS, handle: "+15550001111", text: "seen", date: 800_000_000 });
+    tick();
+    unsubscribe();
+
+    fixture.message({ chat: SMS, handle: "+15550001111", text: "while away", date: 800_000_060 });
+    adapter.subscribe(listener);
+    tick();
+
+    expect(texts).toEqual(["seen", "while away"]);
   });
 
   test("search matches text and decoded bodies, newest first", async () => {
