@@ -9,18 +9,28 @@ import {
   status,
   type AccountsEnv,
 } from "./config/accounts.ts";
-import { ConfigError, defaultConfigDir, logFile } from "./config/file.ts";
+import { ConfigError, defaultConfigDir, logFile, readConfig } from "./config/file.ts";
 import { loadAdapters, type LoadEnv } from "./config/load.ts";
 import { InputClosedError, terminalPrompter } from "./config/prompt.ts";
 import { keychainStore } from "./config/store.ts";
+import { DEFAULT_TUI_MODE, parseTuiMode, TUI_MODES, type TuiMode } from "./config/tui-mode.ts";
 import type { AdapterMap } from "./core/effects.ts";
 import { createDemoAdapters } from "./services/demo/adapter.ts";
 import { serviceDefinitions } from "./services/registry.ts";
 
 export interface CliDeps extends AccountsEnv, LoadEnv {
   /** Resolves to the exit status: 0 after the user quits, 128 + n after closing signal n. */
-  startTui(adapters: AdapterMap, options: { readonly demo: boolean }): Promise<number>;
+  startTui(adapters: AdapterMap, options: StartOptions): Promise<number>;
 }
+
+export interface StartOptions {
+  readonly demo: boolean;
+  readonly mode: TuiMode;
+}
+
+/** Bad command-line usage, as opposed to a command that ran and failed. */
+const USAGE_ERROR = 2;
+const TUI_MODE_FLAG = "--tui-mode";
 
 const usage = `termsg ${pkg.version} - every messenger in one terminal UI
 
@@ -30,6 +40,8 @@ Usage:
   termsg disconnect <service>    unlink a service and delete its stored secrets
   termsg status                  show which services are connected
   termsg --demo                  start the terminal UI with demo chats
+  termsg [--demo] --tui-mode <${TUI_MODES.join("|")}>
+                                 start in that mode (default: the config's tuiMode, else ${DEFAULT_TUI_MODE})
   termsg --version               print the version
   termsg --help                  show this help`;
 
@@ -47,20 +59,63 @@ async function withService(
   return run(def);
 }
 
-async function startConnected(deps: CliDeps): Promise<number> {
+type ModeFlag =
+  | { readonly kind: "absent" }
+  | { readonly kind: "set"; readonly mode: TuiMode }
+  | { readonly kind: "invalid"; readonly value: string | undefined };
+
+/** Takes `--tui-mode <mode>` or `--tui-mode=<mode>` out of `argv`. */
+function takeModeFlag(argv: readonly string[]): { flag: ModeFlag; rest: readonly string[] } {
+  const index = argv.findIndex(
+    (arg) => arg === TUI_MODE_FLAG || arg.startsWith(`${TUI_MODE_FLAG}=`),
+  );
+  const arg = argv[index];
+  if (arg === undefined) return { flag: { kind: "absent" }, rest: argv };
+  const joined = arg !== TUI_MODE_FLAG;
+  const value = joined ? arg.slice(TUI_MODE_FLAG.length + 1) : argv[index + 1];
+  const rest = argv.toSpliced(index, joined ? 1 : 2);
+  const mode = parseTuiMode(value);
+  return { flag: mode === undefined ? { kind: "invalid", value } : { kind: "set", mode }, rest };
+}
+
+/** The flag wins; else the config's `tuiMode`, where an invalid value falls back with a notice. */
+async function chooseMode(flag: ModeFlag, deps: CliDeps): Promise<TuiMode> {
+  if (flag.kind === "set") return flag.mode;
+  const { tuiMode } = await readConfig(deps.configDir);
+  if (tuiMode === undefined) return DEFAULT_TUI_MODE;
+  const mode = parseTuiMode(tuiMode);
+  if (mode !== undefined) return mode;
+  deps.err(
+    `termsg: tuiMode in the config must be ${TUI_MODES.map((m) => `"${m}"`).join(" or ")}, not ${JSON.stringify(tuiMode)}; using ${DEFAULT_TUI_MODE}`,
+  );
+  return DEFAULT_TUI_MODE;
+}
+
+async function startConnected(deps: CliDeps, flag: ModeFlag): Promise<number> {
   const adapters = await loadAdapters(deps);
   if (adapters.size === 0) {
     deps.out("No services are connected. Run `termsg connect <service>` to link one.");
     deps.out(listServices(deps.services));
     return 1;
   }
-  return deps.startTui(adapters, { demo: false });
+  return deps.startTui(adapters, { demo: false, mode: await chooseMode(flag, deps) });
 }
 
 async function dispatch(argv: readonly string[], deps: CliDeps): Promise<number> {
-  const [first, ...rest] = argv;
+  const { flag, rest: args } = takeModeFlag(argv);
+  if (flag.kind === "invalid") {
+    const got = flag.value === undefined || flag.value === "" ? "no value" : flag.value;
+    deps.err(`termsg: ${TUI_MODE_FLAG} takes ${TUI_MODES.join(" or ")}; got ${got}`);
+    deps.err(usage);
+    return USAGE_ERROR;
+  }
+  const [first, ...rest] = args;
   const [service] = rest;
-  if (first === undefined) return startConnected(deps);
+  if (first === undefined) return startConnected(deps, flag);
+  if (first === "--demo" && rest.length === 0) {
+    return deps.startTui(createDemoAdapters(), { demo: true, mode: await chooseMode(flag, deps) });
+  }
+  if (flag.kind === "set") return unknownArguments(argv, deps);
   if (first === "--version" && rest.length === 0) {
     deps.out(pkg.version);
     return 0;
@@ -69,9 +124,6 @@ async function dispatch(argv: readonly string[], deps: CliDeps): Promise<number>
     deps.out(usage);
     return 0;
   }
-  if (first === "--demo" && rest.length === 0) {
-    return deps.startTui(createDemoAdapters(), { demo: true });
-  }
   if (first === "status" && rest.length === 0) return status(deps);
   if (first === "connect" && service !== undefined && rest.length === 1) {
     return withService(service, deps, (def) => connect(def, deps));
@@ -79,6 +131,10 @@ async function dispatch(argv: readonly string[], deps: CliDeps): Promise<number>
   if (first === "disconnect" && service !== undefined && rest.length === 1) {
     return withService(service, deps, (def) => disconnect(def, deps));
   }
+  return unknownArguments(argv, deps);
+}
+
+function unknownArguments(argv: readonly string[], deps: CliDeps): number {
   deps.err(`termsg: unknown arguments: ${argv.join(" ")}`);
   deps.err(usage);
   return 1;

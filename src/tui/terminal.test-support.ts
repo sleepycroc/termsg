@@ -83,7 +83,7 @@ export function liveRegion(screen: XtermMirror) {
 export function runTui(
   adapters: AdapterMap,
   size: TerminalSize = { columns: 100, rows: 40 },
-  options: TuiOptions = { demo: false },
+  options: TuiOptions = { demo: false, mode: "regular" },
 ) {
   const terminal = fakeTerminal(size);
   const exited = startTui(adapters, terminal.streams, options);

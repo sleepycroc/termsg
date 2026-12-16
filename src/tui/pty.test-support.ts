@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import type { TuiMode } from "../config/tui-mode.ts";
 import type { TerminalSize } from "./layout.ts";
 import { FORCED_COLOR_LEVEL } from "./truecolor.test-support.ts";
 import { xtermMirror } from "./xterm-mirror.test-support.ts";
@@ -32,10 +33,11 @@ export type ChildMode = "run" | "reject" | "hang";
  * Runs `exit-child.test-support.ts` in a real PTY whose output is mirrored into xterm.js.
  * `CI` is set on purpose: a terminal is interactive whatever the CI variables say.
  */
-export function ptyChild(mode: ChildMode, size: TerminalSize) {
+export function ptyChild(mode: ChildMode, size: TerminalSize, tuiMode: TuiMode = "regular") {
   const screen = xtermMirror(size.columns, size.rows);
   const decoder = new TextDecoder();
-  const proc = Bun.spawn(["bun", join(import.meta.dir, "exit-child.test-support.ts"), mode], {
+  const child = join(import.meta.dir, "exit-child.test-support.ts");
+  const proc = Bun.spawn(["bun", child, mode, tuiMode], {
     env: { ...process.env, TERM: "xterm-256color", CI: "true", FORCE_COLOR: FORCED_COLOR_LEVEL },
     terminal: {
       cols: size.columns,

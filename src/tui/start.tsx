@@ -1,9 +1,10 @@
 import { render, type Instance, type RenderOptions } from "ink";
 import { constants } from "node:os";
 import { Component, useMemo, useSyncExternalStore, type ReactNode } from "react";
+import type { TuiMode } from "../config/tui-mode.ts";
 import type { AdapterMap } from "../core/effects.ts";
 import { App } from "./App.tsx";
-import { RegularContext } from "./regular-context.ts";
+import { RunContext } from "./run-context.ts";
 import { createSession, type Session } from "./session.ts";
 
 export type TuiStreams = Pick<
@@ -79,31 +80,39 @@ class Boundary extends Component<BoundaryProps, { failed: boolean }> {
 
 interface RootProps extends BoundaryProps {
   readonly store: RunStore;
+  readonly mode: TuiMode;
   readonly close: () => void;
 }
 
-function Root({ store, close, onError, children }: RootProps) {
+function Root({ store, mode, close, onError, children }: RootProps) {
   const { epoch, closing } = useSyncExternalStore(store.subscribe, store.get);
-  const controls = useMemo(() => ({ epoch, close }), [epoch, close]);
+  const controls = useMemo(() => ({ mode, epoch, close }), [mode, epoch, close]);
   if (closing) return null;
   return (
     <Boundary onError={onError}>
-      <RegularContext value={controls}>{children}</RegularContext>
+      <RunContext value={controls}>{children}</RunContext>
     </Boundary>
   );
 }
 
 /**
- * Renders `node` on the main screen: the terminal keeps the scrollback, `<Static>` output stays
- * where it was printed and only the live frame is redrawn. A width change clears the screen and
- * the scrollback once per tick and prints the transcript again at the new width.
+ * Renders `node` in `mode`. In `regular` mode it stays on the main screen: the terminal keeps the
+ * scrollback, `<Static>` output stays where it was printed and only the live frame is redrawn; a
+ * width change clears the screen and the scrollback once per tick and prints the transcript again
+ * at the new width. In `fullscreen` mode Ink draws whole frames in the alternate screen, and
+ * leaving it brings back the screen as it was before.
  *
  * Every exit (`close`, a closing signal, a render error, an uncaught exception or an unhandled
- * rejection) first renders an empty live region and waits for it to reach the terminal, then
- * unmounts, so the scrollback ends with the transcript; an error then rejects the promise.
- * Resolves to the process exit status: 0, or 128 + the signal number after a closing signal.
+ * rejection) first renders an empty frame and waits for it to reach the terminal, then unmounts,
+ * so the scrollback ends with the transcript (or the alternate screen is left); an error then
+ * rejects the promise. Resolves to the process exit status: 0, or 128 + the signal number after
+ * a closing signal.
  */
-export async function runRegular(node: ReactNode, streams: TuiStreams = {}): Promise<number> {
+export async function runTerminal(
+  node: ReactNode,
+  mode: TuiMode,
+  streams: TuiStreams = {},
+): Promise<number> {
   const stdout = streams.stdout ?? process.stdout;
   const store = runStore();
   let failure: Error | undefined;
@@ -128,13 +137,14 @@ export async function runRegular(node: ReactNode, streams: TuiStreams = {}): Pro
     close();
   };
   const app = render(
-    <Root store={store} close={close} onError={fail}>
+    <Root store={store} mode={mode} close={close} onError={fail}>
       {node}
     </Root>,
     {
       ...streams,
       interactive: streams.interactive ?? isTerminal(stdout),
       exitOnCtrlC: false,
+      alternateScreen: mode === "fullscreen",
       incrementalRendering: true,
     },
   );
@@ -155,7 +165,8 @@ export async function runRegular(node: ReactNode, streams: TuiStreams = {}): Pro
     stdout.write(END_SYNC);
   };
   const resized = () => {
-    if (columnsOf(stdout) === columns) return;
+    // Fullscreen frames fill the screen, so Ink's own redraw after a resize repaints all of it.
+    if (mode === "fullscreen" || columnsOf(stdout) === columns) return;
     columns = columnsOf(stdout);
     if (redrawPending) return;
     redrawPending = true;
@@ -192,22 +203,23 @@ async function closeWithin(session: Session, ms: number): Promise<void> {
 
 export interface TuiOptions {
   readonly demo: boolean;
+  readonly mode: TuiMode;
 }
 
 /**
  * Runs the terminal UI on `adapters` until the user quits or a closing signal arrives, then
  * closes every adapter, waiting at most `CLOSE_TIMEOUT_MS`. Resolves to the exit status
- * `runRegular` reports.
+ * `runTerminal` reports.
  */
 export async function startTui(
   adapters: AdapterMap,
   streams: TuiStreams = {},
-  options: TuiOptions = { demo: false },
+  options: TuiOptions = { demo: false, mode: "regular" },
 ): Promise<number> {
   const session = createSession(adapters);
   const info = { services: [...adapters.keys()], demo: options.demo };
   try {
-    return await runRegular(<App session={session} info={info} />, streams);
+    return await runTerminal(<App session={session} info={info} />, options.mode, streams);
   } finally {
     await closeWithin(session, CLOSE_TIMEOUT_MS);
   }

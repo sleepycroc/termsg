@@ -99,7 +99,7 @@ async function save(
   }
   const config = await readConfig(env.configDir);
   const services = new Map(config.services).set(def.id, { account, fields });
-  await writeConfig(env.configDir, { services });
+  await writeConfig(env.configDir, { ...config, services });
 }
 
 /** Prompts, confirms the notice, verifies, and saves only when verification succeeds. */
@@ -141,7 +141,7 @@ export async function disconnect(def: ServiceDefinition, env: AccountsEnv): Prom
   }
   const services = new Map(config.services);
   services.delete(def.id);
-  await writeConfig(env.configDir, { services });
+  await writeConfig(env.configDir, { ...config, services });
   env.out(`Disconnected ${name}`);
   return 0;
 }

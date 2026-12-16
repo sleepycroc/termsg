@@ -10,6 +10,8 @@ export interface ServiceEntry {
 
 export interface Config {
   readonly services: ReadonlyMap<ServiceId, ServiceEntry>;
+  /** `tuiMode` as written; an invalid value is kept so that saving the config leaves it alone. */
+  readonly tuiMode?: unknown;
 }
 
 export class ConfigError extends Error {
@@ -78,7 +80,7 @@ export function parseConfig(text: string): Config {
     if (!isServiceId(service)) throw new ConfigError(`unknown service in config: ${service}`);
     services.set(service, parseEntry(service, entry));
   }
-  return { services };
+  return "tuiMode" in raw ? { services, tuiMode: raw["tuiMode"] } : { services };
 }
 
 /** An absent file is an empty config. */
@@ -106,7 +108,10 @@ export async function readConfig(configDir: string): Promise<Config> {
 export async function writeConfig(configDir: string, config: Config): Promise<void> {
   await mkdir(configDir, { recursive: true, mode: DIR_MODE });
   await chmod(configDir, DIR_MODE);
-  const body = { services: Object.fromEntries(config.services) };
+  const body = {
+    services: Object.fromEntries(config.services),
+    ...(config.tuiMode === undefined ? {} : { tuiMode: config.tuiMode }),
+  };
   const path = configPath(configDir);
   const temp = `${path}.${process.pid}.tmp`;
   await writeFile(temp, `${JSON.stringify(body, null, 2)}\n`, { mode: FILE_MODE });
