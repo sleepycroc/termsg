@@ -47,6 +47,12 @@ describe("input history", () => {
     expect(newer.cursor).toBe(2);
   });
 
+  test("up at the oldest entry does nothing: no reload and the cursor stays", () => {
+    const oldest = moveTo(up(up(submitAll("abc", "def"))), 2);
+    expect(textOf(oldest)).toBe("abc");
+    expect(up(oldest)).toEqual(oldest);
+  });
+
   test("down moves forward through the entries and past the newest restores the draft", () => {
     const browsing = up(up(submitAll("a", "b")));
     expect(textOf(down(browsing))).toBe("b");

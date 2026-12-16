@@ -124,11 +124,23 @@ describe("input box editing", () => {
   });
 
   test("up and down recall the submitted line and then the draft, leaving the list as it is", async () => {
-    const tui = launch();
+    const tui = launch({ columns: 80, rows: 10 });
     await tui.waitFor(bodyHas("1. [카톡] 엄마 (2) · 밥 먹었니"), "the home timeline");
     tui.submit("카톡");
     const hint = noticeText({ code: "commandHint", query: "카톡", command: "/카톡" });
     const list = await tui.waitFor((f) => regions(f).status === hint, "the command hint");
+
+    // The list overflows this terminal, so a scrolling key would change the body.
+    tui.press(KEYS.pageDown);
+    await tui.waitFor(
+      (f) => regions(f).body.join() !== regions(list).body.join(),
+      "the list scrolled",
+    );
+    tui.press(KEYS.pageUp);
+    await tui.waitFor(
+      (f) => regions(f).body.join() === regions(list).body.join(),
+      "the list back at the top",
+    );
 
     tui.press(`초안${KEYS.home}${KEYS.up}`);
     const recalled = await tui.waitFor(() => tui.inputLine() === "> 카톡", "the recalled line");

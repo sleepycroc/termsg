@@ -35,10 +35,10 @@ export interface Recall {
   readonly text: string;
 }
 
-/** The previous entry, or `undefined` when there is none to go back to. */
+/** The previous entry, or `undefined` when there is none to go back to (also at the oldest). */
 export function older(history: History, current: string): Recall | undefined {
-  if (history.entries.length === 0) return undefined;
-  const index = isBrowsing(history) ? Math.max(history.index - 1, 0) : history.entries.length - 1;
+  if (history.entries.length === 0 || history.index === 0) return undefined;
+  const index = isBrowsing(history) ? history.index - 1 : history.entries.length - 1;
   const draft = isBrowsing(history) ? history.draft : current;
   return { history: { ...history, index, draft }, text: history.entries[index] ?? "" };
 }
