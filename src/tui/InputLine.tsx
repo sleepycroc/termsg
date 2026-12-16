@@ -1,7 +1,7 @@
 import { Text, useCursor, useInput, useWindowSize } from "ink";
 import { useRef, useState } from "react";
 import { assertNever } from "../core/types.ts";
-import { applyKey, cursorColumn, emptyEditor, textOf, type LineEditor } from "./line-editor.ts";
+import { applyKey, cursorPosition, emptyEditor, textOf, type LineEditor } from "./line-editor.ts";
 
 export interface InputLineProps {
   readonly prompt: string;
@@ -43,11 +43,11 @@ export function InputLine({ prompt, row, onSubmit, onQuit }: InputLineProps) {
   });
 
   // The real terminal cursor sits at the edit point, where the IME draws its composition.
-  const offset = Bun.stringWidth(prompt) + 1 + cursorColumn(editor);
-  setCursorPosition({ x: offset % columns, y: row + Math.floor(offset / columns) });
+  const { x, y } = cursorPosition(prompt, editor, columns);
+  setCursorPosition({ x, y: row + y });
 
   return (
-    <Text>
+    <Text wrap="hard">
       <Text bold>{prompt}</Text> {textOf(editor)}
     </Text>
   );

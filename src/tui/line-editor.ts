@@ -31,8 +31,33 @@ export function textOf(editor: LineEditor): string {
   return editor.chars.join("");
 }
 
-export function cursorColumn(editor: LineEditor): number {
-  return Bun.stringWidth(editor.chars.slice(0, editor.cursor).join(""));
+export interface CursorPosition {
+  readonly x: number;
+  /** Rows below the first row of the input line. */
+  readonly y: number;
+}
+
+/**
+ * Where the edit point lands when the prompt, one space and the line are hard-wrapped into
+ * `columns`. A wide character that would straddle the right edge starts the next row, as it
+ * does both in Ink's `wrap="hard"` and in the terminal.
+ */
+export function cursorPosition(
+  prompt: string,
+  editor: LineEditor,
+  columns: number,
+): CursorPosition {
+  let x = 0;
+  let y = 0;
+  for (const char of [...graphemes(`${prompt} `), ...editor.chars.slice(0, editor.cursor)]) {
+    const width = Bun.stringWidth(char);
+    if (x > 0 && x + width > columns) {
+      x = 0;
+      y += 1;
+    }
+    x += width;
+  }
+  return x >= columns ? { x: 0, y: y + 1 } : { x, y };
 }
 
 export function insert(editor: LineEditor, text: string): LineEditor {

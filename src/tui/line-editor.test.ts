@@ -3,12 +3,13 @@ import type { Key } from "ink";
 import {
   applyKey,
   backspace,
-  cursorColumn,
+  cursorPosition,
   deleteForward,
   emptyEditor,
   insert,
   moveTo,
   textOf,
+  type LineEditor,
 } from "./line-editor.ts";
 
 const NO_KEY: Key = {
@@ -33,6 +34,32 @@ const NO_KEY: Key = {
   capsLock: false,
   numLock: false,
 };
+
+/** Column of the edit point inside the line itself: no prompt, no wrapping. */
+const cursorColumn = (editor: LineEditor) => cursorPosition("", editor, 1_000).x - 1;
+
+describe("cursor position", () => {
+  const prompt = "[카톡 → 엄마] >";
+  const middle = moveTo(insert(emptyEditor, "안녕하세요"), 3);
+
+  test("counts the Korean prompt and the Korean text before the cursor by display width", () => {
+    expect(cursorPosition(prompt, middle, 100)).toEqual({ x: 22, y: 0 });
+  });
+
+  test("wraps onto the next rows when the line is wider than the terminal", () => {
+    // "[카톡 → 엄" | "마] > 안녕" | "하세요"
+    expect(cursorPosition(prompt, middle, 10)).toEqual({ x: 2, y: 2 });
+  });
+
+  test("a wide character that would straddle the right edge starts the next row", () => {
+    // "[카톡 → " | "엄마] > " | "안녕하세" | "요": each row leaves one column empty.
+    expect(cursorPosition(prompt, middle, 9)).toEqual({ x: 6, y: 2 });
+  });
+
+  test("a row filled exactly puts the cursor at the start of the next row", () => {
+    expect(cursorPosition(prompt, moveTo(middle, 2), 10)).toEqual({ x: 0, y: 2 });
+  });
+});
 
 describe("cursor column", () => {
   test("counts each Korean syllable as two columns", () => {
