@@ -3,7 +3,7 @@ import { constants } from "node:os";
 import type { ReactNode } from "react";
 import type { AdapterMap } from "../core/effects.ts";
 import { App } from "./App.tsx";
-import { createSession } from "./session.ts";
+import { createSession, type Session } from "./session.ts";
 
 export type TuiStreams = Pick<
   RenderOptions,
@@ -17,6 +17,9 @@ export type TuiStreams = Pick<
  */
 const isTerminal = (stream: NodeJS.WritableStream): boolean =>
   "isTTY" in stream && stream.isTTY === true;
+
+/** How long closing the adapters may take once the screen is gone; a stuck one is left behind. */
+const CLOSE_TIMEOUT_MS = 2_000;
 
 const CLOSING_SIGNALS = ["SIGTERM", "SIGHUP"] as const;
 type ClosingSignal = (typeof CLOSING_SIGNALS)[number];
@@ -60,15 +63,28 @@ export async function runFullScreen(node: ReactNode, streams: TuiStreams = {}): 
   return signalled === undefined ? 0 : 128 + constants.signals[signalled];
 }
 
+async function closeWithin(session: Session, ms: number): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, ms);
+  });
+  try {
+    await Promise.race([session.close(), timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /**
  * Runs the terminal UI on `adapters` until the user quits or a closing signal arrives, then
- * closes every adapter. Resolves to the exit status `runFullScreen` reports.
+ * closes every adapter, waiting at most `CLOSE_TIMEOUT_MS`. Resolves to the exit status
+ * `runFullScreen` reports.
  */
 export async function startTui(adapters: AdapterMap, streams: TuiStreams = {}): Promise<number> {
   const session = createSession(adapters);
   try {
     return await runFullScreen(<App session={session} />, streams);
   } finally {
-    await session.close();
+    await closeWithin(session, CLOSE_TIMEOUT_MS);
   }
 }

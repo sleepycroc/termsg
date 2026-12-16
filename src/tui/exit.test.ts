@@ -8,7 +8,9 @@ import { createDemoAdapters } from "../services/demo/adapter.ts";
 import { runFullScreen, startTui, type TuiStreams } from "./start.tsx";
 import { fakeStdin, KEYS } from "./terminal.test-support.ts";
 
+/** Each wait fails with its own message well before the per-test timeout of the PTY tests. */
 const WAIT_MS = 5_000;
+const PTY_TEST_TIMEOUT_MS = 20_000;
 const ENTER_ALT = "\u001b[?1049h";
 const LEAVE_ALT = "\u001b[?1049l";
 const SHOW_CURSOR = "\u001b[?25h";
@@ -104,7 +106,7 @@ describe("leaving the alternate screen", () => {
  * Runs the demo TUI in a real PTY, so Ink uses the alternate screen as it does for users.
  * `CI` is set on purpose: a terminal is interactive whatever the CI variables say.
  */
-async function inPty(mode: "signal" | "reject", signal?: NodeJS.Signals) {
+async function inPty(mode: "signal" | "reject" | "hang", signal?: NodeJS.Signals) {
   let output = "";
   const decoder = new TextDecoder();
   const started = Promise.withResolvers<void>();
@@ -134,18 +136,36 @@ describe("leaving the alternate screen in a real terminal", () => {
     ["SIGTERM", 143],
     ["SIGHUP", 129],
   ] as const) {
-    test(`${signal} restores the screen, then the process exits with ${status}`, async () => {
-      const { output, code } = await inPty("signal", signal);
-      expect(output).toContain(ENTER_ALT);
-      expect(output.indexOf(LEAVE_ALT)).toBeGreaterThan(output.indexOf(ENTER_ALT));
-      expect(output.indexOf("RESTORED raw=false")).toBeGreaterThan(output.indexOf(LEAVE_ALT));
-      expect(code).toBe(status);
-    });
+    test(
+      `${signal} restores the screen, then the process exits with ${status}`,
+      async () => {
+        const { output, code } = await inPty("signal", signal);
+        expect(output).toContain(ENTER_ALT);
+        expect(output.indexOf(LEAVE_ALT)).toBeGreaterThan(output.indexOf(ENTER_ALT));
+        expect(output.indexOf("RESTORED raw=false")).toBeGreaterThan(output.indexOf(LEAVE_ALT));
+        expect(code).toBe(status);
+      },
+      PTY_TEST_TIMEOUT_MS,
+    );
   }
 
-  test("an unhandled rejection restores the screen and surfaces the error", async () => {
-    const { output } = await inPty("reject");
-    expect(output.indexOf(LEAVE_ALT)).toBeGreaterThan(output.indexOf(ENTER_ALT));
-    expect(output).toContain("FAILED Error: late close raw=false");
-  });
+  test(
+    "SIGTERM still exits with 143 when an adapter's close never settles",
+    async () => {
+      const { output, code } = await inPty("hang", "SIGTERM");
+      expect(output.indexOf("RESTORED raw=false")).toBeGreaterThan(output.indexOf(LEAVE_ALT));
+      expect(code).toBe(143);
+    },
+    PTY_TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "an unhandled rejection restores the screen and surfaces the error",
+    async () => {
+      const { output } = await inPty("reject");
+      expect(output.indexOf(LEAVE_ALT)).toBeGreaterThan(output.indexOf(ENTER_ALT));
+      expect(output).toContain("FAILED Error: late close raw=false");
+    },
+    PTY_TEST_TIMEOUT_MS,
+  );
 });

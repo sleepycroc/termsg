@@ -106,6 +106,10 @@ if (import.meta.main) {
     out: (text) => console.log(text),
     err: (text) => console.error(text),
     log: logFile(configDir),
-    startTui: async (adapters) => (await import("./tui/start.tsx")).startTui(adapters),
+    startTui: async (adapters) => {
+      const { startTui } = await import("./tui/start.tsx");
+      // An adapter still holding a socket must not keep termsg alive once its screen is gone.
+      process.exit(await startTui(adapters));
+    },
   });
 }
