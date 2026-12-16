@@ -1,4 +1,5 @@
 import { render, type RenderOptions } from "ink";
+import type { ReactNode } from "react";
 import type { AdapterMap } from "../core/effects.ts";
 import { App } from "./App.tsx";
 import { createSession } from "./session.ts";
@@ -8,12 +9,45 @@ export type TuiStreams = Pick<
   "stdin" | "stdout" | "stderr" | "debug" | "interactive"
 >;
 
+const CLOSING_SIGNALS = ["SIGTERM", "SIGHUP"] as const;
+
+/**
+ * Renders `node` full screen in the terminal's alternate screen until it exits. A closing
+ * signal, an uncaught exception or an unhandled rejection unmounts Ink first, which restores
+ * the primary screen, the cursor and cooked mode; the error then rejects the returned promise.
+ */
+export async function runFullScreen(node: ReactNode, streams: TuiStreams = {}): Promise<void> {
+  const app = render(node, {
+    ...streams,
+    exitOnCtrlC: false,
+    alternateScreen: true,
+    incrementalRendering: true,
+  });
+  // `Instance.unmount` drops its argument, so the failure is kept here and rethrown.
+  let failure: Error | undefined;
+  const stop = () => app.unmount();
+  const fail = (error: unknown) => {
+    failure ??= error instanceof Error ? error : new Error(String(error));
+    app.unmount();
+  };
+  for (const signal of CLOSING_SIGNALS) process.on(signal, stop);
+  process.on("uncaughtException", fail);
+  process.on("unhandledRejection", fail);
+  try {
+    await app.waitUntilExit();
+  } finally {
+    for (const signal of CLOSING_SIGNALS) process.off(signal, stop);
+    process.off("uncaughtException", fail);
+    process.off("unhandledRejection", fail);
+  }
+  if (failure !== undefined) throw failure;
+}
+
 /** Runs the terminal UI on `adapters` until the user quits, then closes every adapter. */
 export async function startTui(adapters: AdapterMap, streams: TuiStreams = {}): Promise<void> {
   const session = createSession(adapters);
-  const app = render(<App session={session} />, { ...streams, exitOnCtrlC: false });
   try {
-    await app.waitUntilExit();
+    await runFullScreen(<App session={session} />, streams);
   } finally {
     await session.close();
   }

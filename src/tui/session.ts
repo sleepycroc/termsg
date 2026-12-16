@@ -4,17 +4,15 @@ import { promptLabel } from "../core/labels.ts";
 import type { Effect, NavigatorInput, Step } from "../core/navigation.ts";
 import { reduce, start } from "../core/navigator.ts";
 import type { AdapterEvent } from "../core/types.ts";
-import { linesOf, type LineText } from "./lines.ts";
+import { applyOutputs, initialScreen, submitted, withStatus, type Screen } from "./screen.ts";
 
-export interface Line extends LineText {
-  readonly id: number;
-}
+/** What the pending effects are doing; a send outranks a load. */
+export type Busy = "sending" | "loading" | "idle";
 
 export interface Snapshot {
-  /** Append-only, so `<Static>` prints each line exactly once. */
-  readonly lines: readonly Line[];
+  readonly screen: Screen;
   readonly prompt: string;
-  readonly loading: boolean;
+  readonly busy: Busy;
   readonly quit: boolean;
 }
 
@@ -28,54 +26,56 @@ export interface Session {
 
 /**
  * Drives the navigator against an adapter set: runs each effect, feeds its result back and
- * turns adapter events into navigator input. One adapter failing only adds an error line.
+ * turns adapter events into navigator input. One adapter failing only sets the status line.
  */
 export function createSession(adapters: AdapterMap): Session {
   const listeners = new Set<() => void>();
   let state = start().state;
-  let pending = 0;
+  const pending = { sends: 0, loads: 0 };
   let closed = false;
-  let nextId = 0;
   let snapshot: Snapshot = {
-    lines: [],
+    screen: initialScreen,
     prompt: promptLabel(state.view),
-    loading: false,
+    busy: "idle",
     quit: false,
   };
 
-  const publish = (added: readonly LineText[], quit = snapshot.quit) => {
-    snapshot = {
-      lines: [...snapshot.lines, ...added.map((line) => ({ ...line, id: nextId++ }))],
-      prompt: promptLabel(state.view),
-      loading: pending > 0,
-      quit,
-    };
+  const busy = (): Busy => {
+    if (pending.sends > 0) return "sending";
+    return pending.loads > 0 ? "loading" : "idle";
+  };
+
+  const publish = (screen: Screen, quit = snapshot.quit) => {
+    snapshot = { screen, prompt: promptLabel(state.view), busy: busy(), quit };
     for (const listener of listeners) listener();
   };
 
-  const settle = (finish: () => void) => {
-    pending -= 1;
-    if (closed) return;
-    finish();
+  const track = (effect: Effect, delta: number) => {
+    if (effect.kind === "send") pending.sends += delta;
+    else pending.loads += delta;
   };
 
   const run = (effect: Effect) => {
+    const settle = (finish: () => void) => {
+      track(effect, -1);
+      if (!closed) finish();
+    };
     runEffect(effect, adapters).then(
       (input) => settle(() => dispatch(input)),
-      (error: unknown) => settle(() => publish([unexpected(error)])),
+      (error: unknown) => settle(() => publish(withStatus(snapshot.screen, unexpected(error)))),
     );
   };
 
-  const apply = (next: Step, echo: readonly LineText[] = []) => {
+  const apply = (next: Step, screen: Screen) => {
     state = next.state;
-    pending += next.effects.length;
-    publish([...echo, ...next.output.flatMap(linesOf)], next.quit || snapshot.quit);
+    for (const effect of next.effects) track(effect, 1);
+    publish(applyOutputs(screen, next.output), next.quit || snapshot.quit);
     for (const effect of next.effects) run(effect);
   };
 
-  const dispatch = (input: NavigatorInput) => apply(reduce(state, input));
+  const dispatch = (input: NavigatorInput) => apply(reduce(state, input), snapshot.screen);
 
-  apply(start());
+  apply(start(), snapshot.screen);
 
   const unsubscribers = [...adapters].flatMap(([service, adapter]) => {
     const listen = (event: AdapterEvent) => {
@@ -87,7 +87,7 @@ export function createSession(adapters: AdapterMap): Session {
       if (error instanceof AdapterError) {
         dispatch({ kind: "incoming", service, event: { type: "error", error } });
       } else {
-        publish([unexpected(error)]);
+        publish(withStatus(snapshot.screen, unexpected(error)));
       }
       return [];
     }
@@ -103,10 +103,7 @@ export function createSession(adapters: AdapterMap): Session {
     },
     submit(line) {
       if (closed) return;
-      const trimmed = line.trim();
-      const echo: LineText[] =
-        trimmed === "" ? [] : [{ tone: "input", text: `${snapshot.prompt} ${trimmed}` }];
-      apply(reduce(state, { kind: "line", line }), echo);
+      apply(reduce(state, { kind: "line", line }), submitted(snapshot.screen));
     },
     async close() {
       if (closed) return;
@@ -117,8 +114,8 @@ export function createSession(adapters: AdapterMap): Session {
   };
 }
 
-/** An adapter broke its contract by throwing a non-`AdapterError`; print it and keep running. */
-function unexpected(error: unknown): LineText {
+/** An adapter broke its contract by throwing a non-`AdapterError`; show it and keep running. */
+function unexpected(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error);
-  return { tone: "dim", text: `오류: ${message}` };
+  return `오류: ${message}`;
 }

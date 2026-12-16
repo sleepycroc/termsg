@@ -4,6 +4,7 @@ import type { AdapterMap } from "../core/effects.ts";
 import { AdapterError } from "../core/errors.ts";
 import { chatId, messageId, type AdapterEvent, type ServiceId } from "../core/types.ts";
 import { createDemoAdapters } from "../services/demo/adapter.ts";
+import { bodyLines } from "./lines.ts";
 import { createSession, type Session, type Snapshot } from "./session.ts";
 
 const WAIT_MS = 2_000;
@@ -36,18 +37,28 @@ function until(session: Session, predicate: (s: Snapshot) => boolean, what: stri
   });
 }
 
-const texts = (s: Snapshot) => s.lines.map((line) => line.text);
+const texts = (s: Snapshot) => [
+  ...bodyLines(s.screen).map((line) => line.text),
+  ...s.screen.status,
+];
 const hasLine = (text: string) => (s: Snapshot) => texts(s).includes(text);
 
 describe("createSession", () => {
-  test("a failing adapter becomes a dim error line and the others still load", async () => {
-    const session = createSession(
+  test("two failing adapters both reach the status line and the others still load", async () => {
+    const adapters = new Map(
       demoWith("slack", {
         listChats: () => Promise.reject(new AdapterError("network", "offline")),
       }),
     );
+    const mail = adapters.get("mail");
+    if (mail === undefined) throw new Error("no demo mail adapter");
+    adapters.set("mail", {
+      ...mail,
+      listChats: () => Promise.reject(new AdapterError("auth", "expired")),
+    });
+    const session = createSession(adapters);
     const home = await until(session, hasLine("[슬랙] network: offline"), "the slack error");
-    expect(home.lines.find((line) => line.text === "[슬랙] network: offline")?.tone).toBe("dim");
+    expect(home.screen.status).toEqual(["[슬랙] network: offline", "[메일] auth: expired"]);
     expect(texts(home)).toContain("1. [카톡] 엄마 (2) · 밥 먹었니");
 
     session.submit("/카톡");
@@ -123,13 +134,35 @@ describe("createSession", () => {
         },
       }),
     );
-    expect(session.snapshot().loading).toBe(true);
+    expect(session.snapshot().busy).toBe("loading");
     release.resolve();
-    const loaded = await until(session, (s) => !s.loading, "loading to finish");
+    const loaded = await until(session, (s) => s.busy === "idle", "loading to finish");
     expect(loaded.prompt).toBe(">");
     session.submit("/카톡");
     expect(session.snapshot().prompt).toBe("[카톡] >");
     await until(session, hasLine("대화가 없어요."), "the empty kakao list");
+    await session.close();
+  });
+
+  test("a pending send shows as sending, not loading, until it settles", async () => {
+    const release = Promise.withResolvers<void>();
+    const base = createDemoAdapters(() => new Date(0)).get("kakao");
+    if (base === undefined) throw new Error("no demo kakao adapter");
+    const session = createSession(
+      demoWith("kakao", {
+        send: async (id, text) => {
+          await release.promise;
+          return base.send(id, text);
+        },
+      }),
+    );
+    await until(session, hasLine("1. [카톡] 엄마 (2) · 밥 먹었니"), "the home timeline");
+    session.submit("엄마");
+    await until(session, (s) => s.busy === "idle", "the chat to load");
+    session.submit("안녕");
+    expect(session.snapshot().busy).toBe("sending");
+    release.resolve();
+    await until(session, (s) => s.busy === "idle", "the send to settle");
     await session.close();
   });
 
