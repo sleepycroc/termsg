@@ -107,7 +107,10 @@ describe("resize", () => {
     await ready(tui, 80);
     const before = tui.screen.raw().length;
     tui.resize(80, 14);
-    await tui.waitFor(() => tui.screen.raw().length > before, "the redraw");
+    // A redraw step would be scheduled with setImmediate during the resize, so it runs first.
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    tui.press("x");
+    await tui.waitFor(() => tui.inputLine() === "> x", "a later frame with the typed x");
     await ready(tui, 80);
     expect(tui.screen.raw().slice(before)).not.toContain(CLEAR_ALL);
     expect(count(tui.screen.text(), HOME)).toBe(1);
