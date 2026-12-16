@@ -65,6 +65,25 @@ describe("createSession", () => {
     await session.close();
   });
 
+  test("subscribe throwing a non-AdapterError prints the error and the rest still close", async () => {
+    let closed = 0;
+    const session = createSession(
+      demoWith("mail", {
+        subscribe: () => {
+          throw new TypeError("no socket");
+        },
+        close: async () => {
+          closed += 1;
+        },
+      }),
+    );
+    await until(session, hasLine("오류: no socket"), "the subscribe error line");
+    session.submit("/카톡");
+    await until(session, hasLine("1. 엄마 (2) · 밥 먹었니"), "the kakao list");
+    await session.close();
+    expect(closed).toBe(1);
+  });
+
   test("a message for a chat that is not open is one notification line", async () => {
     const listeners: ((event: AdapterEvent) => void)[] = [];
     const session = createSession(
