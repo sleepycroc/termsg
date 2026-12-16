@@ -1,51 +1,10 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import type { Adapter } from "../../core/adapter.ts";
 import { AdapterError } from "../../core/errors.ts";
-import { createDiscordAdapter } from "./adapter.ts";
-import { KIM, discordMessage, listen } from "./fixtures.test-support.ts";
+import { listen } from "./fixtures.test-support.ts";
+import { connect, deliverMessage, disconnect, firstFrame, op } from "./gateway.test-support.ts";
 import { BOT_INTENTS, OP } from "./gateway.ts";
-import {
-  ME,
-  json,
-  startMockDiscord,
-  type MockDiscord,
-  type ReceivedFrame,
-} from "./mock.test-support.ts";
 
-let mock: MockDiscord | undefined;
-let adapter: Adapter | undefined;
-
-function connect(tokenType: "bot" | "user") {
-  const server = startMockDiscord({ "GET /users/@me": () => json(ME) });
-  mock = server;
-  const created = createDiscordAdapter({ token: "tok", tokenType }, server.endpoints());
-  adapter = created;
-  return { server, adapter: created };
-}
-
-const op = (code: number) => (frame: ReceivedFrame) => frame.op === code;
-
-async function firstFrame(server: MockDiscord, what: string, code: number): Promise<ReceivedFrame> {
-  const [frame] = await server.frames(what, op(code));
-  if (frame === undefined) throw new Error(`no ${what}`);
-  return frame;
-}
-
-async function deliverMessage(
-  server: MockDiscord,
-  events: ReturnType<typeof listen>,
-  count: number,
-) {
-  server.dispatch("MESSAGE_CREATE", discordMessage(String(count), "11", KIM, `hi ${count}`));
-  return events.next(count);
-}
-
-afterEach(async () => {
-  await adapter?.close();
-  await mock?.stop();
-  adapter = undefined;
-  mock = undefined;
-});
+afterEach(disconnect);
 
 describe("discord gateway", () => {
   test("bot IDENTIFY sends the token with the four intents", async () => {
@@ -123,13 +82,16 @@ describe("discord gateway", () => {
     expect(server.connections).toEqual(["/gateway", "/resume"]);
   });
 
-  test("close code 4014 surfaces a permission error about the Message Content intent", async () => {
+  test.each([
+    [4004, "auth", "token"],
+    [4014, "permission", "Message Content"],
+  ])("close code %d surfaces a %s error mentioning %s", async (code, kind, hint) => {
     const { server, adapter: discord } = connect("bot");
-    server.gateway.identifyCloseCode = 4014;
+    server.gateway.identifyCloseCode = code;
     const [event] = await listen(discord).next(1);
     if (event?.type !== "error") throw new Error("expected an error event");
     expect(event.error).toBeInstanceOf(AdapterError);
-    expect(event.error).toMatchObject({ kind: "permission" });
-    expect(event.error.message).toContain("Message Content");
+    expect(event.error).toMatchObject({ kind });
+    expect(event.error.message).toContain(hint);
   });
 });

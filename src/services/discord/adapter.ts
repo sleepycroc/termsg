@@ -87,6 +87,10 @@ export function createDiscordAdapter(auth: DiscordAuth, endpoints: DiscordEndpoi
         );
       },
       onError: (error) => emit({ type: "error", error }),
+      onFatal: (error) => {
+        gateway = undefined;
+        emit({ type: "error", error });
+      },
     });
 
   return {

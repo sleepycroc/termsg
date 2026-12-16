@@ -154,6 +154,8 @@ export function startMockDiscord(routes: Readonly<Record<string, Route>>) {
       until(`${count} gateway connections`, () =>
         connections.length >= count ? connections : undefined,
       ),
+    openSockets: (count: number) =>
+      until(`${count} open gateway sockets`, () => (sockets.size === count ? true : undefined)),
     dispatch(t: string, d: unknown) {
       for (const ws of sockets) sendDispatch(ws, t, d);
     },

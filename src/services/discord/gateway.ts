@@ -36,6 +36,8 @@ export interface GatewayOptions {
   readonly random: () => number;
   readonly onMessage: (message: DiscordMessage) => void;
   readonly onError: (error: AdapterError) => void;
+  /** The gateway gave up for good; it will not reconnect. */
+  readonly onFatal: (error: AdapterError) => void;
 }
 
 export interface Gateway {
@@ -182,7 +184,7 @@ export function openGateway(options: GatewayOptions): Gateway {
         return;
       case OP.invalidSession:
         if (frame.d !== true) forgetSession();
-        restart(ws, frame.d === true ? 0 : 1000 + options.random() * 4000);
+        restart(ws, 1000 + options.random() * 4000);
         return;
       default:
         return;
@@ -197,7 +199,7 @@ export function openGateway(options: GatewayOptions): Gateway {
     const fatal = closeError(code);
     if (fatal !== undefined) {
       closed = true;
-      options.onError(fatal);
+      options.onFatal(fatal);
       return;
     }
     if (resuming || SESSION_LOST_CODES.has(code)) forgetSession();
