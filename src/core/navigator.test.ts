@@ -1,31 +1,19 @@
 import { describe, expect, test } from "bun:test";
-import { chat, effectOf, feed, message, only, type } from "./fixtures.test-support.ts";
+import { effectOf, feed, message, only, type } from "./fixtures.test-support.ts";
 import { AdapterError } from "./errors.ts";
-import { promptLabel } from "./labels.ts";
-import { MESSAGE_PAGE_SIZE, type Step } from "./navigation.ts";
+import { MESSAGE_PAGE_SIZE } from "./navigation.ts";
 import { start } from "./navigator.ts";
-import type { Chat } from "./types.ts";
-
-const mom = chat("kakao", "엄마", 2, 300);
-const momFriend = chat("kakao", "엄마친구", 0, 100);
-const uniClass = chat("kakao", "대학동기방", 5, 200);
-const highClass = chat("kakao", "고등동기방", 0, 50);
-const general = chat("slack", "#general", 3, 400);
-const dad = chat("imessage", "아빠", 0, 250);
-const quiet = chat("discord", "조용한방", 0);
-const kakaoChats = [highClass, mom, uniClass, momFriend];
-
-function home(chats: readonly Chat[] = [quiet, mom, general, dad]): Step {
-  return feed(start(), { kind: "homeLoaded", chats, failures: [] });
-}
-
-function kakaoList(): Step {
-  return feed(type(home(), "/카톡"), { kind: "chatsLoaded", service: "kakao", chats: kakaoChats });
-}
-
-function titles(step: Step): readonly string[] {
-  return only(step, "chatList").flatMap((list) => list.entries.map((entry) => entry.chat.title));
-}
+import {
+  dad,
+  general,
+  highClass,
+  home,
+  kakaoChats,
+  kakaoList,
+  mom,
+  titles,
+  uniClass,
+} from "./navigator.test-support.ts";
 
 describe("home timeline", () => {
   test("startup loads the home timeline", () => {
@@ -193,70 +181,5 @@ describe("chat", () => {
       kind: "rate_limited",
       message: "slow down",
     });
-  });
-});
-
-describe("search", () => {
-  const hitOld = message("kakao", uniClass.id, "금요일 회식", 200);
-  const hitNew = message("mail", "mail:인사팀", "회식 장소", 600);
-
-  test("at home searches every service; a result number opens its chat", () => {
-    const searching = type(home(), "/검색 회식");
-    expect(searching.effects).toEqual([{ kind: "search", scope: "all", query: "회식" }]);
-    const shown = feed(searching, {
-      kind: "searchResults",
-      scope: "all",
-      query: "회식",
-      messages: [hitOld, hitNew],
-      chats: [uniClass],
-      failures: [],
-    });
-    const [results] = only(shown, "results");
-    expect(results?.entries.map((e) => [e.number, e.chat.title, e.message.text])).toEqual([
-      [1, "mail:인사팀", "회식 장소"],
-      [2, "대학동기방", "금요일 회식"],
-    ]);
-    expect(only(type(shown, "회식"), "notice")[0]?.notice).toEqual({ code: "pickByNumber" });
-    expect(type(shown, "2").state.view).toEqual({ kind: "chat", service: "kakao", chat: uniClass });
-  });
-
-  test("in a list searches that service and back returns to the list", () => {
-    const searching = type(kakaoList(), "/search 회식");
-    expect(searching.effects).toEqual([{ kind: "search", scope: "kakao", query: "회식" }]);
-    expect(type(searching, "/뒤로").state.view).toEqual({ kind: "list", service: "kakao" });
-  });
-
-  test("no hits is a notice", () => {
-    const step = feed(type(home(), "/검색 없음"), {
-      kind: "searchResults",
-      scope: "all",
-      query: "없음",
-      messages: [],
-      chats: [],
-      failures: [],
-    });
-    expect(only(step, "notice")[0]?.notice).toEqual({ code: "noResults", query: "없음" });
-  });
-});
-
-describe("commands", () => {
-  test("help, quit, unknown and missing query", () => {
-    expect(only(type(home(), "/도움"), "help")[0]?.entries.length).toBeGreaterThan(0);
-    expect(type(home(), "/종료").quit).toBe(true);
-    expect(only(type(home(), "/라인"), "notice")[0]?.notice).toEqual({
-      code: "unknownCommand",
-      command: "라인",
-    });
-    expect(only(type(home(), "/검색"), "notice")[0]?.notice).toEqual({ code: "missingQuery" });
-  });
-});
-
-describe("prompt label", () => {
-  test("follows the screen", () => {
-    expect(promptLabel(home().state.view)).toBe(">");
-    expect(promptLabel(kakaoList().state.view)).toBe("[카톡] >");
-    expect(promptLabel(type(kakaoList(), "엄마").state.view)).toBe("[카톡 → 엄마] >");
-    expect(promptLabel(type(kakaoList(), "/검색 회식").state.view)).toBe("[카톡 검색: 회식] >");
-    expect(promptLabel(type(home(), "/검색 회식").state.view)).toBe("[검색: 회식] >");
   });
 });
