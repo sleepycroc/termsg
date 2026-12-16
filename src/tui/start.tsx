@@ -10,6 +10,14 @@ export type TuiStreams = Pick<
   "stdin" | "stdout" | "stderr" | "debug" | "interactive"
 >;
 
+/**
+ * Ink turns interactive rendering off whenever CI variables are set, even on a real terminal,
+ * which would leave a user with `CI` in their shell staring at a blank screen. A chat app
+ * decides by the terminal alone.
+ */
+const isTerminal = (stream: NodeJS.WritableStream): boolean =>
+  "isTTY" in stream && stream.isTTY === true;
+
 const CLOSING_SIGNALS = ["SIGTERM", "SIGHUP"] as const;
 type ClosingSignal = (typeof CLOSING_SIGNALS)[number];
 
@@ -22,6 +30,7 @@ type ClosingSignal = (typeof CLOSING_SIGNALS)[number];
 export async function runFullScreen(node: ReactNode, streams: TuiStreams = {}): Promise<number> {
   const app = render(node, {
     ...streams,
+    interactive: streams.interactive ?? isTerminal(streams.stdout ?? process.stdout),
     exitOnCtrlC: false,
     alternateScreen: true,
     incrementalRendering: true,

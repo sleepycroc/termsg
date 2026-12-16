@@ -100,13 +100,16 @@ describe("leaving the alternate screen", () => {
   });
 });
 
-/** Runs the demo TUI in a real PTY, so Ink uses the alternate screen as it does for users. */
+/**
+ * Runs the demo TUI in a real PTY, so Ink uses the alternate screen as it does for users.
+ * `CI` is set on purpose: a terminal is interactive whatever the CI variables say.
+ */
 async function inPty(mode: "signal" | "reject", signal?: NodeJS.Signals) {
   let output = "";
   const decoder = new TextDecoder();
   const started = Promise.withResolvers<void>();
   const proc = Bun.spawn(["bun", join(import.meta.dir, "exit-child.test-support.ts"), mode], {
-    env: { ...process.env, TERM: "xterm-256color" },
+    env: { ...process.env, TERM: "xterm-256color", CI: "true" },
     terminal: {
       cols: 80,
       rows: 24,
