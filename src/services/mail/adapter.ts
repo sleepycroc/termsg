@@ -28,8 +28,10 @@ export function createMailAdapter({ address, store, sender }: MailConnection): A
   const emit = (event: AdapterEvent) => {
     for (const listener of listeners) listener(event);
   };
-  const parseAll = (mails: readonly RawMail[]) =>
-    Promise.all(mails.map((mail) => parseMail(mail, address)));
+  const parseAll = async (mails: readonly RawMail[]) =>
+    (await Promise.all(mails.map((mail) => parseMail(mail, address)))).filter(
+      (entry) => entry !== undefined,
+    );
 
   async function scan(): Promise<void> {
     const [inbox, sent] = await Promise.all([
@@ -42,7 +44,7 @@ export function createMailAdapter({ address, store, sender }: MailConnection): A
 
   async function deliver(mail: RawMail): Promise<void> {
     const entry = await parseMail(mail, address);
-    if (entries.some((known) => known.key === entry.key)) return;
+    if (entry === undefined || entries.some((known) => known.key === entry.key)) return;
     entries = mergeEntries(entries, [entry]);
     emit({ type: "message", message: toMessage(entry) });
   }

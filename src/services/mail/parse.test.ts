@@ -18,9 +18,9 @@ describe("parseMail with .eml fixtures", () => {
 
   test("converts an HTML-only body to text", async () => {
     const entry = await parseMail(await fixture("inbox-bob-html.eml", "inbox", 2, false), ME);
-    expect(entry.text).toStartWith("Invoice ready\nYour invoice is ready.");
-    expect(entry.text).toContain("Bob");
-    expect(entry.text).not.toMatch(/<\/?[a-z]+>/);
+    expect(entry?.text).toStartWith("Invoice ready\nYour invoice is ready.");
+    expect(entry?.text).toContain("Bob");
+    expect(entry?.text).not.toMatch(/<\/?[a-z]+>/);
   });
 
   test("a sent mail belongs to its recipient and drops a two-line attribution quote", async () => {
@@ -39,5 +39,9 @@ describe("parseMail with .eml fixtures", () => {
       "alias@example.com",
     );
     expect(entry).toMatchObject({ fromMe: true, counterpart: { address: "alice@example.com" } });
+  });
+
+  test("received mail without a From address belongs to no chat", async () => {
+    expect(await parseMail(await fixture("inbox-no-from.eml", "inbox", 4), ME)).toBeUndefined();
   });
 });

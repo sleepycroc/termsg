@@ -1,6 +1,14 @@
 import type { CredentialField, ServiceDefinition } from "../../core/adapter.ts";
 import { createMailAdapter } from "./adapter.ts";
-import { connectImap, createImapStore } from "./imap.ts";
+import {
+  connectImap,
+  imapFlowClient,
+  logoutImap,
+  sentMailboxPath,
+  type ClientFactory,
+} from "./imap-client.ts";
+import { timerDelay } from "./imap-watch.ts";
+import { createImapStore } from "./imap.ts";
 import { resolveAccount } from "./presets.ts";
 import { createSmtpSender } from "./smtp.ts";
 
@@ -36,27 +44,41 @@ const CREDENTIALS: readonly CredentialField[] = [
   },
 ];
 
-export const mailService: ServiceDefinition = {
-  id: "mail",
-  credentials: CREDENTIALS,
-  create(ctx) {
-    const account = resolveAccount(ctx.credentials);
-    return createMailAdapter({
-      address: account.address,
-      store: createImapStore(account, (message) => ctx.log(message)),
-      sender: createSmtpSender(account),
-    });
-  },
-  async verify(ctx) {
-    const account = resolveAccount(ctx.credentials);
-    const imap = await connectImap(account);
-    await imap.logout();
-    const smtp = createSmtpSender(account);
-    try {
-      await smtp.verify();
-    } finally {
-      smtp.close();
-    }
-    return { account: account.address };
-  },
-};
+export function createMailService(createClient: ClientFactory): ServiceDefinition {
+  return {
+    id: "mail",
+    credentials: CREDENTIALS,
+    create(ctx) {
+      const account = resolveAccount(ctx.credentials);
+      return createMailAdapter({
+        address: account.address,
+        store: createImapStore(account, {
+          createClient,
+          log: (message) => ctx.log(message),
+          delay: timerDelay,
+        }),
+        sender: createSmtpSender(account),
+      });
+    },
+    async verify(ctx) {
+      const account = resolveAccount(ctx.credentials);
+      const imap = await connectImap(account, createClient, (error) =>
+        ctx.log(`mail: IMAP connection error: ${error.message}`),
+      );
+      try {
+        await sentMailboxPath(imap);
+      } finally {
+        await logoutImap(imap);
+      }
+      const smtp = createSmtpSender(account);
+      try {
+        await smtp.verify();
+      } finally {
+        smtp.close();
+      }
+      return { account: account.address };
+    },
+  };
+}
+
+export const mailService = createMailService(imapFlowClient);

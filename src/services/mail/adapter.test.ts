@@ -32,6 +32,20 @@ describe("mail adapter", () => {
     ]);
   });
 
+  test("a received mail without From does not break the chat list", async () => {
+    const mails = [...(await mailboxFixtures()), await fixture("inbox-no-from.eml", "inbox", 4)];
+    const adapter = createMailAdapter({
+      address: ME,
+      store: fakeStore(mails, false).store,
+      sender: fakeSender().sender,
+    });
+    expect((await adapter.listChats()).map((c) => String(c.id))).toEqual([
+      "alice@example.com",
+      "bob@example.org",
+      "carol@example.net",
+    ]);
+  });
+
   test("a chat merges both mailboxes by date, oldest first", async () => {
     const { adapter } = await setup();
     const messages = await adapter.fetchMessages(ALICE, { limit: 10 });

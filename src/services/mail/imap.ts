@@ -1,109 +1,68 @@
-import {
-  ImapFlow,
-  type FetchMessageObject,
-  type ImapFlowOptions,
-  type SearchObject,
-} from "imapflow";
-import { AdapterError } from "../../core/errors.ts";
-import { assertNever } from "../../core/types.ts";
+import type { SearchObject } from "imapflow";
 import { connectionFailure } from "./failure.ts";
+import {
+  BY_UID,
+  connectImap,
+  logoutImap,
+  sentMailboxPath,
+  type ClientFactory,
+  type ImapClient,
+} from "./imap-client.ts";
+import { fetchMails, type FetchedMails, type SourceCache } from "./imap-fetch.ts";
+import { watchInbox, type Delay } from "./imap-watch.ts";
 import type { MailAccount } from "./presets.ts";
-import type { MailStore, Mailbox, RawMail } from "./transport.ts";
+import type { MailStore, Mailbox } from "./transport.ts";
 
-const SENT_SPECIAL_USE = "\\Sent";
 const SEEN_FLAG = "\\Seen";
 const GMAIL_CAPABILITY = "X-GM-EXT-1";
-const FETCH_QUERY = { uid: true, flags: true, internalDate: true, source: true } as const;
+
+export interface ImapDeps {
+  readonly createClient: ClientFactory;
+  readonly log: (message: string) => void;
+  readonly delay: Delay;
+}
 
 interface Session {
-  readonly client: ImapFlow;
+  readonly client: ImapClient;
   readonly sentPath: string;
 }
 
-function clientOptions({ imap, address, password }: MailAccount): ImapFlowOptions {
-  const base: ImapFlowOptions = {
-    host: imap.host,
-    port: imap.port,
-    auth: { user: address, pass: password },
-    logger: false,
-  };
-  switch (imap.security) {
-    case "tls":
-      return { ...base, secure: true };
-    case "starttls":
-      return { ...base, secure: false, doSTARTTLS: true };
-    case "loopback":
-      return { ...base, secure: false, tls: { rejectUnauthorized: false } };
-    default:
-      return assertNever(imap.security);
-  }
-}
-
-function toRaw(mailbox: Mailbox, message: FetchMessageObject): RawMail[] {
-  if (message.source === undefined) return [];
-  const date = message.internalDate;
-  return [
-    {
-      mailbox,
-      uid: message.uid,
-      seen: message.flags?.has(SEEN_FLAG) ?? false,
-      receivedAt: date instanceof Date ? date : new Date(date ?? 0),
-      source: message.source,
-    },
-  ];
-}
-
-async function collect(
-  client: ImapFlow,
-  mailbox: Mailbox,
-  range: number[] | string,
-  byUid: boolean,
-): Promise<RawMail[]> {
-  const mails: RawMail[] = [];
-  for await (const message of client.fetch(range, FETCH_QUERY, { uid: byUid })) {
-    mails.push(...toRaw(mailbox, message));
-  }
-  return mails;
-}
-
-async function matching(client: ImapFlow, mailbox: Mailbox, query: SearchObject, limit?: number) {
-  const uids = await client.search(query, { uid: true });
-  const picked = uids === false || uids === undefined ? [] : uids.slice(-(limit ?? uids.length));
-  return picked.length === 0 ? [] : collect(client, mailbox, picked, true);
-}
-
-export async function connectImap(account: MailAccount): Promise<ImapFlow> {
-  const client = new ImapFlow(clientOptions(account));
-  try {
-    await client.connect();
-  } catch (error) {
-    throw connectionFailure(error);
-  }
-  return client;
-}
-
-async function openSession(account: MailAccount, log: (message: string) => void): Promise<Session> {
-  const client = await connectImap(account);
-  client.on("error", (error) => log(`mail: IMAP connection error: ${error.message}`));
-  const sent = (await client.list()).find((box) => box.specialUse === SENT_SPECIAL_USE);
-  if (sent === undefined) throw new AdapterError("unsupported", "the server has no \\Sent mailbox");
-  return { client, sentPath: sent.path };
-}
-
-export function createImapStore(account: MailAccount, log: (message: string) => void): MailStore {
+export function createImapStore(account: MailAccount, deps: ImapDeps): MailStore {
   let session: Promise<Session> | undefined;
+  const sources = new Map<Mailbox, SourceCache>();
+  const connect = (onError: (error: Error) => void) =>
+    connectImap(account, deps.createClient, onError);
 
-  const connected = (): Promise<Session> => {
-    session ??= openSession(account, log).catch((error: unknown) => {
-      session = undefined;
-      throw connectionFailure(error);
+  function open(): Promise<Session> {
+    const opening = (async () => {
+      const client = await connect((error) =>
+        deps.log(`mail: IMAP connection error: ${error.message}`),
+      );
+      client.on("close", () => {
+        if (session === opening) session = undefined;
+      });
+      try {
+        return { client, sentPath: await sentMailboxPath(client) };
+      } catch (error) {
+        client.close();
+        throw error;
+      }
+    })();
+    session = opening;
+    opening.catch(() => {
+      if (session === opening) session = undefined;
     });
-    return session;
-  };
+    return opening;
+  }
 
-  async function inMailbox<T>(mailbox: Mailbox, work: (client: ImapFlow) => Promise<T>) {
+  async function connected(): Promise<Session> {
+    const current = await (session ?? open());
+    return current.client.usable ? current : open();
+  }
+
+  async function inMailbox<T>(mailbox: Mailbox, work: (client: ImapClient) => Promise<T>) {
+    const { client, sentPath } = await connected();
     try {
-      const { client, sentPath } = await connected();
       const lock = await client.getMailboxLock(mailbox === "inbox" ? "INBOX" : sentPath);
       try {
         return await work(client);
@@ -115,18 +74,30 @@ export function createImapStore(account: MailAccount, log: (message: string) => 
     }
   }
 
+  const matching = (mailbox: Mailbox, query: SearchObject, limit?: number) =>
+    inMailbox(mailbox, async (client): Promise<FetchedMails> => {
+      const uids = await client.search(query, BY_UID);
+      const picked =
+        uids === false || uids === undefined ? [] : uids.slice(-(limit ?? uids.length));
+      return fetchMails(client, {
+        mailbox,
+        uids: picked,
+        known: sources.get(mailbox) ?? new Map(),
+      });
+    });
+
   return {
-    recent: (mailbox, limit) =>
-      inMailbox(mailbox, (client) => matching(client, mailbox, { all: true }, limit)),
+    async recent(mailbox, limit) {
+      const fetched = await matching(mailbox, { all: true }, limit);
+      sources.set(mailbox, fetched.sources);
+      return fetched.mails;
+    },
     async search(query) {
-      const searchIn = (mailbox: Mailbox) =>
-        inMailbox(mailbox, (client) =>
-          matching(
-            client,
-            mailbox,
-            client.capabilities.has(GMAIL_CAPABILITY) ? { gmraw: query } : { text: query },
-          ),
-        );
+      const searchIn = async (mailbox: Mailbox) => {
+        const { client } = await connected();
+        const gmail = client.capabilities.has(GMAIL_CAPABILITY);
+        return (await matching(mailbox, gmail ? { gmraw: query } : { text: query })).mails;
+      };
       return [...(await searchIn("inbox")), ...(await searchIn("sent"))];
     },
     async savesSentCopies() {
@@ -140,40 +111,20 @@ export function createImapStore(account: MailAccount, log: (message: string) => 
         throw connectionFailure(error);
       }
     },
-    watchInbox(listener, onError) {
-      let stopped = false;
-      let watcher: ImapFlow | undefined;
-      const report = (error: unknown) => onError(connectionFailure(error));
-      const start = async () => {
-        const client = await connectImap(account);
-        if (stopped) return client.logout();
-        watcher = client;
-        client.on("error", report);
-        client.on("exists", ({ count, prevCount }) => {
-          if (count <= prevCount) return;
-          collect(client, "inbox", `${prevCount + 1}:*`, false).then(
-            (mails) => mails.forEach(listener),
-            report,
-          );
-        });
-        await client.mailboxOpen("INBOX");
-      };
-      start().catch(report);
-      return () => {
-        stopped = true;
-        watcher?.close();
-      };
-    },
+    watchInbox: (onMail, onError) =>
+      watchInbox({ open: connect, delay: deps.delay }, { onMail, onError }),
     async close() {
       const pending = session;
       session = undefined;
       if (pending === undefined) return;
+      let opened: Session;
       try {
-        await (await pending).client.logout();
-      } catch (error) {
-        if (error instanceof AdapterError) return;
-        throw connectionFailure(error);
+        opened = await pending;
+      } catch {
+        // The call that started this connection already received the failure.
+        return;
       }
+      await logoutImap(opened.client);
     },
   };
 }

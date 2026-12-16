@@ -41,15 +41,22 @@ function referenceList(references: string | string[] | undefined): string[] {
   return Array.isArray(references) ? references : references.split(/\s+/).filter(Boolean);
 }
 
-/** `me` is the account address in lowercase. */
-export async function parseMail(raw: RawMail, me: string): Promise<MailEntry> {
+/** `me` is the account address in lowercase. Mail in Sent is mine, so it always has a chat. */
+export function parseMail(
+  raw: RawMail & { readonly mailbox: "sent" },
+  me: string,
+): Promise<MailEntry>;
+/** Undefined for received mail without a From address: it belongs to no chat. */
+export function parseMail(raw: RawMail, me: string): Promise<MailEntry | undefined>;
+export async function parseMail(raw: RawMail, me: string): Promise<MailEntry | undefined> {
   const parsed = await simpleParser(raw.source);
   const [from] = people(parsed.from);
   const fromMe = raw.mailbox === "sent" || from?.address === me;
   const recipients = [...people(parsed.to), ...people(parsed.cc)];
   const counterpart = fromMe
     ? (recipients.find((person) => person.address !== me) ?? { address: me, name: "" })
-    : (from ?? { address: "", name: "" });
+    : from;
+  if (counterpart === undefined) return undefined;
   const subject = parsed.subject?.trim() ?? "";
   const body = trimQuotedReply(parsed.text ?? "");
   const messageId = parsed.messageId;
