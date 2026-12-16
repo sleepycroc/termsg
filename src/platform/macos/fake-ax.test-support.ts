@@ -10,9 +10,10 @@ import type {
   Frame,
 } from "./ax-node.ts";
 
-/** Shared state of one fake desktop: a lock switch and a log of every write and action. */
+/** Shared state of one fake desktop: a lock switch, a log of every write and action, and a read count. */
 export class FakeWorld {
   locked = false;
+  reads = 0;
   readonly log: string[] = [];
 }
 
@@ -39,6 +40,8 @@ export class FakeAxNode implements AxNode {
   children: FakeAxNode[] = [];
   windows: FakeAxNode[] = [];
   frameValue: Frame | undefined;
+  /** Attribute reads answered by this element. */
+  reads = 0;
 
   constructor(world: FakeWorld, props: FakeProps, children: readonly FakeAxNode[] = []) {
     this.world = world;
@@ -59,19 +62,28 @@ export class FakeAxNode implements AxNode {
     return this.strings.get("AXTitle") ?? this.strings.get("AXRole") ?? "?";
   }
 
+  #read(): void {
+    this.reads += 1;
+    this.world.reads += 1;
+  }
+
   string(attribute: AxStringAttribute): string | undefined {
+    this.#read();
     return this.world.locked ? undefined : this.strings.get(attribute);
   }
 
   boolean(attribute: AxBooleanAttribute): boolean | undefined {
+    this.#read();
     return this.world.locked ? undefined : this.booleans.get(attribute);
   }
 
   element(attribute: AxElementAttribute): AxNode | undefined {
+    this.#read();
     return this.world.locked ? undefined : this.links.get(attribute);
   }
 
   elements(attribute: AxElementListAttribute): readonly AxNode[] {
+    this.#read();
     if (this.world.locked) return [];
     switch (attribute) {
       case "AXChildren":
@@ -90,6 +102,7 @@ export class FakeAxNode implements AxNode {
   }
 
   frame(): Frame | undefined {
+    this.#read();
     return this.world.locked ? undefined : this.frameValue;
   }
 

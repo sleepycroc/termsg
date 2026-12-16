@@ -19,12 +19,18 @@ everything it sees is what the app you are signed into shows.
   remembered while they stay open. When the chat list window cannot be found, termsg presses
   창 > 채팅 in KakaoTalk's menu bar to show it again.
 - **Chat ids** are local: the room title, with ` (2)`, ` (3)` … for later rows that share a title.
-  They are kept in `chat-ids.json` in this service's state directory.
+  They are kept in `chat-ids.json` in this service's state directory. The suffixes follow the order
+  of the rows in the chat list, which changes as chats get new messages, so `X (2)` names "the second
+  `X` row" and can point at a different room after the list reorders.
 - **Opening a chat**: chat rows ignore clicks through AX, so termsg types the name into the chat list
   search (`AXSelectedText`), opens the row's context menu (`AXShowMenu`) and presses `채팅방 열기`.
   The menu appears only while KakaoTalk is in front, so termsg brings KakaoTalk forward for that moment
   and then gives the front back to the app you were using. An opened chat window stays open, so later
   reads and sends cause no visible change.
+- **Windows of chats sharing a title**: window titles do not say which of two same-titled rooms they
+  show, so termsg remembers the window that appeared when it opened each chat and uses only that one.
+  A window with a shared title that termsg did not open itself (for example one you opened by hand) is
+  never guessed: reads fail with `unavailable` and sends with `not_sent` until you close it.
 - **Reading**: a bubble closer to the window's right edge is yours; rows with near-equal margins are
   separators (dates, notices). Photos and emoticons show as `[사진/이모티콘]`.
 - **Sending**: the text goes into the chat window's composer and 전송 (or Return) is pressed. termsg then
@@ -32,9 +38,16 @@ everything it sees is what the app you are signed into shows.
   Otherwise the send fails with `not_sent` (the text stayed in the composer and was cleared) or
   `uncertain` (check the chat yourself). termsg never resends on its own, and it refuses to overwrite a
   draft already in the composer.
-- **Watching**: every 2 seconds termsg reads the chat list's unread counts and each open chat window's
-  row count, and walks only the last 25 rows of a window whose count changed.
+- **Watching**: every 2 seconds termsg compares a few cheap values: the chat list's row count, the
+  labels of its top 3 rows, and each open chat window's row count. Windows are classified once and
+  their transcript table and composer are remembered. Only a window whose row count changed has its
+  last 25 rows walked, and the chat list is parsed only when its top changed (and at least every
+  30 seconds, for chats that do not move to the top, such as below pinned ones).
   Chats without an open window report their list preview when their unread count grows.
+  A failure (for example a locked screen) is reported once when it starts; recovery is silent.
+- **Message ids** come from the bubble's direction, text and shown clock minute, numbered when the same
+  text repeats within a minute, so a watched message keeps its id in later reads. A page of history
+  walks back from the end only as far as it needs.
 
 ## Limits
 
@@ -64,8 +77,9 @@ bun run kakao:dump out.txt    # or to a file you name
 ```
 
 The dump lists the open KakaoTalk windows' AX tree (role, subrole, identifier, title, description,
-the first 40 characters of each value, and frame), up to 4,000 nodes. It contains chat names and
-message snippets, so review or trim it before sharing.
+the first 12 characters of each value, and frame), up to 4,000 nodes. Message bubbles and the composer
+(text areas and text fields) are listed without their text. It still contains chat names and short
+label snippets such as list previews, so review or trim it before sharing.
 
 ## Owner live-test checklist
 

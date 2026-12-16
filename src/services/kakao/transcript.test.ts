@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { chatId } from "../../core/types.ts";
+import { ChatWindow } from "./chat-window.ts";
 import { FakeKakao, NOW, WINDOW } from "./fake-kakao.test-support.ts";
-import { ME, readTranscript, sideOf, toMessages } from "./transcript.ts";
+import { ME, sideOf, toMessages } from "./transcript.ts";
 
 describe("bubble direction", () => {
   test.each([
@@ -30,7 +31,7 @@ describe("transcript parsing", () => {
 
   test("reads sender, text, direction and time of each bubble, oldest first", () => {
     const { room } = transcript();
-    expect(readTranscript(room.window, 100, NOW)).toEqual([
+    expect(new ChatWindow(room.window).read(100, NOW)).toEqual([
       { sender: "엄마", text: "밥 먹었니", mine: false, sentAt: new Date(2026, 11, 15, 21, 58) },
       { sender: "엄마", text: "어디야", mine: false, sentAt: new Date(2026, 11, 15, 21, 58) },
       { sender: ME, text: "곧 가", mine: true, sentAt: new Date(2026, 11, 15, 22, 1) },
@@ -45,7 +46,7 @@ describe("transcript parsing", () => {
 
   test("walks only the requested number of last rows", () => {
     const { room } = transcript();
-    expect(readTranscript(room.window, 2, NOW).map((bubble) => bubble.text)).toEqual([
+    expect(new ChatWindow(room.window).read(2, NOW).map((bubble) => bubble.text)).toEqual([
       "곧 가",
       `${"가".repeat(500)}…`,
     ]);
@@ -57,7 +58,7 @@ describe("transcript parsing", () => {
       kakao.node({ role: "AXImage", frame: { x: 160, y: 0, width: 120, height: 120 } }),
     ]);
     const room = kakao.chatWindow("엄마", [photo]);
-    expect(readTranscript(room.window, 10, NOW)).toMatchObject([
+    expect(new ChatWindow(room.window).read(10, NOW)).toMatchObject([
       { text: "[사진/이모티콘]", mine: false },
     ]);
   });

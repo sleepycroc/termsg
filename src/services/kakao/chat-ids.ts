@@ -8,9 +8,12 @@ interface Entry {
 }
 
 export interface ChatRef {
+  readonly id: ChatId;
   readonly title: string;
   /** 0 for the first chat list row with this title, 1 for the second, and so on. */
   readonly occurrence: number;
+  /** Another known chat has the same title, so a window's title does not tell them apart. */
+  readonly shared: boolean;
 }
 
 const FILE_NAME = "chat-ids.json";
@@ -83,11 +86,18 @@ export class ChatIds {
     const entry = this.#entries.find((candidate) => candidate.id === id);
     if (entry === undefined) return undefined;
     const sameTitle = this.#entries.filter((candidate) => candidate.title === entry.title);
-    return { title: entry.title, occurrence: sameTitle.indexOf(entry) };
+    return {
+      id: entry.id,
+      title: entry.title,
+      occurrence: sameTitle.indexOf(entry),
+      shared: sameTitle.length > 1,
+    };
   }
 
-  idFor(title: string): ChatId | undefined {
-    return this.#entries.find((entry) => entry.title === title)?.id;
+  /** The id of the only known chat with this title. */
+  soleIdFor(title: string): ChatId | undefined {
+    const [only, other] = this.#entries.filter((entry) => entry.title === title);
+    return other === undefined ? only?.id : undefined;
   }
 
   #mint(title: string): ChatId {

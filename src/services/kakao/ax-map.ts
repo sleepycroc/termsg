@@ -22,6 +22,9 @@ export const KAKAO = {
   sendButtonTitle: "전송",
   /** Folded bubbles (about 500+ characters) end with this mark. */
   foldMark: "…",
+  /** Menu bar path that shows the chat list window again: 창 > 채팅. */
+  windowMenuTitles: ["창", "Window"],
+  chatListMenuItem: "채팅",
 } as const;
 
 export const ROLE = {
@@ -45,6 +48,10 @@ export const BUDGET = {
   row: 120,
   /** Transcript rows walked per watch tick. */
   watchRows: 25,
+  /** Top chat list rows compared each watch tick; a chat with a new message moves up. */
+  watchListRows: 3,
+  /** Watch ticks after which the whole chat list is parsed even if its top looks unchanged. */
+  listRescanTicks: 15,
   /** Bubble centres closer than this to equal margins are separators. */
   centerTolerance: 12,
   /** Polls while waiting for KakaoTalk to react, and the pause between them. */

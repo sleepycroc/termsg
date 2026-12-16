@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { rejection } from "../../core/fixtures.test-support.ts";
+import { ChatWindow as ChatView } from "./chat-window.ts";
 import { FakeKakao, withStateDir, type ChatWindow } from "./fake-kakao.test-support.ts";
 import { sendText } from "./send.ts";
 import { KakaoSession } from "./session.ts";
@@ -37,7 +38,7 @@ async function sendWith(
   setup(room);
   const outcome = await withStateDir(async (dir) => {
     const session = new KakaoSession(kakao.deps(dir));
-    return sendText(session, await session.connect(), room.window, "안녕").catch(
+    return sendText(session, await session.connect(), new ChatView(room.window), "안녕").catch(
       (error: unknown) => error,
     );
   });
@@ -97,7 +98,7 @@ describe("send verification", () => {
     const empty = kakao.node({ role: "AXWindow", title: "엄마" });
     const error = await withStateDir(async (dir) => {
       const session = new KakaoSession(kakao.deps(dir));
-      return rejection(sendText(session, await session.connect(), empty, "안녕"));
+      return rejection(sendText(session, await session.connect(), new ChatView(empty), "안녕"));
     });
     expect(error).toMatchObject({ kind: "not_sent" });
   });

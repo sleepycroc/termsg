@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { AdapterError } from "../../core/errors.ts";
+import { chatId } from "../../core/types.ts";
 import { rejection } from "../../core/fixtures.test-support.ts";
 import { FakeKakao, playOpenRoute, withStateDir } from "./fake-kakao.test-support.ts";
 import { openChat } from "./open-chat.ts";
@@ -8,7 +9,9 @@ import { KakaoSession } from "./session.ts";
 async function open(kakao: FakeKakao, title: string, occurrence = 0) {
   return withStateDir(async (dir) => {
     const session = new KakaoSession(kakao.deps(dir));
-    return openChat(session, await session.connect(), { title, occurrence });
+    const id = chatId(occurrence === 0 ? title : `${title} (${occurrence + 1})`);
+    const ref = { id, title, occurrence, shared: occurrence > 0 };
+    return (await openChat(session, await session.connect(), ref)).node;
   });
 }
 

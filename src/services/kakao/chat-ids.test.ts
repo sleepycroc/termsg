@@ -10,7 +10,12 @@ describe("chat ids", () => {
       const ids = await ChatIds.load(dir);
       const [, second] = await ids.assign(["엄마", "엄마"]);
       if (second === undefined) throw new Error("expected two ids");
-      expect((await ChatIds.load(dir)).resolve(second)).toEqual({ title: "엄마", occurrence: 1 });
+      expect((await ChatIds.load(dir)).resolve(second)).toEqual({
+        id: second,
+        title: "엄마",
+        occurrence: 1,
+        shared: true,
+      });
     });
   });
 

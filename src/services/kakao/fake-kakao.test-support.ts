@@ -134,15 +134,20 @@ export interface ChatWindow {
   readonly button: FakeAxNode;
 }
 
+/** The room each row opens: by room name, or by row index when titles repeat. */
+export type Rooms =
+  | Readonly<Record<string, ChatWindow>>
+  | ((index: number) => ChatWindow | undefined);
+
 /**
  * Plays KakaoTalk's open route: `AXSelectedText` filters the list, `AXShowMenu` on a
- * cell shows a menu only while the app is in front, and 채팅방 열기 opens `rooms[name]`.
+ * cell shows a menu only while the app is in front, and 채팅방 열기 opens the row's room.
  */
 export function playOpenRoute(
   kakao: FakeKakao,
   rows: readonly ListRow[],
-  rooms: Readonly<Record<string, ChatWindow>>,
-): void {
+  rooms: Rooms,
+): FakeAxNode[] {
   const all = kakao.setList(rows);
   kakao.field.onSet.set("AXSelectedText", (value) => {
     kakao.table.children = all.filter((_, index) => rows[index]?.name.endsWith(String(value)));
@@ -154,7 +159,7 @@ export function playOpenRoute(
     cell?.onPerform.set("AXShowMenu", () => {
       if (kakao.app.booleans.get("AXFrontmost") !== true) return false;
       const open = kakao.node({ role: "AXMenuItem", title: "채팅방 열기" });
-      const room = rooms[name.replace(/^.*, /, "")];
+      const room = typeof rooms === "function" ? rooms(index) : rooms[name.replace(/^.*, /, "")];
       open.onPerform.set("AXPress", () => {
         if (room !== undefined) kakao.focus(room.window);
         cell.children = cell.children.filter((child) => child.strings.get("AXRole") !== "AXMenu");
@@ -173,6 +178,7 @@ export function playOpenRoute(
     kakao.table.children = all;
     return true;
   });
+  return all;
 }
 
 export async function withStateDir<T>(run: (dir: string) => Promise<T>): Promise<T> {

@@ -1,10 +1,10 @@
 import { AdapterError } from "../../core/errors.ts";
 import type { AxNode } from "../../platform/macos/ax-node.ts";
 import { BUDGET, KAKAO, ROLE } from "./ax-map.ts";
+import type { ChatWindow } from "./chat-window.ts";
 import type { KakaoApp, KakaoSession } from "./session.ts";
-import { readTranscript, type Bubble } from "./transcript.ts";
-import { findFirst } from "./tree.ts";
-import { findComposer } from "./windows.ts";
+import type { Bubble } from "./transcript.ts";
+import { OUTSIDE_TABLES, findFirst } from "./tree.ts";
 
 export type SendProof = "bubble" | "composer_cleared";
 
@@ -40,25 +40,25 @@ function notSent(message: string): AdapterError {
 export async function sendText(
   session: KakaoSession,
   { pid }: KakaoApp,
-  window: AxNode,
+  window: ChatWindow,
   text: string,
 ): Promise<SendProof> {
-  const composer = findComposer(window);
+  const composer = window.composer();
   if (composer === undefined) throw notSent("the chat window has no message composer");
   const draft = composerText(composer);
   if (draft === undefined) throw notSent("the composer could not be read");
   if (draft !== "") throw notSent("the composer holds a draft; it was left untouched");
 
-  const tail = () => readTranscript(window, BUDGET.watchRows, session.deps.now());
+  const tail = () => window.read(BUDGET.watchRows, session.deps.now());
   const before = outgoingMatches(tail(), text);
   composer.set("AXFocused", true);
   if (!composer.set("AXValue", text)) throw notSent("the composer did not accept the text");
 
   const button = findFirst(
-    window,
+    window.node,
     (node) =>
       node.string("AXRole") === ROLE.button && node.string("AXTitle") === KAKAO.sendButtonTitle,
-    { budget: BUDGET.window },
+    OUTSIDE_TABLES,
   );
   // 전송 often reports an error and still sends, so the press result is not a verdict.
   if (button === undefined) session.deps.system.pressReturn(pid);

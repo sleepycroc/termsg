@@ -1,4 +1,5 @@
 import type { AxNode } from "../../platform/macos/ax-node.ts";
+import { BUDGET, ROLE } from "./ax-map.ts";
 
 export interface Search {
   readonly budget: number;
@@ -26,6 +27,18 @@ export function findAll(root: AxNode, match: (node: AxNode) => boolean, search: 
   return found;
 }
 
+/** Searches for one element of a window without walking the transcript or list rows. */
+export const OUTSIDE_TABLES: Search = { budget: BUDGET.window, skipInside: [ROLE.table] };
+
+/** Keeps a found element while it still answers with its role; finds it again otherwise. */
+export function revalidated(
+  part: AxNode | undefined,
+  role: string,
+  find: () => AxNode | undefined,
+): AxNode | undefined {
+  return part?.string("AXRole") === role ? part : find();
+}
+
 export function findFirst(
   root: AxNode,
   match: (node: AxNode) => boolean,
@@ -36,6 +49,10 @@ export function findFirst(
 
 export function hasRole(role: string): (node: AxNode) => boolean {
   return (node) => node.string("AXRole") === role;
+}
+
+export function windowTitle(window: AxNode): string {
+  return (window.string("AXTitle") ?? "").normalize("NFC").trim();
 }
 
 export function textOf(node: AxNode): string {

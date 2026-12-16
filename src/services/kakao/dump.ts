@@ -1,16 +1,21 @@
 import { AdapterError } from "../../core/errors.ts";
 import type { AxNode } from "../../platform/macos/ax-node.ts";
+import { ROLE } from "./ax-map.ts";
 import { liveDeps } from "./index.ts";
 import { KakaoSession } from "./session.ts";
 
 const NODE_BUDGET = 4_000;
-const VALUE_CHARS = 40;
+const VALUE_CHARS = 12;
+/** Message bubbles and the composer: their text is never written to a dump. */
+const UNDUMPED_VALUE_ROLES: readonly string[] = [ROLE.textArea, ROLE.textField];
 
 function describe(node: AxNode): string {
-  const parts = [node.string("AXRole") ?? "?"];
+  const role = node.string("AXRole");
+  const parts = [role ?? "?"];
   const subrole = node.string("AXSubrole");
   if (subrole !== undefined) parts.push(`subrole=${subrole}`);
   for (const attribute of ["AXIdentifier", "AXTitle", "AXDescription", "AXValue"] as const) {
+    if (attribute === "AXValue" && UNDUMPED_VALUE_ROLES.includes(role ?? "")) continue;
     const value = node.string(attribute);
     if (value !== undefined && value !== "") {
       const short = value.length > VALUE_CHARS ? `${value.slice(0, VALUE_CHARS)}…` : value;

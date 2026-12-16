@@ -109,6 +109,36 @@ describe("kakao adapter", () => {
     });
   });
 
+  test("refuses text with a NUL character before touching KakaoTalk", async () => {
+    const kakao = new FakeKakao();
+    momRoom(kakao);
+    await withStateDir(async (dir) => {
+      const adapter = createKakaoAdapter(kakao.deps(dir));
+      await adapter.listChats();
+      expect(await rejection(adapter.send(chatId("엄마"), "안\u0000녕"))).toMatchObject({
+        kind: "not_sent",
+      });
+      expect(kakao.world.log).toEqual([]);
+    });
+  });
+
+  test("reads only the rows a page needs, from the end", async () => {
+    const kakao = new FakeKakao();
+    const rows = Array.from({ length: 40 }, (_, index) =>
+      kakao.bubbleRow({ side: "theirs", sender: "엄마", text: `말 ${index}` }),
+    );
+    const room = kakao.chatWindow("엄마", rows);
+    kakao.setList([{ name: "엄마" }]);
+    await withStateDir(async (dir) => {
+      const adapter = createKakaoAdapter(kakao.deps(dir));
+      await adapter.listChats();
+      kakao.focus(room.window);
+      const page = await adapter.fetchMessages(chatId("엄마"), { limit: 2 });
+      expect(page.map((message) => message.text)).toEqual(["말 38", "말 39"]);
+      expect(rows.slice(0, 30).every((row) => row.reads === 0)).toBe(true);
+    });
+  });
+
   test("reports a chat that cannot be opened as not_sent", async () => {
     const kakao = new FakeKakao();
     playOpenRoute(kakao, [{ name: "엄마" }], {});

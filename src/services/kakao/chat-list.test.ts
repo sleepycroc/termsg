@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { scanChatList } from "./chat-list.ts";
+import { ChatListWindow } from "./chat-list.ts";
 import { FakeKakao, NOW } from "./fake-kakao.test-support.ts";
 
 function scan(kakao: FakeKakao) {
-  return scanChatList(kakao.main, NOW).map(({ title, preview, at, unread }) => ({
+  return new ChatListWindow(kakao.main).scan(NOW).map(({ title, preview, at, unread }) => ({
     title,
     preview,
     at,

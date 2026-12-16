@@ -2,7 +2,7 @@ import type { ServiceDefinition, VerifiedAccount } from "../../core/adapter.ts";
 import { createAxSystem } from "../../platform/macos/ax.ts";
 import { createKakaoAdapter } from "./adapter.ts";
 import { KakaoSession, type KakaoDeps } from "./session.ts";
-import { windowTitle } from "./windows.ts";
+import { windowTitle } from "./tree.ts";
 
 const NOTICE =
   "termsg reads and sends KakaoTalk messages by driving the official KakaoTalk for Mac app " +
@@ -26,7 +26,7 @@ export function liveDeps(stateDir: string): KakaoDeps {
 export async function verifyKakao(deps: KakaoDeps): Promise<VerifiedAccount> {
   const session = new KakaoSession(deps);
   const kakao = await session.connect();
-  const title = windowTitle(await session.chatList(kakao.app));
+  const title = windowTitle((await session.chatList(kakao.app)).node);
   return { account: title === "" ? "KakaoTalk" : title };
 }
 

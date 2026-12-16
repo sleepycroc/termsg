@@ -1,6 +1,7 @@
 import { AdapterError } from "../../core/errors.ts";
 import type { AxNode, AxSystem } from "../../platform/macos/ax-node.ts";
 import { BUDGET, KAKAO } from "./ax-map.ts";
+import type { ChatListWindow } from "./chat-list.ts";
 import { WindowTracker, reopenChatList } from "./windows.ts";
 
 export interface KakaoDeps {
@@ -45,7 +46,7 @@ export class KakaoSession {
     return { pid, app };
   }
 
-  async chatList(app: AxNode): Promise<AxNode> {
+  async chatList(app: AxNode): Promise<ChatListWindow> {
     const shown = this.windows.main(app);
     if (shown !== undefined) return shown;
     const reopened = reopenChatList(app)
