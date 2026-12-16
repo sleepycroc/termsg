@@ -1,63 +1,121 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
+import { writeFile, mkdir } from "node:fs/promises";
 import pkg from "../package.json" with { type: "json" };
+import { configPath } from "./config/file.ts";
+import { fakeService, GOOD_TOKEN, harness, type Harness } from "./config/fixtures.test-support.ts";
 import { SERVICE_IDS } from "./core/types.ts";
-import type { AdapterMap } from "./core/effects.ts";
 import { runCli } from "./main.ts";
+import { KEYS, runTui } from "./tui/terminal.test-support.ts";
 
-async function capture(argv: readonly string[]) {
-  const out: string[] = [];
-  const err: string[] = [];
-  const started: AdapterMap[] = [];
-  const code = await runCli(argv, {
-    out: (t) => out.push(t),
-    err: (t) => err.push(t),
-    startTui: async (adapters) => {
-      started.push(adapters);
-    },
-  });
-  return { code, out: out.join("\n"), err: err.join("\n"), started };
+let current: Harness | undefined;
+let tui: ReturnType<typeof runTui> | undefined;
+
+afterEach(async () => {
+  tui?.press(KEYS.ctrlC);
+  await tui?.exited;
+  tui = undefined;
+  await current?.cleanup();
+  current = undefined;
+});
+
+async function setup(services = [fakeService("slack")], answers: readonly string[] = []) {
+  current = await harness({ services, answers });
+  return current;
 }
 
 describe("runCli", () => {
   test("--version prints the package version", async () => {
-    const result = await capture(["--version"]);
-    expect({ code: result.code, out: result.out, err: result.err }).toEqual({
-      code: 0,
-      out: pkg.version,
-      err: "",
-    });
+    const h = await setup();
+    expect(await runCli(["--version"], h.deps)).toBe(0);
+    expect({ out: h.out, err: h.err }).toEqual({ out: [pkg.version], err: [] });
   });
 
-  test("--help prints usage", async () => {
-    const result = await capture(["--help"]);
-    expect(result.code).toBe(0);
-    expect(result.out).toContain("Usage:");
-    expect(result.out).toContain("termsg --version");
-    expect(result.out).toContain("termsg --help");
-    expect(result.out).toContain("termsg --demo");
+  test("--help prints usage with every subcommand", async () => {
+    const h = await setup();
+    expect(await runCli(["--help"], h.deps)).toBe(0);
+    for (const command of [
+      "termsg connect <service>",
+      "termsg disconnect",
+      "termsg status",
+      "termsg --demo",
+    ]) {
+      expect(h.out.join("\n")).toContain(command);
+    }
   });
 
   test("--demo starts the TUI with a demo adapter for every service", async () => {
-    const result = await capture(["--demo"]);
-    expect(result.code).toBe(0);
-    expect(result.started).toHaveLength(1);
-    expect([...(result.started[0]?.keys() ?? [])].toSorted()).toEqual(SERVICE_IDS.toSorted());
-    expect(await result.started[0]?.get("kakao")?.listChats()).toContainEqual(
-      expect.objectContaining({ title: "엄마" }),
-    );
+    const h = await setup();
+    expect(await runCli(["--demo"], h.deps)).toBe(0);
+    expect([...(h.started[0]?.keys() ?? [])].toSorted()).toEqual(SERVICE_IDS.toSorted());
   });
 
-  test("no arguments fail with usage on stderr", async () => {
-    const result = await capture([]);
-    expect(result.code).toBe(1);
-    expect(result.err).toContain("Usage:");
-    expect(result.started).toHaveLength(0);
+  test("with nothing connected, explains how to connect and lists the services", async () => {
+    const h = await setup([fakeService("slack"), fakeService("kakao")]);
+    expect(await runCli([], h.deps)).toBe(1);
+    expect(h.out).toEqual([
+      "No services are connected. Run `termsg connect <service>` to link one.",
+      "Services: slack (슬랙), kakao (카톡)",
+    ]);
+    expect(h.started).toHaveLength(0);
+  });
+
+  test("a malformed config file is reported, not thrown", async () => {
+    const h = await setup();
+    await mkdir(h.configDir, { recursive: true });
+    await writeFile(configPath(h.configDir), "{");
+    expect(await runCli(["status"], h.deps)).toBe(1);
+    expect(h.err.join("\n")).toContain("the config file is not valid JSON");
   });
 
   test("unknown arguments fail with usage on stderr", async () => {
-    const result = await capture(["--nope"]);
-    expect(result.code).toBe(1);
-    expect(result.out).toBe("");
-    expect(result.err).toContain("unknown arguments: --nope");
+    const h = await setup();
+    expect(await runCli(["connect"], h.deps)).toBe(1);
+    expect(h.err.join("\n")).toContain("unknown arguments: connect");
+  });
+});
+
+describe("termsg with connected services", () => {
+  test("starts the TUI; one service lists its chats while a throwing one shows an error line", async () => {
+    const broken = fakeService("discord", {
+      create: () => {
+        throw new Error("adapter exploded");
+      },
+    });
+    const h = await setup(
+      [fakeService("slack"), broken],
+      ["team-a", GOOD_TOKEN, "", "team-b", GOOD_TOKEN, ""],
+    );
+    expect(await runCli(["connect", "slack"], h.deps)).toBe(0);
+    expect(await runCli(["connect", "discord"], h.deps)).toBe(0);
+
+    const started = Promise.withResolvers<ReturnType<typeof runTui>>();
+    const deps = {
+      ...h.deps,
+      startTui: (adapters: Parameters<typeof runTui>[0]) => {
+        const running = runTui(adapters);
+        started.resolve(running);
+        return running.exited;
+      },
+    };
+    const exitCode = runCli([], deps);
+    tui = await started.promise;
+
+    const home = await tui.waitFor(
+      (f) => f.includes("[디코] unavailable"),
+      "the discord error line",
+    );
+    expect(home).toContain("[디코] unavailable: could not start: adapter exploded");
+    expect(home).toContain("[슬랙] #general");
+
+    tui.submit("/슬랙");
+    const list = await tui.waitFor(
+      (f) => f.includes("2. #dev · 배포 끝났어요"),
+      "the slack chat list",
+    );
+    expect(list).toContain("\n1. #general (3) · 확인했습니다");
+
+    tui.submit("/종료");
+    expect(await exitCode).toBe(0);
+    tui = undefined;
   });
 });

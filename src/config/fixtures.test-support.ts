@@ -1,0 +1,117 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { Adapter, Credentials, ServiceDefinition } from "../core/adapter.ts";
+import type { AdapterMap } from "../core/effects.ts";
+import { AdapterError } from "../core/errors.ts";
+import type { ServiceId } from "../core/types.ts";
+import type { CliDeps } from "../main.ts";
+import { createDemoAdapter } from "../services/demo/adapter.ts";
+import { DEMO_SEED } from "../services/demo/data.ts";
+import type { AskOptions, Prompter } from "./prompt.ts";
+import { InputClosedError } from "./prompt.ts";
+import { memoryStore, type MemoryStore } from "./store.ts";
+
+export const GOOD_TOKEN = "tok-s3cret-value";
+export const FIXED_NOW = new Date("2026-12-15T21:30:00Z");
+
+export interface FakeServiceOptions {
+  readonly notice?: (credentials: Credentials) => string | undefined;
+  readonly create?: (credentials: Credentials) => Adapter;
+}
+
+/** A service with one plain, one secret and one optional choice field; `GOOD_TOKEN` verifies. */
+export function fakeService(id: ServiceId, options: FakeServiceOptions = {}): ServiceDefinition {
+  return {
+    id,
+    credentials: [
+      { key: "workspace", label: "Workspace", secret: false, help: "Your workspace name." },
+      { key: "token", label: "Token", secret: true, help: "" },
+      { key: "mode", label: "Mode", secret: false, help: "", optional: true, choices: ["a", "b"] },
+    ],
+    ...(options.notice === undefined ? {} : { notice: options.notice }),
+    create: ({ credentials }) =>
+      options.create?.(credentials) ?? createDemoAdapter(id, DEMO_SEED[id], () => FIXED_NOW),
+    async verify({ credentials }) {
+      if (credentials["token"] !== GOOD_TOKEN) throw new AdapterError("auth", "token rejected");
+      return { account: `${credentials["workspace"] ?? "?"}-bot` };
+    },
+  };
+}
+
+export async function rejectionOf(promise: Promise<unknown> | undefined): Promise<unknown> {
+  try {
+    await promise;
+  } catch (error) {
+    return error;
+  }
+  throw new Error("expected a rejection");
+}
+
+export interface ScriptedPrompter extends Prompter {
+  readonly asked: readonly { readonly question: string; readonly options: AskOptions }[];
+}
+
+export function scriptedPrompter(answers: readonly string[]): ScriptedPrompter {
+  const queue = [...answers];
+  const asked: { question: string; options: AskOptions }[] = [];
+  return {
+    asked,
+    async ask(question, options) {
+      asked.push({ question, options });
+      const answer = queue.shift();
+      if (answer === undefined) throw new InputClosedError("no scripted answer left");
+      return answer;
+    },
+  };
+}
+
+export interface Harness {
+  readonly deps: CliDeps;
+  readonly store: MemoryStore;
+  readonly prompter: ScriptedPrompter;
+  readonly configDir: string;
+  readonly out: string[];
+  readonly err: string[];
+  readonly started: AdapterMap[];
+  cleanup(): Promise<void>;
+}
+
+export interface HarnessOptions {
+  readonly services: readonly ServiceDefinition[];
+  readonly answers?: readonly string[];
+  readonly startTui?: (adapters: AdapterMap) => Promise<void>;
+}
+
+export async function harness(options: HarnessOptions): Promise<Harness> {
+  const configDir = join(await mkdtemp(join(tmpdir(), "termsg-config-")), "termsg");
+  const store = memoryStore();
+  const out: string[] = [];
+  const err: string[] = [];
+  const started: AdapterMap[] = [];
+  const prompter = scriptedPrompter(options.answers ?? []);
+  const deps: CliDeps = {
+    services: options.services,
+    store,
+    configDir,
+    prompter,
+    out: (text) => out.push(text),
+    err: (text) => err.push(text),
+    log: () => {},
+    startTui:
+      options.startTui ??
+      (async (adapters) => {
+        started.push(adapters);
+      }),
+  };
+  return {
+    deps,
+    store,
+    prompter,
+    configDir,
+    out,
+    err,
+    started,
+    cleanup: () => rm(join(configDir, ".."), { recursive: true, force: true }),
+  };
+}
