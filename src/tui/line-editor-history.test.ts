@@ -4,6 +4,7 @@ import { HISTORY_LIMIT } from "./history.ts";
 import {
   applyKey,
   backspace,
+  cursorPosition,
   deleteForward,
   emptyEditor,
   insert,
@@ -13,17 +14,21 @@ import {
 } from "./line-editor.ts";
 import { GEOMETRY, NO_KEY } from "./line-editor.test-support.ts";
 
-/** Applies a key that must keep the editor an editor: arrows never submit, quit or pick anything. */
+/** Arrows only ever edit: they never submit, quit or pick anything. */
 function press(editor: LineEditor, key: Partial<Key>, geometry = GEOMETRY): LineEditor {
   const action = applyKey(editor, "", { ...NO_KEY, ...key }, geometry);
-  if (action.kind !== "edit" && action.kind !== "submit") throw new Error(action.kind);
+  if (action.kind !== "edit") throw new Error(action.kind);
   return action.editor;
 }
 
 const up = (editor: LineEditor, geometry = GEOMETRY) => press(editor, { upArrow: true }, geometry);
 const down = (editor: LineEditor, geometry = GEOMETRY) =>
   press(editor, { downArrow: true }, geometry);
-const submit = (editor: LineEditor, text: string) => press(insert(editor, text), { return: true });
+function submit(editor: LineEditor, text: string): LineEditor {
+  const action = applyKey(insert(editor, text), "\r", { ...NO_KEY, return: true }, GEOMETRY);
+  if (action.kind !== "submit") throw new Error(action.kind);
+  return action.editor;
+}
 const submitAll = (...lines: string[]) => lines.reduce(submit, emptyEditor);
 
 describe("input history", () => {
@@ -32,6 +37,14 @@ describe("input history", () => {
     expect(textOf(up(editor))).toBe("셋째");
     expect(textOf(up(up(editor)))).toBe("둘째");
     expect(textOf(up(up(up(up(editor)))))).toBe("첫째");
+  });
+
+  test("up places the cursor at the start of the recalled entry and down at the end", () => {
+    const older = up(up(submitAll("a", "bc")));
+    expect(older.cursor).toBe(0);
+    const newer = down(older);
+    expect(textOf(newer)).toBe("bc");
+    expect(newer.cursor).toBe(2);
   });
 
   test("down moves forward through the entries and past the newest restores the draft", () => {
@@ -88,25 +101,26 @@ describe("input history", () => {
     expect(entries.at(-1)).toBe(`줄${HISTORY_LIMIT + 4}`);
   });
 
-  test("a multi-line paste is stored as one entry holding all of the submitted text", () => {
+  test("each line of a multi-line paste is stored as its own entry, in order", () => {
     const action = applyKey(emptyEditor, "안녕\n반갑\n끝", NO_KEY, GEOMETRY);
     if (action.kind !== "submit") throw new Error(action.kind);
     expect(action.lines).toEqual(["안녕", "반갑"]);
-    expect(action.editor.history.entries).toEqual(["안녕 반갑"]);
+    expect(action.editor.history.entries).toEqual(["안녕", "반갑"]);
     expect(textOf(action.editor)).toBe("끝");
+    expect(textOf(up(moveTo(action.editor, 0)))).toBe("반갑");
   });
 
   test("editing while browsing ends browsing: the edit is the draft and up restarts at the newest", () => {
     const edited = insert(up(up(submitAll("a", "b"))), "x");
-    expect(textOf(edited)).toBe("ax");
+    expect(textOf(edited)).toBe("xa");
     const recalled = up(moveTo(edited, 0));
     expect(textOf(recalled)).toBe("b");
-    expect(textOf(down(recalled))).toBe("ax");
+    expect(textOf(down(recalled))).toBe("xa");
   });
 
   test("deleting while browsing also ends browsing", () => {
     const browsing = up(submitAll("a", "bc"));
-    const trimmed = up(backspace(browsing));
+    const trimmed = up(backspace(moveTo(browsing, 2)));
     expect(textOf(trimmed)).toBe("b");
     expect(trimmed.cursor).toBe(0);
     expect(textOf(up(deleteForward(moveTo(browsing, 0))))).toBe("bc");
@@ -143,6 +157,26 @@ describe("input history on wrapped lines", () => {
   test("down in an earlier row moves the cursor down a row instead of leaving the line", () => {
     expect(down(moveTo(wrapped, 5), narrow).cursor).toBe(15);
     expect(down(moveTo(wrapped, 15), narrow).cursor).toBe(25);
+  });
+
+  test("recalling through a long entry takes one press per entry, with no wasted presses", () => {
+    const long = "abcdefghijklmnopqrstuvwxy";
+    const editor = submitAll("oldest", long, "newest");
+    const first = up(editor, narrow);
+    const second = up(first, narrow);
+    const third = up(second, narrow);
+    expect([first, second, third].map(textOf)).toEqual(["newest", long, "oldest"]);
+    expect([first, second, third].map((shown) => shown.cursor)).toEqual([0, 0, 0]);
+  });
+
+  test("moving into a shorter row stops before its end so the cursor stays on that row", () => {
+    const tight = { prompt: ">", width: 9 };
+    // ">" and a space, then "abcdefg" fill row 0; "가나다라" is 8 wide; "마바" opens row 2.
+    const editor = insert(emptyEditor, "abcdefg가나다라마바");
+    const into = down(moveTo(editor, 6), tight);
+    expect(into.cursor).toBe(10);
+    expect(cursorPosition(tight.prompt, into, tight.width).y).toBe(1);
+    expect(up(into, tight).cursor).toBe(4);
   });
 
   test("while browsing a long entry, down in the middle rows moves the cursor, not the entry", () => {

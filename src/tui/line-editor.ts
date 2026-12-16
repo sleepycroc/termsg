@@ -100,10 +100,10 @@ export function moveTo(editor: LineEditor, cursor: number): LineEditor {
   return { ...editor, cursor: Math.min(Math.max(cursor, 0), editor.chars.length) };
 }
 
-/** Shows a recalled entry, with the cursor after its last character. */
-function recalled(recall: Recall): LineEditor {
+/** Shows a recalled entry; going back to an older one starts at its first character, like pi. */
+function recalled(recall: Recall, place: "start" | "end"): LineEditor {
   const chars = graphemes(recall.text);
-  return { chars, cursor: chars.length, history: recall.history };
+  return { chars, cursor: place === "start" ? 0 : chars.length, history: recall.history };
 }
 
 /** The rows of the prompt, one space and the line, plus the row the edit point is on. */
@@ -138,14 +138,14 @@ function arrowUp(editor: LineEditor, geometry: Geometry): LineEditor {
   const mayRecall = editor.chars.length === 0 || isBrowsing(editor.history) || editor.cursor === 0;
   if (!mayRecall) return moveTo(editor, 0);
   const recall = older(editor.history, textOf(editor));
-  return recall === undefined ? editor : recalled(recall);
+  return recall === undefined ? editor : recalled(recall, "start");
 }
 
 function arrowDown(editor: LineEditor, geometry: Geometry): LineEditor {
   const { rows, y } = visualRows(editor, geometry);
   if (y < rows.length - 1) return moveRow(editor, geometry, 1);
   const recall = newer(editor.history);
-  return recall === undefined ? moveTo(editor, editor.chars.length) : recalled(recall);
+  return recall === undefined ? moveTo(editor, editor.chars.length) : recalled(recall, "end");
 }
 
 /** Maps one keypress from Ink onto the line. Up/Down recall history or move the edit point. */
@@ -178,8 +178,8 @@ function submitPasted(editor: LineEditor, input: string): KeyAction {
   return submitted(editor, [textOf(insert(editor, first)), ...middle], tail);
 }
 
-/** A submit clears the line (keeping `tail`) and files all submitted text as one history entry. */
+/** A submit clears the line (keeping `tail`) and files each submitted line as its own entry. */
 function submitted(editor: LineEditor, lines: readonly string[], tail: string): KeyAction {
-  const history = remember(editor.history, lines.join(" "));
+  const history = lines.reduce(remember, editor.history);
   return { kind: "submit", lines, editor: insert({ ...emptyEditor, history }, tail) };
 }

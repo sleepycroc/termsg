@@ -8,10 +8,10 @@ const SIZE = { columns: 80, rows: 24 };
 
 let running: ReturnType<typeof runTui> | undefined;
 
-function launch() {
+function launch(size = SIZE) {
   running = runTui(
     createDemoAdapters(() => SENT_AT),
-    SIZE,
+    size,
   );
   return running;
 }
@@ -123,10 +123,35 @@ describe("input box editing", () => {
     await tui.waitFor(() => tui.inputLine() === "> 아 안녕반갑세요!", "the edited line");
   });
 
-  test("up and down arrows scroll at most and never change the line", async () => {
+  test("up and down recall the submitted line and then the draft, leaving the list as it is", async () => {
     const tui = launch();
     await tui.waitFor(bodyHas("1. [카톡] 엄마 (2) · 밥 먹었니"), "the home timeline");
-    tui.press(`엄${KEYS.up}${KEYS.down}마`);
-    await tui.waitFor(() => tui.inputLine() === "> 엄마", "the typed line");
+    tui.submit("카톡");
+    const hint = noticeText({ code: "commandHint", query: "카톡", command: "/카톡" });
+    const list = await tui.waitFor((f) => regions(f).status === hint, "the command hint");
+
+    tui.press(`초안${KEYS.home}${KEYS.up}`);
+    const recalled = await tui.waitFor(() => tui.inputLine() === "> 카톡", "the recalled line");
+    expect(regions(recalled).header).toBe(regions(list).header);
+    expect(regions(recalled).body).toEqual(regions(list).body);
+
+    tui.press(KEYS.down);
+    const draft = await tui.waitFor(() => tui.inputLine() === "> 초안", "the draft");
+    expect(regions(draft).header).toBe(regions(list).header);
+    expect(regions(draft).body).toEqual(regions(list).body);
+  });
+
+  test("up and down move by the rows the input box draws, wrapped two columns inside each side", async () => {
+    const tui = launch({ columns: 24, rows: 24 });
+    await tui.waitFor((f) => regions(f).header === "전체 대화", "the home timeline");
+    const digits = "0123456789".repeat(3);
+    tui.press(digits);
+    await tui.waitFor(() => tui.inputLine() === `> ${digits}`, "the wrapped line");
+    expect(tui.screen().input).toEqual([`> ${digits.slice(0, 18)}`, digits.slice(18)]);
+    tui.press(`${KEYS.up}Z`);
+    await tui.waitFor(
+      () => tui.inputLine() === `> ${digits.slice(0, 10)}Z${digits.slice(10)}`,
+      "Z typed in the first row",
+    );
   });
 });
