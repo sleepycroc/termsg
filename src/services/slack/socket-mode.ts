@@ -48,7 +48,8 @@ function asError(error: unknown): Error {
 /**
  * Keeps one Socket Mode connection open: every envelope is acked by its
  * `envelope_id`, a `disconnect` frame or a dropped socket opens a fresh URL,
- * and rejected tokens stop the loop after one error.
+ * and rejected tokens stop the loop after one error. The back-off resets only
+ * once a socket says `hello`, so a socket that keeps dropping backs off too.
  */
 export function startSocketMode(options: SocketModeOptions): SocketMode {
   let stopped = false;
@@ -58,6 +59,7 @@ export function startSocketMode(options: SocketModeOptions): SocketMode {
   const handleFrame = (socket: WebSocket, frame: JsonObject): void => {
     const envelopeId = frame["envelope_id"];
     if (typeof envelopeId === "string") socket.send(JSON.stringify({ envelope_id: envelopeId }));
+    if (frame["type"] === "hello") failures = 0;
     if (frame["type"] === "disconnect") {
       if (frame["reason"] === "link_disabled") {
         stopped = true;
@@ -86,7 +88,6 @@ export function startSocketMode(options: SocketModeOptions): SocketMode {
       try {
         const url = await options.openUrl();
         if (!stopped) open(url);
-        failures = 0;
         return;
       } catch (error) {
         options.onError(asError(error));

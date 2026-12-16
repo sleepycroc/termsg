@@ -139,6 +139,12 @@ describe("slack adapter", () => {
     expect(await rejection(adapter.send(chatId("C9"), "x"))).toMatchObject({ kind: "not_sent" });
   });
 
+  test("a failed lookup before the post is not_sent and posts nothing", async () => {
+    mock.handle("auth.test", () => new Response("down", { status: 503 }));
+    expect(await rejection(adapter.send(chatId("C1"), "x"))).toMatchObject({ kind: "not_sent" });
+    expect(mock.callsTo("chat.postMessage")).toHaveLength(0);
+  });
+
   test("searches with search.messages and maps each match to its channel", async () => {
     mock.handle("search.messages", () => ({
       ok: true,
