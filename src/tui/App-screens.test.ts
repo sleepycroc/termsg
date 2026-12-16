@@ -42,6 +42,39 @@ const longChat: readonly SeedChat[] = [
   },
 ];
 
+describe("anchoring at 80x24", () => {
+  test("a short chat sits right above the status line with the space above it", async () => {
+    const tui = launch(demo());
+    await tui.waitFor(bodyHas("1. [카톡] 엄마 (2) · 밥 먹었니"), "the home timeline");
+    tui.submit("엄마");
+    const chat = await tui.waitFor(
+      (f) => regions(f).body.at(-1) === "엄마 09:00  밥 먹었니",
+      "the newest message on the last body row",
+    );
+    const { body } = regions(chat);
+    expect(body).toHaveLength(19);
+    expect(body.slice(-3)).toEqual([
+      "나 05:00  오늘 늦어요",
+      "엄마 05:02  알겠어",
+      "엄마 09:00  밥 먹었니",
+    ]);
+    expect(body.slice(0, -3).every((line) => line === "")).toBe(true);
+  });
+
+  test("a list still starts on the first body row", async () => {
+    const tui = launch(demo());
+    await tui.waitFor(bodyHas("1. [카톡] 엄마 (2) · 밥 먹었니"), "the home timeline");
+    tui.submit("/카톡");
+    const list = await tui.waitFor(bodyHas("3. 김팀장 · 네 알겠습니다"), "the kakao list");
+    expect(regions(list).body.slice(0, 3)).toEqual([
+      "1. 엄마 (2) · 밥 먹었니",
+      "2. 대학동기방 (5) · 콜",
+      "3. 김팀장 · 네 알겠습니다",
+    ]);
+    expect(regions(list).body.at(-1)).toBe("");
+  });
+});
+
 describe("help and candidates", () => {
   test("/도움 shows every help entry in the 80x24 body under 도움말", async () => {
     const tui = launch(demo());

@@ -7,18 +7,21 @@ pinned to the bottom sends messages, picks chats and runs `/` commands. Each ste
 
 ```text
 전체 대화                                 카톡 · 엄마
-1. [카톡] 엄마 (2) · 밥 먹었니           나 14:00  오늘 늦어요
-2. [디코] 게임방 (4) · 11시 가능        엄마 14:02  알겠어
-3. [문자] 아빠 (1) · 주말에 집에 오니?  엄마 18:00  밥 먹었니
-4. [카톡] 대학동기방 (5) · 콜          나 01:23  안녕
-...
-
+1. [카톡] 엄마 (2) · 밥 먹었니
+2. [디코] 게임방 (4) · 11시 가능
+3. [문자] 아빠 (1) · 주말에 집에 오니?
+4. [카톡] 대학동기방 (5) · 콜
+...                                       나 14:00  오늘 늦어요
+                                          엄마 14:02  알겠어
+                                          엄마 18:00  밥 먹었니
+                                          나 01:23  안녕
 ╭────────────────────────────╮     ╭────────────────────────────╮
 │ > 엄마                     │     │ [카톡 → 엄마] >          │
 ╰────────────────────────────╯     ╰────────────────────────────╯
 ```
 
-Entering a chat replaces the list with its messages, and `안녕` sent there shows once, as its message line.
+Entering a chat replaces the list with its messages, which sit right above the input box with the newest last,
+and `안녕` sent there shows once, as its message line. Lists and search results start at the top.
 `/뒤로` brings the `카톡` list back and `/검색 회식` replaces it with the numbered hits under `카톡 검색: 회식`.
 PageUp/PageDown and ↑/↓ scroll the content; in a chat, a new message that arrives while you are scrolled
 up shows `↓ 새 메시지 1` on the status line instead of moving the view.

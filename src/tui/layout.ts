@@ -90,6 +90,12 @@ export function frameLayout(size: TerminalSize, prompt: string, editor: LineEdit
   };
 }
 
+/** Pads `rows` above up to `height`, so the last row sits right above the status line. */
+export function anchoredBottom(rows: readonly LineText[], height: number): readonly LineText[] {
+  const blank: LineText = { tone: "plain", text: "" };
+  return [...Array.from({ length: Math.max(0, height - rows.length) }, () => blank), ...rows];
+}
+
 export function bodyRows(lines: readonly LineText[], width: number): readonly LineText[] {
   return lines.flatMap((line) => wrapText(line.text, width).map((text) => ({ ...line, text })));
 }

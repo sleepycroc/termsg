@@ -2,7 +2,7 @@ import { useApp, useCursor, useInput, useWindowSize } from "ink";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { assertNever } from "../core/types.ts";
 import { FullFrame, TooSmall } from "./Frame.tsx";
-import { bodyRows, frameLayout, statusLine } from "./layout.ts";
+import { anchoredBottom, bodyRows, frameLayout, statusLine } from "./layout.ts";
 import { applyKey, emptyEditor, type LineEditor } from "./line-editor.ts";
 import { bodyLines, screenTitle } from "./lines.ts";
 import { followsNewest, growingItems, type Screen } from "./screen.ts";
@@ -95,6 +95,7 @@ export function App({ session }: { readonly session: Session }) {
   setCursorPosition(layout.cursor);
 
   const top = visibleTop(scroll, frame);
+  const shown = rows.slice(top, top + bodyHeight);
   const unseen = unseenItems(scroll, frame.items);
   const status = [
     busyText(snapshot.busy),
@@ -106,7 +107,7 @@ export function App({ session }: { readonly session: Session }) {
     <FullFrame
       size={size}
       title={screenTitle(screen)}
-      body={rows.slice(top, top + bodyHeight)}
+      body={followsNewest(screen) ? anchoredBottom(shown, bodyHeight) : shown}
       bodyHeight={bodyHeight}
       status={statusLine(status, size.columns)}
       input={layout.input}
