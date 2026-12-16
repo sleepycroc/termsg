@@ -66,7 +66,9 @@ export function App({ session }: { readonly session: Session }) {
       setScroll((prev) => scrollBy(scrollOf(prev, screen), delta, frame));
       return;
     }
-    const action = applyKey(latest.current, input, key);
+    // The input box is wrapped 2 columns of border and padding in on each side (see layout.ts).
+    const geometry = { prompt: snapshot.prompt, width: Math.max(size.columns - 4, 1) };
+    const action = applyKey(latest.current, input, key, geometry);
     switch (action.kind) {
       case "edit":
         update(action.editor);

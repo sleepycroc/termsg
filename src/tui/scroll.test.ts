@@ -1,9 +1,17 @@
 import { describe, expect, test } from "bun:test";
-import { freshScroll, scrollBy, unseenItems, visibleTop } from "./scroll.ts";
+import { NO_KEY } from "./line-editor.test-support.ts";
+import { freshScroll, scrollBy, scrollDelta, unseenItems, visibleTop } from "./scroll.ts";
 
 const chat = (items: number) => ({ rowCount: items, height: 5, items });
 
 describe("scroll", () => {
+  test("only the page keys scroll; the arrows are left to the input line", () => {
+    expect(scrollDelta({ ...NO_KEY, pageUp: true }, 7)).toBe(-7);
+    expect(scrollDelta({ ...NO_KEY, pageDown: true }, 7)).toBe(7);
+    expect(scrollDelta({ ...NO_KEY, upArrow: true }, 7)).toBeUndefined();
+    expect(scrollDelta({ ...NO_KEY, downArrow: true }, 7)).toBeUndefined();
+  });
+
   test("a chat follows the newest rows as messages arrive", () => {
     const scroll = freshScroll(1, true);
     expect(visibleTop(scroll, chat(20))).toBe(15);
