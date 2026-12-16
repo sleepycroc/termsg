@@ -5,7 +5,7 @@ import type { Adapter, Credentials, ServiceDefinition } from "../core/adapter.ts
 import type { AdapterMap } from "../core/effects.ts";
 import { AdapterError } from "../core/errors.ts";
 import type { ServiceId } from "../core/types.ts";
-import type { CliDeps } from "../main.ts";
+import type { CliDeps, StartOptions } from "../main.ts";
 import { createDemoAdapter } from "../services/demo/adapter.ts";
 import { DEMO_SEED } from "../services/demo/data.ts";
 import type { AskOptions, Prompter } from "./prompt.ts";
@@ -74,6 +74,7 @@ export interface Harness {
   readonly out: string[];
   readonly err: string[];
   readonly started: AdapterMap[];
+  readonly startOptions: StartOptions[];
   cleanup(): Promise<void>;
 }
 
@@ -89,6 +90,7 @@ export async function harness(options: HarnessOptions): Promise<Harness> {
   const out: string[] = [];
   const err: string[] = [];
   const started: AdapterMap[] = [];
+  const startOptions: StartOptions[] = [];
   const prompter = scriptedPrompter(options.answers ?? []);
   const deps: CliDeps = {
     services: options.services,
@@ -100,8 +102,9 @@ export async function harness(options: HarnessOptions): Promise<Harness> {
     log: () => {},
     startTui:
       options.startTui ??
-      (async (adapters) => {
+      (async (adapters, startedWith) => {
         started.push(adapters);
+        startOptions.push(startedWith);
         return 0;
       }),
   };
@@ -113,6 +116,7 @@ export async function harness(options: HarnessOptions): Promise<Harness> {
     out,
     err,
     started,
+    startOptions,
     cleanup: () => rm(join(configDir, ".."), { recursive: true, force: true }),
   };
 }

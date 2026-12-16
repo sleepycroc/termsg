@@ -62,6 +62,10 @@ describe("borders", () => {
     expect(bottomBorder(20, 3)).toBe(`─── ↓ 3 more ${"─".repeat(7)}`);
   });
 
+  test("the bottom border counts the entries added below a scrolled-up viewport", () => {
+    expect(bottomBorder(24, 0, 2)).toBe(`─── ↓ 새 메시지 2 ${"─".repeat(6)}`);
+  });
+
   test("a label wider than the border is cut to its width", () => {
     expect(Bun.stringWidth(topBorder(8, "⠋ 불러오는 중…", 0))).toBe(8);
   });

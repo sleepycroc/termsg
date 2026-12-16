@@ -35,6 +35,27 @@ export function wrapText(text: string, width: number): readonly string[] {
   return wrapGraphemes(graphemes(text), width).rows.map((row) => row.join(""));
 }
 
+/**
+ * Wraps at spaces where it can, like Ink's `<Text>`, and hard-wraps a word wider than `width`.
+ * The spaces a break falls on are dropped.
+ */
+export function wrapWords(text: string, width: number): readonly string[] {
+  const rows: string[] = [];
+  let row = "";
+  for (const word of text.split(/(?<= )/)) {
+    const bare = word.trimEnd();
+    if (row !== "" && Bun.stringWidth(row + bare) > width) {
+      rows.push(row.trimEnd());
+      row = "";
+    }
+    const parts = wrapText(row + bare, width);
+    rows.push(...parts.slice(0, -1));
+    row = (parts.at(-1) ?? "") + word.slice(bare.length);
+  }
+  rows.push(row.trimEnd());
+  return rows;
+}
+
 export function fit(text: string, width: number): string {
   if (Bun.stringWidth(text) <= width) return text;
   const [first = ""] = wrapText(text, Math.max(width - 1, 1));

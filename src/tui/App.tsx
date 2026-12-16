@@ -1,13 +1,20 @@
-import { Static, useCursor, useInput, useWindowSize } from "ink";
+import { Box, Static, useCursor, useInput, useWindowSize } from "ink";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import pkg from "../../package.json" with { type: "json" };
 import { assertNever, type ServiceId } from "../core/types.ts";
 import { Entry } from "./Entry.tsx";
-import { footerLines, inputLayout, lineWidth } from "./layout.ts";
+import {
+  fullscreenInputRows,
+  TooSmall,
+  useViewport,
+  viewportHeight,
+  ViewportRows,
+} from "./Fullscreen.tsx";
+import { footerLines, inputLayout, lineWidth, MAX_INPUT_ROWS } from "./layout.ts";
 import { applyKey, emptyEditor, type LineEditor } from "./line-editor.ts";
 import { locationText, tag } from "./lines.ts";
 import { Live, ROWS_ABOVE_INPUT } from "./Live.tsx";
-import { useRegular } from "./regular-context.ts";
+import { useRun } from "./run-context.ts";
 import type { Busy, Session } from "./session.ts";
 
 const SPINNER = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
@@ -47,8 +54,11 @@ export function App({ session, info }: { readonly session: Session; readonly inf
     (listener) => session.subscribe(listener),
     () => session.snapshot(),
   );
-  const { epoch, close } = useRegular();
-  const { columns } = useWindowSize();
+  const { mode, epoch, close } = useRun();
+  const size = useWindowSize();
+  const { columns } = size;
+  const fullscreen = mode === "fullscreen";
+  const maxInputRows = fullscreen ? fullscreenInputRows(size) : MAX_INPUT_ROWS;
   const { setCursorPosition } = useCursor();
   const latest = useRef(emptyEditor);
   const [editor, setEditor] = useState(emptyEditor);
@@ -65,10 +75,14 @@ export function App({ session, info }: { readonly session: Session; readonly inf
   };
 
   const width = lineWidth(columns);
+  const input = inputLayout(snapshot.prompt, editor, width, maxInputRows ?? 1);
+  const height = fullscreen ? viewportHeight(size, input.rows.length) : 0;
+  const viewport = useViewport(snapshot.entries, width, height, fullscreen);
 
-  useInput((input, key) => {
+  useInput((typed, key) => {
+    if (viewport.page(key)) return;
     // The same wrap the editor is drawn with, so ↑/↓ move by the rows on screen.
-    const action = applyKey(latest.current, input, key, { prompt: snapshot.prompt, width });
+    const action = applyKey(latest.current, typed, key, { prompt: snapshot.prompt, width });
     switch (action.kind) {
       case "edit":
         update(action.editor);
@@ -76,6 +90,7 @@ export function App({ session, info }: { readonly session: Session; readonly inf
       case "submit":
         update(action.editor);
         for (const line of action.lines) session.submit(line);
+        viewport.toNewest();
         return;
       case "quit":
         close();
@@ -87,9 +102,12 @@ export function App({ session, info }: { readonly session: Session; readonly inf
     }
   });
 
-  const input = inputLayout(snapshot.prompt, editor, width);
+  if (maxInputRows === undefined) {
+    setCursorPosition(undefined);
+    return <TooSmall columns={columns} />;
+  }
   // The real terminal cursor sits at the edit point, where the IME draws its composition.
-  setCursorPosition({ x: input.cursor.x, y: ROWS_ABOVE_INPUT + input.cursor.y });
+  setCursorPosition({ x: input.cursor.x, y: height + ROWS_ABOVE_INPUT + input.cursor.y });
   const footer = footerLines(
     {
       location: locationText(snapshot.view),
@@ -100,17 +118,28 @@ export function App({ session, info }: { readonly session: Session; readonly inf
     width,
   );
 
-  return (
+  const live = (
+    <Live
+      width={width}
+      input={input}
+      status={status === undefined ? undefined : `${spinner} ${status}`}
+      footer={footer}
+      unseen={viewport.unseen}
+    />
+  );
+
+  // Fullscreen slices rows into its viewport: Ink would replay `<Static>` on every full clear.
+  return fullscreen ? (
+    <Box flexDirection="column" height={size.rows}>
+      <ViewportRows rows={viewport.rows} width={width} height={height} />
+      {live}
+    </Box>
+  ) : (
     <>
       <Static key={epoch} items={[...snapshot.entries]}>
         {(entry) => <Entry key={entry.id} entry={entry} width={width} />}
       </Static>
-      <Live
-        width={width}
-        input={input}
-        status={status === undefined ? undefined : `${spinner} ${status}`}
-        footer={footer}
-      />
+      {live}
     </>
   );
 }

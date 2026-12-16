@@ -15,7 +15,7 @@ function launch(size = SIZE) {
   running = runTui(
     createDemoAdapters(() => SENT_AT),
     size,
-    { demo: true },
+    { demo: true, mode: "regular" },
   );
   return running;
 }

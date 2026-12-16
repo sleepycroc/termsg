@@ -78,8 +78,9 @@ export function topBorder(width: number, status: string | undefined, above: numb
   return rule([...(status === undefined ? [] : [status]), ...more("↑", above)], width);
 }
 
-export function bottomBorder(width: number, below: number): string {
-  return rule(more("↓", below), width);
+/** `unseen` counts the transcript entries added below a fullscreen viewport scrolled up. */
+export function bottomBorder(width: number, below: number, unseen = 0): string {
+  return rule([...more("↓", below), ...(unseen > 0 ? [`↓ 새 메시지 ${unseen}`] : [])], width);
 }
 
 export interface FooterInfo {

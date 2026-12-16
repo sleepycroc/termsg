@@ -4,7 +4,7 @@ import { Static, Text, useInput } from "ink";
 import { createElement, Fragment, useEffect, useState } from "react";
 import { createDemoAdapters } from "../services/demo/adapter.ts";
 import { within } from "./pty.test-support.ts";
-import { runRegular, startTui } from "./start.tsx";
+import { runTerminal, startTui } from "./start.tsx";
 import type { XtermMirror } from "./xterm-mirror.test-support.ts";
 
 const SIZE = { columns: 80, rows: 24 };
@@ -72,7 +72,7 @@ describe("leaving the main screen", () => {
         createElement(Text, null, "LIVE REGION"),
       );
     }
-    const exited = runRegular(createElement(Boom), term.streams);
+    const exited = runTerminal(createElement(Boom), "regular", term.streams);
     expect(
       await within(
         exited.then(() => "resolved", String),

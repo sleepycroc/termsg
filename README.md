@@ -41,6 +41,25 @@ where you are, the connected services, the unread total and the version. When th
 termsg clears it and prints the whole transcript again at the new width. When you quit, the transcript stays
 in the terminal and the editor and footer are gone.
 
+## TUI modes
+
+Like omo, termsg has two modes. Both show the same transcript, editor and footer.
+
+| Mode                | Screen                                                                  | Scrolling                               | After you quit                    |
+| ------------------- | ----------------------------------------------------------------------- | --------------------------------------- | --------------------------------- |
+| `regular` (default) | main screen; the transcript keeps growing                               | your terminal's scrollback, mouse wheel | the transcript stays              |
+| `fullscreen`        | alternate screen; the transcript scrolls in a viewport above the editor | PageUp / PageDown                       | the screen from before comes back |
+
+Pick the mode with `termsg --tui-mode fullscreen` (also `termsg --demo --tui-mode fullscreen`), or set it
+once in the config file with `"tuiMode": "fullscreen"`; the flag wins over the config. `--tui-mode` accepts
+only `regular` or `fullscreen`, and anything else prints the usage and exits with 2. An invalid `tuiMode` in
+the config prints one notice and starts in `regular`.
+
+In fullscreen mode the editor and the footer stay on the last rows. The viewport follows the newest entry;
+after PageUp it stays where it is, and the editor's bottom border shows `─── ↓ 새 메시지 N` for the entries
+added below until PageDown reaches them again. Sending a line jumps back to the newest entry. ↑/↓ still
+recall your earlier lines, and a terminal too small for the layout shows `창이 너무 작아요` until it grows.
+
 ## Install
 
 Requires [Bun](https://bun.sh) 1.4.2. The KakaoTalk and iMessage services also require macOS.
@@ -125,7 +144,8 @@ bun run fmt            # format the code
 
 PR evidence for the terminal UI:
 `bun scripts/qa/terminal-capture.ts --out <dir> --cols 100 --rows 30 --line /카톡 --resize 60x30 --resize 100x30 --quit /종료 -- bun src/main.ts --demo`
-runs the command in a real PTY of that size, types each `--line`, applies each `--resize`, quits, and writes one
+runs the command in a real PTY of that size, types each `--line`, presses each `--key` (`pageup`, `pagedown`),
+applies each `--resize`, quits, and writes one
 `NN-<step>.png` and `.txt` per step, plus `exit-scrollback` with the whole buffer after the exit.
 `bun scripts/qa/keychain-connect.ts` runs connect, status and disconnect against the real keychain
 with a test-only service and the `termsg-qa` keychain service, then removes what it created.

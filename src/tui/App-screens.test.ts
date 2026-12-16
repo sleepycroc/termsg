@@ -120,6 +120,27 @@ describe("outputs in the transcript", () => {
   });
 });
 
+describe("wrapping in the transcript", () => {
+  test("a long message wraps at spaces, so its rows joined by a space give the line back", async () => {
+    const text = "이번 주말에 다 같이 모여서 dinner at Gangnam station 어때 장소는 나중에 정해요";
+    const { adapters } = seededAdapters({
+      kakao: [{ title: "엄마", unread: 0, messages: [{ sender: "엄마", text, minute: 1 }] }],
+    });
+    running = runTui(adapters, { columns: 40, rows: 24 });
+    const tui = running;
+    await shows(tui, "장소는 나중에 정해요");
+    tui.submit("엄마");
+    await tui.waitFor(() => {
+      const shown = rowsAfterBlock(tui, "엄마");
+      return shown[0] === "카톡 · 엄마" && shown.at(-1)?.endsWith("정해요") === true;
+    }, "the chat header and the whole message");
+    const rows = rowsAfterBlock(tui, "엄마").slice(1);
+    expect(rows.length).toBeGreaterThan(1);
+    expect(rows.join(" ")).toBe(`엄마 00:01  ${text}`);
+    for (const row of rows) expect(Bun.stringWidth(row)).toBeLessThan(40);
+  });
+});
+
 function clockOf(iso: string): string {
   const date = new Date(iso);
   const pad = (n: number) => String(n).padStart(2, "0");
