@@ -87,6 +87,33 @@ describe("watch cost", () => {
     });
   });
 
+  test("emits a watched bubble repeating an earlier day's text and minute under a new id", async () => {
+    const kakao = new FakeKakao();
+    const filler = Array.from({ length: 30 }, (_, index) =>
+      kakao.bubbleRow({ side: "mine", text: `답 ${index}`, clock: "오후 8:00" }),
+    );
+    const room = kakao.chatWindow("엄마", [
+      kakao.dateRow("2026년 12월 14일 일요일"),
+      kakao.bubbleRow({ side: "theirs", sender: "엄마", text: "ㅇㅇ", clock: "오후 9:00" }),
+      kakao.dateRow("2026년 12월 15일 월요일"),
+      ...filler,
+    ]);
+    playOpenRoute(kakao, [{ name: "엄마", preview: "답 29" }], { 엄마: room });
+    await withStateDir(async (dir) => {
+      const adapter = createKakaoAdapter(kakao.deps(dir));
+      const { events, tick } = await watching(kakao, adapter);
+      const seen = (await adapter.fetchMessages(MOM, { limit: 100 })).map((message) => message.id);
+      room.transcript.children.push(
+        kakao.bubbleRow({ side: "theirs", text: "ㅇㅇ", clock: "오후 9:00" }),
+      );
+      await tick();
+      const [event] = events;
+      const id = event?.type === "message" ? event.message.id : undefined;
+      expect(seen).not.toContain(id);
+      expect((await adapter.fetchMessages(MOM, { limit: 100 })).at(-1)?.id).toBe(id);
+    });
+  });
+
   test("reports a locked screen once and its end silently", async () => {
     const { kakao, room } = busyKakao();
     await withStateDir(async (dir) => {

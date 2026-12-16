@@ -154,7 +154,7 @@ export function createKakaoAdapter(deps: KakaoDeps): Adapter {
       const sent = toMessages(id, window.read(BUDGET.watchRows, now))
         .filter((message) => message.fromMe && message.text === text)
         .at(-1);
-      return sent ?? messageOf(id, { sender: ME, text, mine: true, sentAt: now });
+      return sent ?? messageOf(id, { sender: ME, text, mine: true, sentAt: now, dated: true });
     },
 
     subscribe(listener) {

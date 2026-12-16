@@ -8,7 +8,7 @@ const MOM = chatId("엄마");
 const BOSS = chatId("김팀장");
 
 function bubbles(...texts: readonly string[]): Bubble[] {
-  return texts.map((text) => ({ sender: "엄마", text, mine: false, sentAt: NOW }));
+  return texts.map((text) => ({ sender: "엄마", text, mine: false, sentAt: NOW, dated: true }));
 }
 
 function snapshot(

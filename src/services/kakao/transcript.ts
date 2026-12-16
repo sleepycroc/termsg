@@ -13,6 +13,13 @@ export interface Bubble {
   readonly text: string;
   readonly mine: boolean;
   readonly sentAt: Date;
+  /** Whether `sentAt`'s calendar day came from a date row (else it is today's). */
+  readonly dated: boolean;
+}
+
+interface Stamp {
+  readonly at: Date;
+  readonly dated: boolean;
 }
 
 type Side = "mine" | "theirs" | "center";
@@ -82,14 +89,14 @@ export function rowDate(row: AxNode, window: Frame): Date | undefined {
  * Times are shown on the last bubble of a minute, so earlier ones take the next shown
  * time; trailing bubbles with none after them take the previous one.
  */
-function fillTimes(clocks: readonly (Date | undefined)[], fallback: Date): Date[] {
-  const backward: (Date | undefined)[] = [];
-  let next: Date | undefined;
+function fillTimes(clocks: readonly (Stamp | undefined)[], fallback: Stamp): Stamp[] {
+  const backward: (Stamp | undefined)[] = [];
+  let next: Stamp | undefined;
   for (let index = clocks.length - 1; index >= 0; index -= 1) {
     next = clocks[index] ?? next;
     backward[index] = next;
   }
-  let previous: Date | undefined;
+  let previous: Stamp | undefined;
   return backward.map((time) => {
     previous = time ?? previous;
     return previous ?? fallback;
@@ -100,7 +107,7 @@ export function readRows(rows: readonly AxNode[], context: ReadContext): RowsRea
   let day = context.day;
   let lastSender = context.sender;
   const days: (Date | undefined)[] = [];
-  const parsed: { sender: string; text: string; mine: boolean; clock: Date | undefined }[] = [];
+  const parsed: { sender: string; text: string; mine: boolean; clock: Stamp | undefined }[] = [];
   for (const row of rows) {
     const read = readRow(row, context.frame);
     if (Array.isArray(read)) {
@@ -108,8 +115,9 @@ export function readRows(rows: readonly AxNode[], context: ReadContext): RowsRea
         if (bubble.side === "center") continue;
         const mine = bubble.side === "mine";
         if (!mine) lastSender = bubble.names[0] ?? lastSender;
-        const clock =
+        const at =
           bubble.clock === undefined ? undefined : parseClock(bubble.clock, day ?? context.now);
+        const clock = at === undefined ? undefined : { at, dated: day !== undefined };
         parsed.push({ sender: mine ? ME : lastSender, text: bubble.text, mine, clock });
       }
     } else {
@@ -117,16 +125,16 @@ export function readRows(rows: readonly AxNode[], context: ReadContext): RowsRea
     }
     days.push(day);
   }
+  const fallback = { at: context.now, dated: false };
   const times = fillTimes(
     parsed.map((bubble) => bubble.clock),
-    context.now,
+    fallback,
   );
-  const bubbles = parsed.map((bubble, index) => ({
-    sender: bubble.sender,
-    text: bubble.text,
-    mine: bubble.mine,
-    sentAt: times[index] ?? context.now,
-  }));
+  const bubbles = parsed.map((bubble, index): Bubble => {
+    const time = times[index] ?? fallback;
+    const { sender, text, mine } = bubble;
+    return { sender, text, mine, sentAt: time.at, dated: time.dated };
+  });
   return { bubbles, days };
 }
 
@@ -138,24 +146,29 @@ export function bubbleKey(bubble: Bubble): string {
   return `${bubble.mine ? ">" : "<"}${bubble.text}`;
 }
 
-function minuteOfDay(at: Date): number {
-  return at.getHours() * 60 + at.getMinutes();
+/** The shown minute, on its calendar day when a date row told it. */
+function minuteStamp({ sentAt, dated }: Bubble): string {
+  const minute = `${sentAt.getHours() * 60 + sentAt.getMinutes()}`;
+  return dated
+    ? `${sentAt.getFullYear()}-${sentAt.getMonth() + 1}-${sentAt.getDate()} ${minute}`
+    : minute;
 }
 
 function idKey(bubble: Bubble): string {
-  return `${bubbleKey(bubble)}\u001f${minuteOfDay(bubble.sentAt)}`;
+  return `${bubbleKey(bubble)}\u001f${minuteStamp(bubble)}`;
 }
 
 /**
- * Ids derive from direction, text and the shown clock minute, never the date, which a
- * read starting below the last date row does not know. Identical bubbles within one
- * run of the same minute are numbered, so a read starting earlier gives the same ids.
+ * Ids derive from direction, text, the shown clock minute and its day. Reads find the
+ * nearest date row above them, so only a transcript without any date row gives
+ * date-free ids. Identical bubbles within one run of the same minute are numbered, so
+ * a read starting earlier gives the same ids.
  */
 export function toMessages(id: ChatId, bubbles: readonly Bubble[]): Message[] {
-  let minute: number | undefined;
+  let minute: string | undefined;
   let run = new Map<string, number>();
   return bubbles.map((bubble) => {
-    const at = minuteOfDay(bubble.sentAt);
+    const at = minuteStamp(bubble);
     if (at !== minute) {
       minute = at;
       run = new Map();

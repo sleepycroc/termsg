@@ -122,11 +122,13 @@ describe("kakao adapter", () => {
     });
   });
 
-  test("reads only the rows a page needs, from the end", async () => {
+  test("reads a page from the end up to the nearest date row", async () => {
     const kakao = new FakeKakao();
-    const rows = Array.from({ length: 40 }, (_, index) =>
-      kakao.bubbleRow({ side: "theirs", sender: "엄마", text: `말 ${index}` }),
-    );
+    const said = (index: number) =>
+      kakao.bubbleRow({ side: "theirs", sender: "엄마", text: `말 ${index}` });
+    const older = Array.from({ length: 30 }, (_, index) => said(index));
+    const newer = Array.from({ length: 10 }, (_, index) => said(30 + index));
+    const rows = [...older, kakao.dateRow("2026년 12월 15일 월요일"), ...newer];
     const room = kakao.chatWindow("엄마", rows);
     kakao.setList([{ name: "엄마" }]);
     await withStateDir(async (dir) => {
@@ -135,7 +137,7 @@ describe("kakao adapter", () => {
       kakao.focus(room.window);
       const page = await adapter.fetchMessages(chatId("엄마"), { limit: 2 });
       expect(page.map((message) => message.text)).toEqual(["말 38", "말 39"]);
-      expect(rows.slice(0, 30).every((row) => row.reads === 0)).toBe(true);
+      expect(older.every((row) => row.reads === 0)).toBe(true);
     });
   });
 

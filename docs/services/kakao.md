@@ -44,10 +44,14 @@ everything it sees is what the app you are signed into shows.
   last 25 rows walked, and the chat list is parsed only when its top changed (and at least every
   30 seconds, for chats that do not move to the top, such as below pinned ones).
   Chats without an open window report their list preview when their unread count grows.
+  With 3 or more pinned chats, a new message in an unpinned chat without an open window may show up
+  only at that periodic re-parse, up to about 30 seconds late.
   A failure (for example a locked screen) is reported once when it starts; recovery is silent.
-- **Message ids** come from the bubble's direction, text and shown clock minute, numbered when the same
-  text repeats within a minute, so a watched message keeps its id in later reads. A page of history
-  walks back from the end only as far as it needs.
+- **Message ids** come from the bubble's direction, text, shown clock minute and the day of the date row
+  above it, numbered when the same text repeats within a minute, so a watched message keeps its id in later
+  reads. A read that starts below every date row it has seen walks up once to the nearest one; only a
+  transcript with no date row at all gives ids without a day. A page of history walks back from the end
+  only as far as it needs.
 
 ## Limits
 
@@ -60,6 +64,9 @@ everything it sees is what the app you are signed into shows.
 - Only messages **loaded in the chat window** are visible; older history needs scrolling in KakaoTalk.
 - Bubbles of about 500+ characters are **folded** by KakaoTalk; termsg shows the folded text ending in `…`.
 - Two rooms with the same title get ids by their order in the chat list, which can swap when the list reorders.
+- Identical bubbles (same direction and text) within one minute that straddle the top of the 25-row watch
+  window can get their numbering shifted, so a watched one may carry a different id than a later full read
+  (rare).
 - UI changes in a KakaoTalk update can break selectors. All of them live in
   `src/services/kakao/ax-map.ts`.
 

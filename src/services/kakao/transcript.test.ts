@@ -32,14 +32,27 @@ describe("transcript parsing", () => {
   test("reads sender, text, direction and time of each bubble, oldest first", () => {
     const { room } = transcript();
     expect(new ChatWindow(room.window).read(100, NOW)).toEqual([
-      { sender: "엄마", text: "밥 먹었니", mine: false, sentAt: new Date(2026, 11, 15, 21, 58) },
-      { sender: "엄마", text: "어디야", mine: false, sentAt: new Date(2026, 11, 15, 21, 58) },
-      { sender: ME, text: "곧 가", mine: true, sentAt: new Date(2026, 11, 15, 22, 1) },
+      {
+        sender: "엄마",
+        text: "밥 먹었니",
+        mine: false,
+        sentAt: new Date(2026, 11, 15, 21, 58),
+        dated: true,
+      },
+      {
+        sender: "엄마",
+        text: "어디야",
+        mine: false,
+        sentAt: new Date(2026, 11, 15, 21, 58),
+        dated: true,
+      },
+      { sender: ME, text: "곧 가", mine: true, sentAt: new Date(2026, 11, 15, 22, 1), dated: true },
       {
         sender: ME,
         text: `${"가".repeat(500)}…`,
         mine: true,
         sentAt: new Date(2026, 11, 15, 22, 1),
+        dated: true,
       },
     ]);
   });
@@ -63,8 +76,26 @@ describe("transcript parsing", () => {
     ]);
   });
 
+  test("tells apart bubbles with the same text and minute on different days", () => {
+    const kakao = new FakeKakao();
+    const room = kakao.chatWindow("엄마", [
+      kakao.dateRow("2026년 12월 14일 일요일"),
+      kakao.bubbleRow({ side: "theirs", sender: "엄마", text: "ㅇㅇ", clock: "오후 9:00" }),
+      kakao.dateRow("2026년 12월 15일 월요일"),
+      kakao.bubbleRow({ side: "mine", text: "응", clock: "오후 8:00" }),
+      kakao.bubbleRow({ side: "theirs", text: "ㅇㅇ", clock: "오후 9:00" }),
+    ]);
+    const window = new ChatWindow(room.window);
+    const all = window.page(chatId("엄마"), { limit: 10 }, NOW);
+    const last = all.at(-1);
+    expect(all[0]?.id).not.toBe(last?.id);
+    const before =
+      last === undefined ? [] : window.page(chatId("엄마"), { limit: 10, before: last.id }, NOW);
+    expect(before.map((message) => message.text)).toEqual(["ㅇㅇ", "응"]);
+  });
+
   test("gives repeated identical bubbles distinct ids", () => {
-    const bubble = { sender: ME, text: "ㅋ", mine: true, sentAt: NOW };
+    const bubble = { sender: ME, text: "ㅋ", mine: true, sentAt: NOW, dated: true };
     const [first, second] = toMessages(chatId("엄마"), [bubble, bubble]);
     expect(first?.id).not.toBe(second?.id);
   });

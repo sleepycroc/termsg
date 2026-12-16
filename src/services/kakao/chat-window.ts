@@ -11,12 +11,6 @@ interface DayTrack {
   readonly days: readonly (Date | undefined)[];
 }
 
-interface DayProbe {
-  readonly start: number;
-  readonly reach: number;
-  readonly frame: Frame;
-}
-
 interface Slice {
   readonly bubbles: Bubble[];
   readonly whole: boolean;
@@ -84,7 +78,7 @@ export class ChatWindow {
     if (frame === undefined || table === undefined) return { bubbles: [], whole: true };
     const rows = tableRows(table);
     const start = Math.max(0, rows.length - lastRows);
-    const day = this.#dayBefore(rows, { start, reach: lastRows, frame });
+    const day = this.#dayBefore(rows, start, frame);
     const read = readRows(rows.slice(start), { frame, now, day, sender: windowTitle(this.node) });
     const first = rows[start];
     if (first !== undefined) this.#track = { first, days: read.days };
@@ -92,17 +86,18 @@ export class ChatWindow {
   }
 
   /**
-   * The day above row `start`: from the previous read when it covered that row, else
-   * from a date row at most `reach` rows up, so a page never walks the whole transcript.
+   * The day above row `start`: walks up to the nearest date row, stopping early at a row
+   * the previous read covered. The watch tail starts one row lower each time it grows,
+   * so it walks up once per window and then reads the day from the saved track.
    */
-  #dayBefore(rows: readonly AxNode[], { start, reach, frame }: DayProbe): Date | undefined {
+  #dayBefore(rows: readonly AxNode[], start: number, frame: Frame): Date | undefined {
     const track = this.#track;
     const tracked = track === undefined ? -1 : rows.findIndex((row) => row.equals(track.first));
-    const offset = start - 1 - tracked;
-    if (track !== undefined && tracked >= 0 && offset >= 0 && offset < track.days.length) {
-      return track.days[offset];
-    }
-    for (let index = start - 1; index >= Math.max(0, start - reach); index -= 1) {
+    for (let index = start - 1; index >= 0; index -= 1) {
+      const offset = index - tracked;
+      if (track !== undefined && tracked >= 0 && offset >= 0 && offset < track.days.length) {
+        return track.days[offset];
+      }
       const row = rows[index];
       const day = row === undefined ? undefined : rowDate(row, frame);
       if (day !== undefined) return day;
