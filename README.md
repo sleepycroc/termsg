@@ -1,30 +1,45 @@
 # termsg
 
 termsg puts your messengers (KakaoTalk, Instagram, Discord, Slack, SMS/iMessage and email) into one terminal UI.
-It runs full screen like a coding-agent TUI: a header line says where you are, the content of the current
-screen fills the middle, a dim status line shows notices and messages from other chats, and an input box
-pinned to the bottom sends messages, picks chats and runs `/` commands. Each step below is a whole screen.
+It works like the omo agent TUI in its regular mode: everything stays in one growing transcript. Each line you
+submit is a highlighted block, and what it brought up (a chat list, messages, search results, help, a notice) is
+printed under it. Older output scrolls up into your terminal's own scrollback, so the mouse wheel and text
+selection work as usual. Only the editor and a two-line footer at the bottom are redrawn.
 
 ```text
-전체 대화                                 카톡 · 엄마
+termsg 0.1.0
+/ 명령 · /도움 도움말 · //text 슬래시로 시작하는 메시지 · Ctrl+C 종료
+
+전체 대화
+
 1. [카톡] 엄마 (2) · 밥 먹었니
 2. [디코] 게임방 (4) · 11시 가능
-3. [문자] 아빠 (1) · 주말에 집에 오니?
-4. [카톡] 대학동기방 (5) · 콜
-...                                       나 14:00  오늘 늦어요
-                                          엄마 14:02  알겠어
-                                          엄마 18:00  밥 먹었니
-                                          나 01:23  안녕
-╭────────────────────────────╮     ╭────────────────────────────╮
-│ > 엄마                     │     │ [카톡 → 엄마] >          │
-╰────────────────────────────╯     ╰────────────────────────────╯
+...
+
+  엄마                                     ← your line, on a blue background
+
+카톡 · 엄마
+
+나 14:00  오늘 늦어요
+엄마 18:00  밥 먹었니
+
+  안녕                                     ← sent; it shows once, as this block
+
+───────────────────────────────────────────────────
+[카톡 → 엄마] >
+───────────────────────────────────────────────────
+카톡 › 엄마 • 문자 · 슬랙 · 메일 · 디코 · 카톡 · 인스타
+안 읽음 15                                  termsg 0.1.0 demo
 ```
 
-Entering a chat replaces the list with its messages, which sit right above the input box with the newest last,
-and `안녕` sent there shows once, as its message line. Lists and search results start at the top.
-`/뒤로` brings the `카톡` list back and `/검색 회식` replaces it with the numbered hits under `카톡 검색: 회식`.
-PageUp/PageDown and ↑/↓ scroll the content; in a chat, a new message that arrives while you are scrolled
-up shows `↓ 새 메시지 1` on the status line instead of moving the view.
+The prompt label in the editor says where a plain line goes (`>` at home, `[카톡] >` in a list,
+`[카톡 → 엄마] >` in a chat). Messages from other people in the open chat are printed as they arrive;
+messages in other chats print a one-line notification such as `[슬랙 #dev] 김팀장: 리뷰 부탁해요`.
+While something loads or sends, the editor's top border shows `─── ⠋ 불러오는 중…`. A long line grows the editor
+up to five rows and then scrolls inside it. ↑/↓ recall the lines you submitted earlier. The footer shows
+where you are, the connected services, the unread total and the version. When the terminal changes width,
+termsg clears it and prints the whole transcript again at the new width. When you quit, the transcript stays
+in the terminal and the editor and footer are gone.
 
 ## Install
 
@@ -109,9 +124,9 @@ bun run fmt            # format the code
 ```
 
 PR evidence for the terminal UI:
-`bun scripts/qa/terminal-capture.ts --out <dir> --cols 120 --rows 40 --line /카톡 --resize 90x30 --quit /종료 -- bun src/main.ts --demo`
-runs the command in a real PTY of that size, types each `--line`, resizes, quits, and writes one
-`NN-<step>.png` and `.txt` per step.
+`bun scripts/qa/terminal-capture.ts --out <dir> --cols 100 --rows 30 --line /카톡 --resize 60x30 --resize 100x30 --quit /종료 -- bun src/main.ts --demo`
+runs the command in a real PTY of that size, types each `--line`, applies each `--resize`, quits, and writes one
+`NN-<step>.png` and `.txt` per step, plus `exit-scrollback` with the whole buffer after the exit.
 `bun scripts/qa/keychain-connect.ts` runs connect, status and disconnect against the real keychain
 with a test-only service and the `termsg-qa` keychain service, then removes what it created.
 

@@ -1,0 +1,68 @@
+import { join } from "node:path";
+import type { TerminalSize } from "./layout.ts";
+import { FORCED_COLOR_LEVEL } from "./truecolor.test-support.ts";
+import { xtermMirror } from "./xterm-mirror.test-support.ts";
+
+const EXIT_WAIT_MS = 5_000;
+/** Each wait fails with its own message well before this per-test timeout. */
+export const PTY_TEST_TIMEOUT_MS = 20_000;
+
+export function within<T>(pending: Promise<T>, what: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(
+      () => reject(new Error(`timed out waiting for ${what}`)),
+      EXIT_WAIT_MS,
+    );
+    pending.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error: unknown) => {
+        clearTimeout(timer);
+        reject(error);
+      },
+    );
+  });
+}
+
+export type ChildMode = "run" | "reject" | "hang";
+
+/**
+ * Runs `exit-child.test-support.ts` in a real PTY whose output is mirrored into xterm.js.
+ * `CI` is set on purpose: a terminal is interactive whatever the CI variables say.
+ */
+export function ptyChild(mode: ChildMode, size: TerminalSize) {
+  const screen = xtermMirror(size.columns, size.rows);
+  const decoder = new TextDecoder();
+  const proc = Bun.spawn(["bun", join(import.meta.dir, "exit-child.test-support.ts"), mode], {
+    env: { ...process.env, TERM: "xterm-256color", CI: "true", FORCE_COLOR: FORCED_COLOR_LEVEL },
+    terminal: {
+      cols: size.columns,
+      rows: size.rows,
+      data: (_terminal, data) => screen.write(decoder.decode(data, { stream: true })),
+    },
+  });
+  const { terminal } = proc;
+  if (terminal === undefined) throw new Error("the PTY was not created");
+  return {
+    proc,
+    screen,
+    type: (text: string) => terminal.write(text),
+    resize(columns: number, rows: number) {
+      screen.resize(columns, rows);
+      terminal.resize(columns, rows);
+    },
+    /** Waits for the exit status and for xterm.js to parse the last output, then closes the PTY. */
+    async exited(): Promise<number> {
+      try {
+        const code = await within(proc.exited, "the process to exit");
+        await screen.idle();
+        return code;
+      } finally {
+        terminal.close();
+      }
+    },
+    kill: () => proc.kill("SIGKILL"),
+  };
+}

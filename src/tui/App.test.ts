@@ -1,10 +1,13 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { noticeText } from "../core/labels.ts";
 import { createDemoAdapters } from "../services/demo/adapter.ts";
-import { KEYS, regions, runTui } from "./terminal.test-support.ts";
+import { COLORS } from "./theme.ts";
+import { KEYS, liveRegion, runTui } from "./terminal.test-support.ts";
 
 const SENT_AT = new Date("2026-12-15T21:30:00Z");
-const SIZE = { columns: 80, rows: 24 };
+/** Short enough that the play-through scrolls the first screens into the scrollback. */
+const SIZE = { columns: 80, rows: 16 };
+const USER_BG = Number.parseInt(COLORS.userMessageBg.slice(1), 16);
 
 let running: ReturnType<typeof runTui> | undefined;
 
@@ -12,6 +15,7 @@ function launch(size = SIZE) {
   running = runTui(
     createDemoAdapters(() => SENT_AT),
     size,
+    { demo: true },
   );
   return running;
 }
@@ -22,99 +26,118 @@ afterEach(async () => {
   running = undefined;
 });
 
-const bodyHas = (text: string) => (frame: string) => regions(frame).body.includes(text);
+type Tui = ReturnType<typeof launch>;
 
-/** The frame fills the terminal and the input box holds its last rows. */
-function expectBoxAtBottom(frame: string, inputRows = 1) {
-  const { lines, input, last } = regions(frame);
-  expect(lines).toHaveLength(SIZE.rows);
-  expect(lines.at(-(inputRows + 2))?.startsWith("╭")).toBe(true);
-  expect(last.startsWith("╰")).toBe(true);
-  expect(input).toHaveLength(inputRows);
+const settled = (tui: Tui, text: string, prompt: string) =>
+  tui.waitFor(
+    () =>
+      liveRegion(tui.screen).transcript.some((line) => line.includes(text)) &&
+      tui.inputLine() === prompt &&
+      liveRegion(tui.screen).footer.length === 2,
+    `${JSON.stringify(text)} above ${JSON.stringify(prompt)}`,
+  );
+
+function inOrder(lines: readonly string[], texts: readonly string[]): readonly number[] {
+  let from = 0;
+  return texts.map((text) => {
+    const index = lines.findIndex((line, row) => row >= from && line.trimEnd() === text);
+    from = index + 1;
+    return index;
+  });
 }
 
-describe("demo play-through at 80x24", () => {
-  test("starts on the home timeline under its header with an empty input box", async () => {
+describe("demo play-through at 80x16", () => {
+  test("every screen and every submitted line stay in the transcript in order", async () => {
     const tui = launch();
-    const frame = await tui.waitFor(bodyHas("1. [카톡] 엄마 (2) · 밥 먹었니"), "the home timeline");
-    expect(regions(frame).header).toBe("전체 대화");
-    expect(regions(frame).body).toContain("2. [디코] 게임방 (4) · 11시 가능");
-    expectBoxAtBottom(frame);
-    expect(tui.inputLine()).toBe(">");
-  });
-
-  test("/카톡, 엄마, 안녕, /뒤로, /검색 회식 each replace the body under a new header", async () => {
-    const tui = launch();
-    await tui.waitFor(bodyHas("1. [카톡] 엄마 (2) · 밥 먹었니"), "the home timeline");
-
+    await settled(tui, "1. [카톡] 엄마 (2) · 밥 먹었니", ">");
     tui.submit("/카톡");
-    const list = await tui.waitFor(bodyHas("2. 대학동기방 (5) · 콜"), "the kakao list");
-    expect(regions(list).header).toBe("카톡");
-    expect(regions(list).body).not.toContain("2. [디코] 게임방 (4) · 11시 가능");
-    expect(tui.inputLine()).toBe("[카톡] >");
-    expectBoxAtBottom(list);
-
+    await settled(tui, "3. 김팀장 · 네 알겠습니다", "[카톡] >");
     tui.submit("엄마");
-    const chat = await tui.waitFor(bodyHas("엄마 09:00  밥 먹었니"), "the chat history");
-    expect(regions(chat).header).toBe("카톡 · 엄마");
-    expect(regions(chat).body).not.toContain("2. 대학동기방 (5) · 콜");
-    expect(regions(chat).body).toContain("나 05:00  오늘 늦어요");
-    expect(tui.inputLine()).toBe("[카톡 → 엄마] >");
-
+    await settled(tui, "엄마 09:00  밥 먹었니", "[카톡 → 엄마] >");
     tui.submit("안녕");
-    const sent = await tui.waitFor(bodyHas("나 21:30  안녕"), "the sent line");
-    const sentBody = regions(sent).body;
-    expect(sentBody.filter((line) => line.includes("안녕"))).toEqual(["나 21:30  안녕"]);
-    expect(tui.inputLine()).toBe("[카톡 → 엄마] >");
-    expectBoxAtBottom(sent);
-
-    tui.submit("/뒤로");
-    const back = await tui.waitFor((f) => regions(f).header === "카톡", "the list after /뒤로");
-    expect(tui.inputLine()).toBe("[카톡] >");
-    expectBoxAtBottom(back);
-
-    tui.submit("/검색 회식");
-    const results = await tui.waitFor(
-      bodyHas("1. [카톡 · 대학동기방] 민수 07:00  이번주 금요일 회식 어때?"),
-      "the search results",
+    await tui.waitFor(
+      () =>
+        tui.live().transcript.some((line) => line.trimEnd() === " 안녕") &&
+        tui.live().top === "─".repeat(SIZE.columns - 1),
+      "the 안녕 block and the settled send",
     );
-    expect(regions(results).header).toBe("카톡 검색: 회식");
-    expect(tui.inputLine()).toBe("[카톡 검색: 회식] >");
-    expectBoxAtBottom(results);
+    tui.submit("/뒤로");
+    await settled(tui, "1. 엄마 · 안녕", "[카톡] >");
+    tui.submit("/검색 회식");
+    await settled(
+      tui,
+      "1. [카톡 · 대학동기방] 민수 07:00  이번주 금요일 회식 어때?",
+      "[카톡 검색: 회식] >",
+    );
+
+    const lines = tui.screen.content();
+    expect(lines.length).toBeGreaterThan(SIZE.rows * 3);
+    const order = inOrder(lines, [
+      "termsg 0.1.0",
+      "1. [카톡] 엄마 (2) · 밥 먹었니",
+      " /카톡",
+      "카톡",
+      "1. 엄마 (2) · 밥 먹었니",
+      " 엄마",
+      "카톡 · 엄마",
+      "엄마 09:00  밥 먹었니",
+      " 안녕",
+      " /뒤로",
+      "1. 엄마 · 안녕",
+      " /검색 회식",
+      "카톡 검색: 회식",
+      "1. [카톡 · 대학동기방] 민수 07:00  이번주 금요일 회식 어때?",
+    ]);
+    expect(order).not.toContain(-1);
+    expect(lines.filter((line) => /^나 .*안녕/.test(line))).toEqual([]);
+
+    for (const text of ["/카톡", "엄마", "안녕", "/뒤로", "/검색 회식"]) {
+      const rows = lines.flatMap((line, row) => (line.trimEnd() === ` ${text}` ? [row] : []));
+      expect(rows).toHaveLength(1);
+      const [row = -1] = rows;
+      for (const [y, x] of [
+        [row - 1, 0],
+        [row, 0],
+        [row, SIZE.columns - 2],
+        [row + 1, 0],
+      ] as const) {
+        expect(tui.screen.cell(y, x).background).toBe(USER_BG);
+      }
+      expect(tui.screen.cell(row, SIZE.columns - 1).background).toBeUndefined();
+    }
+
+    const live = tui.live();
+    expect(lines.slice(-5)).toEqual([
+      live.top,
+      "[카톡 검색: 회식] > ",
+      live.bottom,
+      ...live.footer,
+    ]);
+    expect(live.top).toBe("─".repeat(SIZE.columns - 1));
+    expect(live.bottom).toBe("─".repeat(SIZE.columns - 1));
+    expect(live.footer[0]).toBe("카톡 검색: 회식 • 문자 · 슬랙 · 메일 · 디코 · 카톡 · 인스타");
+    expect(live.footer[1]).toMatch(/^안 읽음 \d+ +termsg 0\.1\.0 demo$/);
+    expect(lines.filter((line) => line.startsWith("─"))).toHaveLength(2);
+    expect(lines.filter((line) => line.includes("termsg 0.1.0 demo"))).toHaveLength(1);
+    for (const line of lines) expect(Bun.stringWidth(line)).toBeLessThan(SIZE.columns);
   });
 
-  test("카톡 typed at home shows the /카톡 hint, and the next submitted line clears it", async () => {
+  test("/종료 leaves the transcript without the editor or the footer", async () => {
     const tui = launch();
-    await tui.waitFor(bodyHas("1. [카톡] 엄마 (2) · 밥 먹었니"), "the home timeline");
-    tui.submit("카톡");
-    const hint = noticeText({ code: "commandHint", query: "카톡", command: "/카톡" });
-    const noted = await tui.waitFor((f) => regions(f).status === hint, "the command hint");
-    expect(regions(noted).body).toContain("1. [카톡] 엄마 (2) · 밥 먹었니");
-    tui.submit("/카톡");
-    const list = await tui.waitFor(bodyHas("1. 엄마 (2) · 밥 먹었니"), "the kakao list");
-    expect(regions(list).status).toBe("");
-  });
-
-  test("/종료 exits the app", async () => {
-    const tui = launch();
-    await tui.waitFor(bodyHas("1. [카톡] 엄마 (2) · 밥 먹었니"), "the home timeline");
+    await settled(tui, "1. [카톡] 엄마 (2) · 밥 먹었니", ">");
     tui.submit("/종료");
-    await tui.exited;
-  });
-
-  test("Ctrl+C exits the app", async () => {
-    const tui = launch();
-    await tui.waitFor(bodyHas("1. [카톡] 엄마 (2) · 밥 먹었니"), "the home timeline");
-    tui.press(KEYS.ctrlC);
-    await tui.exited;
+    expect(await tui.exited).toBe(0);
+    await tui.screen.idle();
+    const lines = tui.screen.content();
+    expect(lines.at(-1)?.trimEnd()).toBe(" /종료");
+    expect(lines.filter((line) => line.startsWith("─") || line.includes("안 읽음"))).toEqual([]);
   });
 });
 
-describe("input box editing", () => {
+describe("editor", () => {
   test("edits Korean text in the middle with the arrow, Home and End keys", async () => {
     const tui = launch();
-    await tui.waitFor(bodyHas("1. [카톡] 엄마 (2) · 밥 먹었니"), "the home timeline");
-
+    await settled(tui, "1. [카톡] 엄마 (2) · 밥 먹었니", ">");
     tui.press("안녕하세요");
     tui.press(KEYS.left + KEYS.left + KEYS.backspace);
     tui.press("반갑");
@@ -123,47 +146,49 @@ describe("input box editing", () => {
     await tui.waitFor(() => tui.inputLine() === "> 아 안녕반갑세요!", "the edited line");
   });
 
-  test("up and down recall the submitted line and then the draft, leaving the list as it is", async () => {
+  test("up and down recall the submitted line and then the draft, leaving the transcript as it is", async () => {
     const tui = launch({ columns: 80, rows: 10 });
-    await tui.waitFor(bodyHas("1. [카톡] 엄마 (2) · 밥 먹었니"), "the home timeline");
+    await settled(tui, "1. [카톡] 엄마 (2) · 밥 먹었니", ">");
     tui.submit("카톡");
     const hint = noticeText({ code: "commandHint", query: "카톡", command: "/카톡" });
-    const list = await tui.waitFor((f) => regions(f).status === hint, "the command hint");
-
-    // The list overflows this terminal, so a scrolling key would change the body.
-    tui.press(KEYS.pageDown);
-    await tui.waitFor(
-      (f) => regions(f).body.join() !== regions(list).body.join(),
-      "the list scrolled",
-    );
-    tui.press(KEYS.pageUp);
-    await tui.waitFor(
-      (f) => regions(f).body.join() === regions(list).body.join(),
-      "the list back at the top",
-    );
+    await settled(tui, hint, ">");
+    const transcript = tui.live().transcript;
 
     tui.press(`초안${KEYS.home}${KEYS.up}`);
-    const recalled = await tui.waitFor(() => tui.inputLine() === "> 카톡", "the recalled line");
-    expect(regions(recalled).header).toBe(regions(list).header);
-    expect(regions(recalled).body).toEqual(regions(list).body);
+    await tui.waitFor(() => tui.inputLine() === "> 카톡", "the recalled line");
+    expect(tui.live().transcript).toEqual(transcript);
 
     tui.press(KEYS.down);
-    const draft = await tui.waitFor(() => tui.inputLine() === "> 초안", "the draft");
-    expect(regions(draft).header).toBe(regions(list).header);
-    expect(regions(draft).body).toEqual(regions(list).body);
+    await tui.waitFor(() => tui.inputLine() === "> 초안", "the draft");
+    expect(tui.live().transcript).toEqual(transcript);
   });
 
-  test("up and down move by the rows the input box draws, wrapped two columns inside each side", async () => {
+  test("up and down move by the rows the editor draws, one column narrower than the terminal", async () => {
     const tui = launch({ columns: 24, rows: 24 });
-    await tui.waitFor((f) => regions(f).header === "전체 대화", "the home timeline");
+    await tui.waitFor(() => tui.live().footer.length === 2, "the editor");
     const digits = "0123456789".repeat(3);
     tui.press(digits);
     await tui.waitFor(() => tui.inputLine() === `> ${digits}`, "the wrapped line");
-    expect(tui.screen().input).toEqual([`> ${digits.slice(0, 18)}`, digits.slice(18)]);
+    expect(tui.live().input.map((row) => row.trimEnd())).toEqual([
+      `> ${digits.slice(0, 21)}`,
+      digits.slice(21),
+    ]);
     tui.press(`${KEYS.up}Z`);
     await tui.waitFor(
-      () => tui.inputLine() === `> ${digits.slice(0, 10)}Z${digits.slice(10)}`,
-      "Z typed in the first row",
+      () => tui.inputLine() === `> ${digits.slice(0, 7)}Z${digits.slice(7)}`,
+      "Z typed in the first row, under the column the cursor left",
     );
+  });
+
+  test("the cursor sits after Hangul at the end and in the middle of the line", async () => {
+    const tui = launch();
+    await settled(tui, "1. [카톡] 엄마 (2) · 밥 먹었니", ">");
+    const inputRow = () => tui.screen.content().length - 4;
+    tui.press("안녕하세요");
+    await tui.waitFor(() => tui.screen.cursor().x === 12, "the cursor after 안녕하세요");
+    expect(tui.screen.cursor().y).toBe(inputRow());
+    tui.press(KEYS.left + KEYS.left);
+    await tui.waitFor(() => tui.screen.cursor().x === 8, "the cursor after 안녕하");
+    expect(tui.screen.cursor().y).toBe(inputRow());
   });
 });

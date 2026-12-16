@@ -1,20 +1,18 @@
 import type { HelpEntry } from "../core/input.ts";
-import { chatSummary } from "../core/labels.ts";
-import type { NumberedChat, NumberedHit, View } from "../core/navigation.ts";
+import { chatSummary, failureText, noticeText } from "../core/labels.ts";
+import type { NumberedChat, NumberedHit, Output, View } from "../core/navigation.ts";
 import { serviceNames } from "../core/services.ts";
 import { assertNever, type Message, type ServiceId } from "../core/types.ts";
-import type { Body, Screen } from "./screen.ts";
 
-export type Tone = "plain" | "dim";
+export type Tone = "plain" | "bold" | "dim" | "muted" | "error";
 
 export interface LineText {
   readonly tone: Tone;
   readonly text: string;
 }
 
-const tag = (service: ServiceId): string => serviceNames(service).ko;
-const plain = (text: string): LineText => ({ tone: "plain", text });
-const dim = (text: string): LineText => ({ tone: "dim", text });
+export const tag = (service: ServiceId): string => serviceNames(service).ko;
+const line = (tone: Tone, text: string): LineText => ({ tone, text });
 
 export function clock(date: Date): string {
   const pad = (n: number) => String(n).padStart(2, "0");
@@ -40,57 +38,62 @@ export function headerTitle(view: View): string {
   }
 }
 
+/** Where the owner is, for the footer: `카톡 › 엄마` in a chat, otherwise the screen title. */
+export function locationText(view: View): string {
+  return view.kind === "chat" ? `${tag(view.service)} › ${view.chat.title}` : headerTitle(view);
+}
+
 export function notificationText(message: Message, chatTitle: string): string {
   return `[${tag(message.service)} ${chatTitle}] ${senderOf(message)}: ${message.text}`;
 }
 
 function chatLines(entries: readonly NumberedChat[], showService: boolean): readonly LineText[] {
-  if (entries.length === 0) return [dim("대화가 없어요.")];
-  return entries.map(({ number, chat }) => plain(`${number}. ${chatSummary(chat, showService)}`));
+  if (entries.length === 0) return [line("dim", "대화가 없어요.")];
+  return entries.map(({ number, chat }) =>
+    line("plain", `${number}. ${chatSummary(chat, showService)}`),
+  );
 }
 
 function hitLine({ number, chat, message }: NumberedHit): LineText {
-  return plain(
+  return line(
+    "plain",
     `${number}. [${tag(chat.service)} · ${chat.title}] ${senderOf(message)} ${clock(message.sentAt)}  ${message.text}`,
   );
 }
 
 function helpLine(entry: HelpEntry): LineText {
-  return plain(`${entry.commands.join(" ")}  ${entry.description}`);
+  return line("plain", `${entry.commands.join(" ")}  ${entry.description}`);
 }
 
-function messageLine(message: Message): LineText {
-  return plain(`${senderOf(message)} ${clock(message.sentAt)}  ${message.text}`);
+export function messageLine(message: Message): LineText {
+  return line("plain", `${senderOf(message)} ${clock(message.sentAt)}  ${message.text}`);
 }
 
-function bodyLinesOf(body: Body): readonly LineText[] {
-  switch (body.kind) {
-    case "empty":
-      return [];
-    case "chats":
-      return chatLines(body.entries, body.showService);
-    case "hits":
-      return body.entries.map(hitLine);
-    case "messages":
-      return body.messages.map(messageLine);
-    default:
-      return assertNever(body);
-  }
-}
-
-export function screenTitle(screen: Screen): string {
-  return screen.overlay?.kind === "help" ? "도움말" : screen.title;
-}
-
-export function bodyLines(screen: Screen): readonly LineText[] {
-  const { overlay } = screen;
-  if (overlay === undefined) return bodyLinesOf(screen.body);
-  switch (overlay.kind) {
+/** The transcript lines one navigator output prints. */
+export function outputLines(output: Output): readonly LineText[] {
+  switch (output.kind) {
+    case "header":
+      return [line("bold", headerTitle(output.view))];
+    case "chatList":
+      return chatLines(output.entries, output.showService);
     case "candidates":
-      return chatLines(overlay.entries, true);
+      return [
+        line("dim", `'${output.query}'와 맞는 대화가 여러 개예요. 번호로 골라 주세요.`),
+        ...chatLines(output.entries, true),
+      ];
+    case "results":
+      return output.entries.map(hitLine);
+    case "message":
+      return [messageLine(output.message)];
+    case "notification":
+      return [line("muted", notificationText(output.message, output.chatTitle))];
+    case "notice":
+      return [line("dim", noticeText(output.notice))];
+    case "error":
+      return [line("error", failureText(output.failure))];
     case "help":
-      return overlay.entries.map(helpLine);
+      return [line("bold", "도움말"), ...output.entries.map(helpLine)];
     default:
-      return assertNever(overlay);
+      return assertNever(output);
   }
 }

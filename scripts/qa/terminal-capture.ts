@@ -4,16 +4,17 @@
  * screen after every step as `NN-<step>.png` and `.txt` (rendered with xterm.js) for PR evidence.
  *
  *   bun scripts/qa/terminal-capture.ts --out <dir> [--cols 100] [--rows 32] \
- *     [--line <text>]... [--resize <cols>x<rows>] [--quit <text>] -- <command> [args...]
+ *     [--line <text>]... [--resize <cols>x<rows>]... [--quit <text>] -- <command> [args...]
  *
- * Steps: `start`, then each `--line` (typed, then Enter), then `--resize` if given, then
- * `--quit` (typed, then Enter) with a last capture once the command has exited. The script
- * waits for the output to go quiet after every step.
+ * Steps: `start`, then each `--line` (typed, then Enter), then each `--resize`, then `--quit`
+ * (typed, then Enter) with two last captures once the command has exited: `exit`, the screen,
+ * and `exit-scrollback`, the whole buffer including the scrollback. The script waits for the
+ * output to go quiet after every step.
  */
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { render, type Segment } from "./xterm-render.ts";
+import { render, type RenderOptions, type Segment } from "./xterm-render.ts";
 
 const QUIET_MS = 400;
 /** Startup prints a shell line well before the program's first frame. */
@@ -27,13 +28,13 @@ interface Size {
 }
 
 const USAGE = `usage: bun scripts/qa/terminal-capture.ts --out <dir> [--cols 100] [--rows 32]
-  [--line <text>]... [--resize <cols>x<rows>] [--quit <text>] -- <command> [args...]`;
+  [--line <text>]... [--resize <cols>x<rows>]... [--quit <text>] -- <command> [args...]`;
 
 interface Options {
   readonly out: string;
   readonly size: Size;
   readonly lines: readonly string[];
-  readonly resize: Size | undefined;
+  readonly resizes: readonly Size[];
   readonly quit: string | undefined;
   readonly command: readonly string[];
 }
@@ -67,7 +68,7 @@ function readArgs(argv: readonly string[]) {
       cols: { type: "string", default: "100" },
       rows: { type: "string", default: "32" },
       line: { type: "string", multiple: true, default: [] },
-      resize: { type: "string" },
+      resize: { type: "string", multiple: true, default: [] },
       quit: { type: "string" },
     },
     allowPositionals: true,
@@ -87,9 +88,10 @@ function parseOptions(argv: readonly string[]): Parsed {
   if (values.out === undefined || positionals.length === 0) {
     return { kind: "invalid", problem: "--out and a command after -- are required" };
   }
-  const resize = values.resize === undefined ? undefined : parseSize(values.resize);
-  if (values.resize !== undefined && resize === undefined) {
-    return { kind: "invalid", problem: `--resize takes <cols>x<rows>, got ${values.resize}` };
+  const resizes = values.resize.map(parseSize);
+  const bad = values.resize.find((_, index) => resizes[index] === undefined);
+  if (bad !== undefined) {
+    return { kind: "invalid", problem: `--resize takes <cols>x<rows>, got ${bad}` };
   }
   return {
     kind: "run",
@@ -97,7 +99,7 @@ function parseOptions(argv: readonly string[]): Parsed {
       out: values.out,
       size: { cols: Number(values.cols), rows: Number(values.rows) },
       lines: values.line,
-      resize,
+      resizes: resizes.filter((size) => size !== undefined),
       quit: values.quit,
       command: positionals,
     },
@@ -142,8 +144,13 @@ function outputRecorder(initial: Size) {
 const stepName = (index: number, label: string) =>
   `${String(index).padStart(2, "0")}-${label.replace(/[/\s]+/g, "_").replace(/^_/, "")}`;
 
-async function save(out: string, name: string, segments: readonly Segment[]) {
-  const { png, text } = await render(segments);
+async function save(
+  out: string,
+  name: string,
+  segments: readonly Segment[],
+  options: RenderOptions = {},
+) {
+  const { png, text } = await render(segments, options);
   await Bun.write(join(out, `${name}.png`), png);
   await Bun.write(join(out, `${name}.txt`), `${text}\n`);
   console.log(`wrote ${join(out, `${name}.png`)}`);
@@ -175,17 +182,20 @@ async function run(options: Options): Promise<void> {
       await recorder.quiet();
       await capture(line);
     }
-    if (options.resize !== undefined) {
-      recorder.resized(options.resize);
-      terminal.resize(options.resize.cols, options.resize.rows);
+    for (const size of options.resizes) {
+      recorder.resized(size);
+      terminal.resize(size.cols, size.rows);
       await recorder.quiet();
-      await capture(`resize-${options.resize.cols}x${options.resize.rows}`);
+      await capture(`resize-${size.cols}x${size.rows}`);
     }
     if (options.quit !== undefined) {
       terminal.write(`${options.quit}\r`);
       await Promise.race([proc.exited, Bun.sleep(EXIT_TIMEOUT_MS)]);
       await recorder.quiet();
-      await capture(`exit`);
+      await capture("exit");
+      await save(options.out, stepName(step++, "exit-scrollback"), recorder.snapshot(), {
+        fullHeight: true,
+      });
     }
   } finally {
     const exited = await Promise.race([proc.exited, Bun.sleep(EXIT_TIMEOUT_MS).then(() => null)]);

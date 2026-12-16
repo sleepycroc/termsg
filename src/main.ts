@@ -19,7 +19,7 @@ import { serviceDefinitions } from "./services/registry.ts";
 
 export interface CliDeps extends AccountsEnv, LoadEnv {
   /** Resolves to the exit status: 0 after the user quits, 128 + n after closing signal n. */
-  startTui(adapters: AdapterMap): Promise<number>;
+  startTui(adapters: AdapterMap, options: { readonly demo: boolean }): Promise<number>;
 }
 
 const usage = `termsg ${pkg.version} - every messenger in one terminal UI
@@ -54,7 +54,7 @@ async function startConnected(deps: CliDeps): Promise<number> {
     deps.out(listServices(deps.services));
     return 1;
   }
-  return deps.startTui(adapters);
+  return deps.startTui(adapters, { demo: false });
 }
 
 async function dispatch(argv: readonly string[], deps: CliDeps): Promise<number> {
@@ -70,7 +70,7 @@ async function dispatch(argv: readonly string[], deps: CliDeps): Promise<number>
     return 0;
   }
   if (first === "--demo" && rest.length === 0) {
-    return deps.startTui(createDemoAdapters());
+    return deps.startTui(createDemoAdapters(), { demo: true });
   }
   if (first === "status" && rest.length === 0) return status(deps);
   if (first === "connect" && service !== undefined && rest.length === 1) {
@@ -106,10 +106,10 @@ if (import.meta.main) {
     out: (text) => console.log(text),
     err: (text) => console.error(text),
     log: logFile(configDir),
-    startTui: async (adapters) => {
+    startTui: async (adapters, options) => {
       const { startTui } = await import("./tui/start.tsx");
       // An adapter still holding a socket must not keep termsg alive once its screen is gone.
-      process.exit(await startTui(adapters));
+      process.exit(await startTui(adapters, {}, options));
     },
   });
 }

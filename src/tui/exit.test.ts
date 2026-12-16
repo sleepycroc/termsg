@@ -1,171 +1,102 @@
+import { fakeTerminal, KEYS } from "./terminal.test-support.ts";
 import { describe, expect, test } from "bun:test";
-import { EventEmitter } from "node:events";
-import { join } from "node:path";
-import { Writable } from "node:stream";
-import { useInput } from "ink";
-import { createElement, useEffect, useState } from "react";
+import { Static, Text, useInput } from "ink";
+import { createElement, Fragment, useEffect, useState } from "react";
 import { createDemoAdapters } from "../services/demo/adapter.ts";
-import { runFullScreen, startTui, type TuiStreams } from "./start.tsx";
-import { fakeStdin, KEYS } from "./terminal.test-support.ts";
+import { within } from "./pty.test-support.ts";
+import { runRegular, startTui } from "./start.tsx";
+import type { XtermMirror } from "./xterm-mirror.test-support.ts";
 
-/** Each wait fails with its own message well before the per-test timeout of the PTY tests. */
-const WAIT_MS = 5_000;
-const PTY_TEST_TIMEOUT_MS = 20_000;
-const ENTER_ALT = "\u001b[?1049h";
-const LEAVE_ALT = "\u001b[?1049l";
+const SIZE = { columns: 80, rows: 24 };
 const SHOW_CURSOR = "\u001b[?25h";
+const HIDE_CURSOR = "\u001b[?25l";
 
-function within<T>(pending: Promise<T>, what: string): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error(`timed out waiting for ${what}`)), WAIT_MS);
-    pending.then(
-      (value) => {
-        clearTimeout(timer);
-        resolve(value);
-      },
-      (error: unknown) => {
-        clearTimeout(timer);
-        reject(error);
-      },
-    );
-  });
-}
+type Terminal = ReturnType<typeof fakeTerminal>;
 
-/** A fake interactive terminal that keeps the raw bytes Ink writes, escapes included. */
-function rawTerminal() {
-  const written = new EventEmitter();
-  let raw = "";
-  const stdout = Object.assign(
-    new Writable({
-      write(chunk: Buffer | string, _encoding, done) {
-        raw += String(chunk);
-        written.emit("data");
-        done();
-      },
-    }),
-    { columns: 80, rows: 24, isTTY: true },
+const homeShown = (term: Terminal) =>
+  term.screen.waitFor(
+    (text) => text.includes("12. [메일] GitHub") && text.includes("안 읽음"),
+    "the home timeline above the editor",
   );
-  const stderr = new Writable({ write: (_chunk, _encoding, done) => done() });
-  const { stdin, rawModes } = fakeStdin();
-  const streams: TuiStreams = { stdin, stdout, stderr, interactive: true };
-  const shows = (text: string) =>
-    within(
-      new Promise<void>((resolve) => {
-        const check = () => {
-          if (!raw.includes(text)) return;
-          written.off("data", check);
-          resolve();
-        };
-        written.on("data", check);
-        check();
-      }),
-      `output containing ${JSON.stringify(text)}`,
-    );
-  return { streams, stdin, rawModes, shows, output: () => raw };
+
+function expectTranscriptOnly(screen: XtermMirror, lastLine: string) {
+  const lines = screen.content();
+  expect(lines.at(-1)?.trimEnd()).toBe(lastLine);
+  expect(lines.filter((line) => line.includes("─") || line.includes("안 읽음"))).toEqual([]);
 }
 
-function expectRestored(output: string, rawModes: readonly boolean[]) {
-  expect(output.indexOf(ENTER_ALT)).toBeGreaterThanOrEqual(0);
-  expect(output.lastIndexOf(LEAVE_ALT)).toBeGreaterThan(output.indexOf(ENTER_ALT));
-  expect(output.lastIndexOf(SHOW_CURSOR)).toBeGreaterThan(output.lastIndexOf(LEAVE_ALT));
-  expect(rawModes).toContain(true);
-  expect(rawModes.at(-1)).toBe(false);
+function expectRestored(term: Terminal) {
+  const raw = term.screen.raw();
+  expect(raw.lastIndexOf(SHOW_CURSOR)).toBeGreaterThan(raw.lastIndexOf(HIDE_CURSOR));
+  expect(term.rawModes).toContain(true);
+  expect(term.rawModes.at(-1)).toBe(false);
 }
 
-describe("leaving the alternate screen", () => {
-  test("/종료 restores the primary screen, the cursor and cooked mode", async () => {
-    const term = rawTerminal();
+describe("leaving the main screen", () => {
+  test("/종료 erases the live region, restores the cursor and cooked mode, and exits 0", async () => {
+    const term = fakeTerminal(SIZE);
     const exited = startTui(createDemoAdapters(), term.streams);
-    await term.shows("전체 대화");
-    term.stdin.write(`/종료${KEYS.enter}`);
+    await homeShown(term);
+    term.press(`/종료${KEYS.enter}`);
     expect(await within(exited, "the app to exit")).toBe(0);
-    expectRestored(term.output(), term.rawModes);
+    await term.screen.idle();
+    expectTranscriptOnly(term.screen, " /종료");
+    expectRestored(term);
   });
 
-  test("a component throwing while rendering restores the terminal and rejects", async () => {
-    const term = rawTerminal();
+  test("Ctrl+C leaves the transcript ending with the home timeline", async () => {
+    const term = fakeTerminal(SIZE);
+    const exited = startTui(createDemoAdapters(), term.streams);
+    await homeShown(term);
+    term.press(KEYS.ctrlC);
+    expect(await within(exited, "the app to exit")).toBe(0);
+    await term.screen.idle();
+    expectTranscriptOnly(term.screen, "12. [메일] GitHub · Your pull request was merged");
+    expectRestored(term);
+  });
+
+  test("a component throwing while rendering erases the live region and rejects", async () => {
+    const term = fakeTerminal(SIZE);
     function Boom() {
       const [broken, setBroken] = useState(false);
       useInput(() => {});
       useEffect(() => setBroken(true), []);
       if (broken) throw new Error("render failed");
-      return null;
+      return createElement(
+        Fragment,
+        null,
+        createElement(Static<string>, {
+          items: ["TRANSCRIPT"],
+          children: (item: string) => createElement(Text, { key: item }, item),
+        }),
+        createElement(Text, null, "LIVE REGION"),
+      );
     }
-    const exited = runFullScreen(createElement(Boom), term.streams);
+    const exited = runRegular(createElement(Boom), term.streams);
     expect(
       await within(
         exited.then(() => "resolved", String),
         "the failed render",
       ),
     ).toBe("Error: render failed");
-    expectRestored(term.output(), term.rawModes);
+    await term.screen.idle();
+    expect(term.screen.content()).toEqual(["TRANSCRIPT"]);
+    expectRestored(term);
   });
-});
 
-/**
- * Runs the demo TUI in a real PTY, so Ink uses the alternate screen as it does for users.
- * `CI` is set on purpose: a terminal is interactive whatever the CI variables say.
- */
-async function inPty(mode: "signal" | "reject" | "hang", signal?: NodeJS.Signals) {
-  let output = "";
-  const decoder = new TextDecoder();
-  const started = Promise.withResolvers<void>();
-  const proc = Bun.spawn(["bun", join(import.meta.dir, "exit-child.test-support.ts"), mode], {
-    env: { ...process.env, TERM: "xterm-256color", CI: "true" },
-    terminal: {
-      cols: 80,
-      rows: 24,
-      data: (_terminal, data) => {
-        output += decoder.decode(data, { stream: true });
-        if (output.includes("전체 대화")) started.resolve();
-      },
-    },
+  test("an unhandled rejection erases the live region and rejects with it", async () => {
+    const term = fakeTerminal(SIZE);
+    const exited = startTui(createDemoAdapters(), term.streams);
+    await homeShown(term);
+    process.emit("unhandledRejection", new Error("late close"), Promise.resolve());
+    expect(
+      await within(
+        exited.then(() => "resolved", String),
+        "the app to fail",
+      ),
+    ).toBe("Error: late close");
+    await term.screen.idle();
+    expectTranscriptOnly(term.screen, "12. [메일] GitHub · Your pull request was merged");
+    expectRestored(term);
   });
-  try {
-    await within(started.promise, "the first frame");
-    if (signal !== undefined) proc.kill(signal);
-    const code = await within(proc.exited, "the process to exit");
-    return { output, code };
-  } finally {
-    proc.terminal?.close();
-  }
-}
-
-describe("leaving the alternate screen in a real terminal", () => {
-  for (const [signal, status] of [
-    ["SIGTERM", 143],
-    ["SIGHUP", 129],
-  ] as const) {
-    test(
-      `${signal} restores the screen, then the process exits with ${status}`,
-      async () => {
-        const { output, code } = await inPty("signal", signal);
-        expect(output).toContain(ENTER_ALT);
-        expect(output.indexOf(LEAVE_ALT)).toBeGreaterThan(output.indexOf(ENTER_ALT));
-        expect(output.indexOf("RESTORED raw=false")).toBeGreaterThan(output.indexOf(LEAVE_ALT));
-        expect(code).toBe(status);
-      },
-      PTY_TEST_TIMEOUT_MS,
-    );
-  }
-
-  test(
-    "SIGTERM still exits with 143 when an adapter's close never settles",
-    async () => {
-      const { output, code } = await inPty("hang", "SIGTERM");
-      expect(output.indexOf("RESTORED raw=false")).toBeGreaterThan(output.indexOf(LEAVE_ALT));
-      expect(code).toBe(143);
-    },
-    PTY_TEST_TIMEOUT_MS,
-  );
-
-  test(
-    "an unhandled rejection restores the screen and surfaces the error",
-    async () => {
-      const { output } = await inPty("reject");
-      expect(output.indexOf(LEAVE_ALT)).toBeGreaterThan(output.indexOf(ENTER_ALT));
-      expect(output).toContain("FAILED Error: late close raw=false");
-    },
-    PTY_TEST_TIMEOUT_MS,
-  );
 });
