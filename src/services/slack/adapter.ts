@@ -140,7 +140,9 @@ export function createSlackAdapter(ctx: AdapterContext, options: SlackOptions): 
 
   return {
     listChats() {
-      // Every screen but a chat loads the chat list, so the owner has left the open chat.
+      // Every Slack screen but a chat (and home and search) loads the Slack chat list, so the
+      // owner has left the open chat. Another service's list does not call this; polling then
+      // continues until the next home, search or Slack list.
       openChat = undefined;
       return listChats(workspace);
     },
