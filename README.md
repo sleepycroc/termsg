@@ -4,26 +4,109 @@ termsg puts your messengers (KakaoTalk, Instagram, Discord, Slack, SMS/iMessage 
 Output stacks up line by line like a coding-agent TUI, and a single input line at the bottom sends messages,
 picks chats and runs `/` commands.
 
-## Usage
+```text
+── 전체 대화 ──
+1. [카톡] 엄마 (2) · 밥 먹었니
+2. [디코] 게임방 (4) · 11시 가능
+3. [문자] 아빠 (1) · 주말에 집에 오니?
+...
+> /카톡
+── 카톡 ──
+1. 엄마 (2) · 밥 먹었니
+2. 대학동기방 (5) · 콜
+3. 김팀장 · 네 알겠습니다
+[카톡] > 엄마
+── 카톡 · 엄마 ──
+나 14:00 오늘 늦어요
+엄마 14:02 알겠어
+엄마 18:00 밥 먹었니
+[카톡 → 엄마] > 안녕
+나 00:28 안녕
+[카톡 → 엄마] > /뒤로
+── 카톡 ──
+1. 엄마 (2) · 안녕
+...
+[카톡] > /검색 회식
+── 카톡 검색: 회식 ──
+1. [카톡 · 대학동기방] 민수 16:00 이번주 금요일 회식 어때?
+```
+
+## Install
+
+Requires [Bun](https://bun.sh) 1.4.2. The KakaoTalk and iMessage services also require macOS.
+
+```sh
+bun install
+bun link        # puts the `termsg` command on your PATH
+termsg --help
+termsg --demo   # try the terminal UI with demo chats, no account needed
+```
+
+Without `bun link`, use `bun run start` in place of `termsg` (for example `bun run start --demo`).
+
+## Commands
 
 ```sh
 termsg connect <service>      # link a service; secrets go to the system keychain
 termsg status                 # show which services are connected
 termsg                        # start the terminal UI with the connected services
-termsg disconnect <service>   # unlink a service and delete its keychain items
+termsg disconnect <service>   # unlink a service and delete its keychain items and state
 ```
+
+`<service>` is any service name from the table below, Korean or English (`termsg connect 슬랙` = `termsg connect slack`).
+`connect` asks for each field, shows a warning to confirm for risky modes, checks the login, and saves only when that works.
 
 The config lives in `$XDG_CONFIG_HOME/termsg/config.json` (default `~/.config/termsg/config.json`)
 and holds only non-secret fields; secrets are keychain items named `<service>:<key>` under `termsg`.
 
+## Input rules
+
+| You type     | Meaning                                                           |
+| ------------ | ----------------------------------------------------------------- |
+| plain text   | in a chat: send it; in a list: pick the chat by number or name    |
+| `/<command>` | run a command (case-insensitive; Korean and English are the same) |
+| `//text`     | send the text `/text`                                             |
+
+| Command (Korean / English)          | Does                 |
+| ----------------------------------- | -------------------- |
+| `/문자` / `/sms`, `/imessage`       | iMessage / SMS chats |
+| `/슬랙` / `/slack`                  | Slack chats          |
+| `/메일` / `/mail`, `/email`         | email chats          |
+| `/디코` / `/discord`                | Discord chats        |
+| `/카톡` / `/kakao`, `/kakaotalk`    | KakaoTalk chats      |
+| `/인스타` / `/instagram`, `/ig`     | Instagram chats      |
+| `/검색 <query>` / `/search <query>` | search messages      |
+| `/뒤로` / `/back`                   | previous screen      |
+| `/홈` / `/home`                     | all chats (home)     |
+| `/도움` / `/help`                   | help                 |
+| `/종료` / `/quit`                   | quit                 |
+
+## Services
+
+Each page explains how to get the credentials, the permissions involved, the limits, and a live-test checklist.
+
+| Service                                     | Method                                                        | Permissions / credentials                                  | Risk                                                     |
+| ------------------------------------------- | ------------------------------------------------------------- | ---------------------------------------------------------- | -------------------------------------------------------- |
+| [iMessage / SMS](docs/services/imessage.md) | reads `chat.db`, sends through the Messages app (AppleScript) | Full Disk Access, Automation > Messages                    | official: local automation of Apple's own app            |
+| [Slack](docs/services/slack.md)             | Slack Web API + Socket Mode with your own internal app        | user token `xoxp-`, optional app token `xapp-`             | official API                                             |
+| [Email](docs/services/mail.md)              | IMAP (IDLE) + SMTP                                            | address + app password                                     | official protocols                                       |
+| [Discord](docs/services/discord.md)         | REST v10 + Gateway v10                                        | bot token, or user token                                   | bot: official; user token: against Discord ToS, ban risk |
+| [KakaoTalk](docs/services/kakao.md)         | macOS Accessibility automation of KakaoTalk for Mac           | Accessibility for your terminal app; no stored credentials | unofficial; Kakao decides enforcement                    |
+| [Instagram](docs/services/instagram.md)     | private Direct endpoints with your browser's session cookies  | `sessionid`, `csrftoken`, `ds_user_id` cookies             | unofficial; checkpoint, re-login or ban risk             |
+
+## v1 limits
+
+- iMessage / SMS and KakaoTalk work only on macOS.
+- KakaoTalk for Mac must be running and signed in, the screen must be unlocked, and only messages loaded
+  in its chat windows are visible.
+- Discord user tokens and Instagram session cookies use your own account in ways those services do not allow;
+  either can get the account challenged or banned. Keep the volume low.
+- Attachments are shown as labels (for example `[사진]`); sending is text only.
+
 ## Development
 
-Requires [Bun](https://bun.sh) 1.4.2.
-
 ```sh
-bun install
-bun run start --help   # run the CLI
-bun run start --demo   # try the terminal UI with demo chats
+bun run start --help   # run the CLI from the source
 bun run check          # lint, format check, typecheck and tests
 bun run fmt            # format the code
 ```
