@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { noticeText } from "../core/labels.ts";
 import { createDemoAdapters } from "../services/demo/adapter.ts";
 import { COLORS } from "./theme.ts";
 import { KEYS, liveRegion, runTui } from "./terminal.test-support.ts";
@@ -10,10 +11,10 @@ const USER_BG = Number.parseInt(COLORS.userMessageBg.slice(1), 16);
 
 let running: ReturnType<typeof runTui> | undefined;
 
-function launch() {
+function launch(size = SIZE) {
   running = runTui(
     createDemoAdapters(() => SENT_AT),
-    SIZE,
+    size,
     { demo: true },
   );
   return running;
@@ -143,6 +144,40 @@ describe("editor", () => {
     tui.press(KEYS.home + "아 ");
     tui.press(KEYS.end + "!");
     await tui.waitFor(() => tui.inputLine() === "> 아 안녕반갑세요!", "the edited line");
+  });
+
+  test("up and down recall the submitted line and then the draft, leaving the transcript as it is", async () => {
+    const tui = launch({ columns: 80, rows: 10 });
+    await settled(tui, "1. [카톡] 엄마 (2) · 밥 먹었니", ">");
+    tui.submit("카톡");
+    const hint = noticeText({ code: "commandHint", query: "카톡", command: "/카톡" });
+    await settled(tui, hint, ">");
+    const transcript = tui.live().transcript;
+
+    tui.press(`초안${KEYS.home}${KEYS.up}`);
+    await tui.waitFor(() => tui.inputLine() === "> 카톡", "the recalled line");
+    expect(tui.live().transcript).toEqual(transcript);
+
+    tui.press(KEYS.down);
+    await tui.waitFor(() => tui.inputLine() === "> 초안", "the draft");
+    expect(tui.live().transcript).toEqual(transcript);
+  });
+
+  test("up and down move by the rows the editor draws, one column narrower than the terminal", async () => {
+    const tui = launch({ columns: 24, rows: 24 });
+    await tui.waitFor(() => tui.live().footer.length === 2, "the editor");
+    const digits = "0123456789".repeat(3);
+    tui.press(digits);
+    await tui.waitFor(() => tui.inputLine() === `> ${digits}`, "the wrapped line");
+    expect(tui.live().input.map((row) => row.trimEnd())).toEqual([
+      `> ${digits.slice(0, 21)}`,
+      digits.slice(21),
+    ]);
+    tui.press(`${KEYS.up}Z`);
+    await tui.waitFor(
+      () => tui.inputLine() === `> ${digits.slice(0, 7)}Z${digits.slice(7)}`,
+      "Z typed in the first row, under the column the cursor left",
+    );
   });
 
   test("the cursor sits after Hangul at the end and in the middle of the line", async () => {

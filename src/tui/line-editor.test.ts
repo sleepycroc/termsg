@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import type { Key } from "ink";
 import {
   applyKey,
   backspace,
@@ -11,29 +10,7 @@ import {
   textOf,
   type LineEditor,
 } from "./line-editor.ts";
-
-const NO_KEY: Key = {
-  upArrow: false,
-  downArrow: false,
-  leftArrow: false,
-  rightArrow: false,
-  pageDown: false,
-  pageUp: false,
-  home: false,
-  end: false,
-  return: false,
-  escape: false,
-  ctrl: false,
-  shift: false,
-  tab: false,
-  backspace: false,
-  delete: false,
-  meta: false,
-  super: false,
-  hyper: false,
-  capsLock: false,
-  numLock: false,
-};
+import { GEOMETRY, NO_KEY } from "./line-editor.test-support.ts";
 
 /** Column of the edit point inside the line itself: no prompt, no wrapping. */
 const cursorColumn = (editor: LineEditor) => cursorPosition("", editor, 1_000).x - 1;
@@ -95,27 +72,30 @@ describe("cursor column", () => {
 describe("applyKey", () => {
   test("inserts an IME-committed syllable at the cursor", () => {
     const editor = moveTo(insert(emptyEditor, "안세요"), 1);
-    const action = applyKey(editor, "녕", NO_KEY);
+    const action = applyKey(editor, "녕", NO_KEY, GEOMETRY);
     expect(action.kind === "edit" && textOf(action.editor)).toBe("안녕세요");
   });
 
   test("Enter submits the whole line and clears it", () => {
-    const action = applyKey(insert(emptyEditor, "엄마"), "\r", { ...NO_KEY, return: true });
-    expect(action).toEqual({ kind: "submit", lines: ["엄마"], editor: emptyEditor });
+    const action = applyKey(
+      insert(emptyEditor, "엄마"),
+      "\r",
+      { ...NO_KEY, return: true },
+      GEOMETRY,
+    );
+    expect(action.kind === "submit" && action.lines).toEqual(["엄마"]);
+    expect(action.kind === "submit" && textOf(action.editor)).toBe("");
   });
 
   test("a chunk with line breaks submits each finished line and keeps the rest", () => {
-    const action = applyKey(insert(emptyEditor, "/"), "카톡\r엄마\n안", NO_KEY);
+    const action = applyKey(insert(emptyEditor, "/"), "카톡\r엄마\n안", NO_KEY, GEOMETRY);
     expect(action.kind === "submit" && action.lines).toEqual(["/카톡", "엄마"]);
     expect(action.kind === "submit" && textOf(action.editor)).toBe("안");
   });
 
   test("Ctrl+C quits", () => {
-    expect(applyKey(emptyEditor, "c", { ...NO_KEY, ctrl: true })).toEqual({ kind: "quit" });
-  });
-
-  test("up and down arrows are ignored", () => {
-    expect(applyKey(emptyEditor, "", { ...NO_KEY, upArrow: true })).toEqual({ kind: "ignore" });
-    expect(applyKey(emptyEditor, "", { ...NO_KEY, downArrow: true })).toEqual({ kind: "ignore" });
+    expect(applyKey(emptyEditor, "c", { ...NO_KEY, ctrl: true }, GEOMETRY)).toEqual({
+      kind: "quit",
+    });
   });
 });

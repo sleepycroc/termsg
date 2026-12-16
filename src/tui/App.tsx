@@ -64,8 +64,11 @@ export function App({ session, info }: { readonly session: Session; readonly inf
     setEditor(next);
   };
 
+  const width = lineWidth(columns);
+
   useInput((input, key) => {
-    const action = applyKey(latest.current, input, key);
+    // The same wrap the editor is drawn with, so ↑/↓ move by the rows on screen.
+    const action = applyKey(latest.current, input, key, { prompt: snapshot.prompt, width });
     switch (action.kind) {
       case "edit":
         update(action.editor);
@@ -84,7 +87,6 @@ export function App({ session, info }: { readonly session: Session; readonly inf
     }
   });
 
-  const width = lineWidth(columns);
   const input = inputLayout(snapshot.prompt, editor, width);
   // The real terminal cursor sits at the edit point, where the IME draws its composition.
   setCursorPosition({ x: input.cursor.x, y: ROWS_ABOVE_INPUT + input.cursor.y });
