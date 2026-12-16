@@ -33,6 +33,8 @@ export function noticeText(notice: Notice): string {
   switch (notice.code) {
     case "noMatch":
       return `'${notice.query}'와 맞는 대화가 없어요.`;
+    case "commandHint":
+      return `'${notice.query}'라는 대화는 없어요. 명령은 ${notice.command} 처럼 / 를 붙여 입력하세요.`;
     case "badNumber":
       return notice.max === 0
         ? "고를 항목이 없어요."

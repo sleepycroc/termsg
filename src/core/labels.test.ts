@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { chat, message } from "./fixtures.test-support.ts";
-import { chatSummary } from "./labels.ts";
+import { chatSummary, noticeText } from "./labels.ts";
 
 describe("chatSummary", () => {
   const mom = {
@@ -18,5 +18,13 @@ describe("chatSummary", () => {
 
   test("a chat without messages is just its title", () => {
     expect(chatSummary(chat("slack", "#dev", 0), true)).toBe("[슬랙] #dev");
+  });
+});
+
+describe("noticeText", () => {
+  test("a command hint names the slash command", () => {
+    expect(noticeText({ code: "commandHint", query: "카톡", command: "/카톡" })).toBe(
+      "'카톡'라는 대화는 없어요. 명령은 /카톡 처럼 / 를 붙여 입력하세요.",
+    );
   });
 });

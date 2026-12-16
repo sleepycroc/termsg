@@ -95,6 +95,8 @@ export interface NumberedHit {
 
 export type Notice =
   | { readonly code: "noMatch"; readonly query: string }
+  /** Plain text matched no chat but starts with a command word; `command` is its slash form. */
+  | { readonly code: "commandHint"; readonly query: string; readonly command: string }
   | { readonly code: "badNumber"; readonly number: number; readonly max: number }
   | { readonly code: "alreadyHome" }
   | { readonly code: "unknownCommand"; readonly command: string }

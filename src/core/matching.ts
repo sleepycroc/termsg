@@ -1,4 +1,5 @@
-import type { NumberedChat } from "./navigation.ts";
+import { commandHint } from "./input.ts";
+import type { Notice, NumberedChat } from "./navigation.ts";
 import { SERVICE_IDS, type Chat, type Message } from "./types.ts";
 
 export type PickResult =
@@ -39,6 +40,12 @@ export function pickChat(chats: readonly Chat[], text: string): PickResult {
       kind: "noMatch",
     }
   );
+}
+
+/** `fallback`, unless the unmatched plain `text` is a command typed without its `/`. */
+export function hintOr(text: string, fallback: Notice): Notice {
+  const command = commandHint(text);
+  return command === undefined ? fallback : { code: "commandHint", query: text, command };
 }
 
 export function numbered(chats: readonly Chat[]): readonly NumberedChat[] {

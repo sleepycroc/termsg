@@ -2,6 +2,7 @@ import { AdapterError } from "./errors.ts";
 import { helpEntries, parseInput, type ParsedInput } from "./input.ts";
 import {
   applyIncoming,
+  hintOr,
   isMessageOf,
   numbered,
   parseNumber,
@@ -43,7 +44,7 @@ function pickFromList(state: NavigatorState, text: string): Step {
         [{ kind: "candidates", query: text, entries: numbered(result.candidates) }],
       );
     case "noMatch":
-      return notice(cleared, { code: "noMatch", query: text });
+      return notice(cleared, hintOr(text, { code: "noMatch", query: text }));
     case "badNumber":
       return notice(cleared, { code: "badNumber", number: result.number, max: result.max });
     default:
@@ -53,7 +54,7 @@ function pickFromList(state: NavigatorState, text: string): Step {
 
 function pickHit(state: NavigatorState, text: string): Step {
   const number = parseNumber(text);
-  if (number === undefined) return notice(state, { code: "pickByNumber" });
+  if (number === undefined) return notice(state, hintOr(text, { code: "pickByNumber" }));
   const hit = pickByNumber(state.hits, number);
   return hit === undefined
     ? notice(state, { code: "badNumber", number, max: state.hits.length })
