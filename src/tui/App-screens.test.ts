@@ -96,20 +96,27 @@ describe("outputs in the transcript", () => {
   test("messages of other people append to the open chat; other chats print a notification", async () => {
     const { adapters, emit } = seededAdapters({
       kakao: [
-        { title: "엄마", unread: 0, messages: [{ sender: "엄마", text: "밥 먹었니", minute: 1 }] },
+        { title: "엄마", unread: 2, messages: [{ sender: "엄마", text: "밥 먹었니", minute: 1 }] },
         { title: "아빠", unread: 0, messages: [{ sender: "아빠", text: "주말에 와", minute: 2 }] },
       ],
     });
     const tui = launch(adapters);
     await shows(tui, "1. [카톡] 아빠 · 주말에 와");
+    const unread = (count: number) =>
+      tui.waitFor(
+        () => tui.live().footer[1]?.startsWith(`안 읽음 ${count} `) === true,
+        `안 읽음 ${count}`,
+      );
+    await unread(2);
     tui.submit("엄마");
     await shows(tui, "엄마 00:01  밥 먹었니");
     await tui.waitFor(() => tui.inputLine() === "[카톡 → 엄마] >", "the chat prompt");
+    await unread(0);
     emit({ type: "message", message: kakaoMessage("kakao-1", "엄마", "늦지 마") });
     await shows(tui, `엄마 ${clockOf("2026-12-15T22:00:00Z")}  늦지 마`);
     emit({ type: "message", message: kakaoMessage("kakao-2", "아빠", "전화해") });
     await shows(tui, "[카톡 아빠] 아빠: 전화해");
-    await tui.waitFor(() => tui.live().footer[1]?.startsWith("안 읽음 1 ") === true, "unread 1");
+    await unread(1);
   });
 });
 
