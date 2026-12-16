@@ -22,7 +22,7 @@ Connecting calls `GET /users/@me` to check the token.
 | Allowed by Discord   | Yes, the official way                                                                | No: it is a self-bot                             |
 | Server text channels | Servers the bot was invited to                                                       | Servers you joined                               |
 | DMs and group DMs    | Not listed; friend DMs are invisible to bots                                         | Yes                                              |
-| Search (`/찾기`)     | Not supported                                                                        | Server messages (`/guilds/{id}/messages/search`) |
+| Search (`/검색`)     | Not supported                                                                        | Server messages (`/guilds/{id}/messages/search`) |
 | Live messages        | Gateway with the GUILDS, GUILD_MESSAGES, DIRECT_MESSAGES and MESSAGE_CONTENT intents | Gateway without intents                          |
 
 Unread counts are not tracked; every chat shows 0 unread.
