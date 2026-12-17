@@ -1,5 +1,5 @@
 import { AdapterError } from "./errors.ts";
-import { helpEntries, parseInput, type InputProblem, type ParsedInput } from "./input.ts";
+import { helpEntries, parseInput, type ParsedInput } from "./input.ts";
 import {
   applyIncoming,
   hintOr,
@@ -13,12 +13,12 @@ import {
 import type {
   NavigatorInput,
   NavigatorState,
-  Notice,
   Output,
   SearchHit,
   ServiceFailure,
   Step,
 } from "./navigation.ts";
+import { problemNotice } from "./problems.ts";
 import { applyMarks, markShown } from "./read-marks.ts";
 import {
   back,
@@ -85,21 +85,6 @@ function onText(state: NavigatorState, text: string): Step {
       return pickHit(state, text);
     default:
       return assertNever(view);
-  }
-}
-
-function problemNotice(problem: InputProblem): Notice {
-  switch (problem.kind) {
-    case "unknownCommand":
-      return { code: "unknownCommand", command: problem.command };
-    case "unknownService":
-      return { code: "unknownService", word: problem.word };
-    case "missingQuery":
-    case "missingService":
-    case "multilineCommand":
-      return { code: problem.kind };
-    default:
-      return assertNever(problem);
   }
 }
 
