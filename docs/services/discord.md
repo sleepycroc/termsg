@@ -13,7 +13,53 @@ REST v10 over `fetch` and Gateway v10 over `WebSocket`. No Discord library is us
 | `token`     | A bot token or a user token (stored as a secret) |
 | `tokenType` | `bot` or `user`                                  |
 
-Connecting calls `GET /users/@me` to check the token.
+`/연결 디코` offers two login methods: `QR` (the default, Enter) and `직접 입력`.
+`QR` fills both fields (`token` and `tokenType` = `user`); `직접 입력` asks them as before.
+Either way, connecting calls `GET /users/@me` to check the token.
+
+## Logging in with a QR code
+
+1. termsg first shows the self-bot notice: _디스코드는 사용자 계정 자동화(셀프봇)를 약관으로 금지해요.
+   계정이 정지될 수 있어요. 계속할까요?_ Answer `예` to go on. This is the only notice; the save-time
+   user-token notice is not asked again.
+2. A QR code appears with a countdown (`남은 시간 m:ss`). On the phone, open the Discord app and scan it
+   (in the app: Settings > Scan QR Code).
+3. termsg shows `폰에서 @<username> 로그인을 확인해 주세요`. Confirm the login on the phone.
+4. termsg stores the token as a secret, saves `tokenType` = `user`, and shows `디코 연결됨 (<username>)`.
+
+What can go wrong:
+
+| Situation                                 | What termsg does                                                                        |
+| ----------------------------------------- | --------------------------------------------------------------------------------------- |
+| You press cancel on the phone             | Stops with `폰에서 취소했어요.`                                                         |
+| The QR expires (gateway close code 4003)  | Shows a new QR by itself, up to 3 times, then `QR 시간이 지났어요. 다시 시도해 주세요.` |
+| Discord asks for a captcha                | Stops with `디스코드가 캡차를 요구해요. 직접 입력으로 토큰을 넣어 주세요.`              |
+| The QR fingerprint does not match our key | Stops without showing the QR                                                            |
+| `/취소` or Esc while the QR is shown      | Closes the connection and saves nothing                                                 |
+
+### How the QR login works
+
+termsg implements Discord's remote-auth protocol as documented by the community
+([discord-userdoccers, Remote Authentication](https://github.com/discord-userdoccers/discord-userdoccers/blob/master/pages/remote-authentication/desktop.mdx));
+no Discord library is used.
+
+1. Open `wss://remote-auth-gateway.discord.gg/?v=2` with `Origin: https://discord.com` and the
+   configured User-Agent (`config.userAgent`, else a current desktop Chrome).
+2. On `hello`, heartbeat every `heartbeat_interval` ms (a heartbeat left unacknowledged ends the
+   login) and start a `timeout_ms` timer; the QR counts down to it.
+3. Generate a new RSA-OAEP 2048 / SHA-256 key pair (`crypto.subtle`) for every QR and send `init`
+   with the base64 SPKI public key.
+4. On `nonce_proof`, decrypt the nonce and send it back base64url-encoded.
+5. On `pending_remote_init`, check that the fingerprint is base64url(SHA-256(SPKI)), then show
+   `https://discord.com/ra/<fingerprint>` as a QR code.
+6. On `pending_ticket`, decrypt the user payload (`id:discriminator:avatar:username`) and show
+   the confirm text.
+7. On `pending_login`, `POST /api/v9/users/@me/remote-auth/login` with the ticket and decrypt
+   `encrypted_token` with the private key.
+
+Close code 4003 is _Timeout_ in the protocol documentation (the session outlived `timeout_ms`);
+the `timeout_ms` timer leads to the same new QR when the gateway does not close by itself.
+The ticket and the token are never printed or logged.
 
 ## What each mode can see
 
@@ -47,6 +93,7 @@ largest `/이전` count and `chatPageSize`, so termsg never asks for more and no
 A user token makes termsg act as your own account, which Discord calls a self-bot.
 **That breaks Discord's Terms of Service and can get the account banned.**
 termsg shows this warning and needs your confirmation before it saves a user token.
+The QR login above is the easy way to get one; to paste it instead, pick `직접 입력`.
 
 If you accept the risk: open Discord in a browser, open the developer tools, go to the
 Network tab, click any channel, and copy the `Authorization` request header of a request
@@ -65,6 +112,9 @@ Run these once against a real account; nothing above was ever connected to Disco
 7. Leave termsg running for 10+ minutes, toggle Wi-Fi off and on: live messages keep arriving afterwards.
 8. User mode (only if you accept the risk): connecting shows the warning first;
    DMs and group DMs appear above server channels with the friend or group name; search finds a known message.
+9. QR login: `/연결 디코`, Enter, `예`, scan the QR with the phone app and confirm there; termsg shows
+   `폰에서 @<username> 로그인을 확인해 주세요`, then `디코 연결됨`. Pressing cancel on the phone shows
+   `폰에서 취소했어요.`; leaving the QR alone until the countdown ends shows a new QR.
 
 When a step fails, report the step number, the token type, the error text termsg printed, and,
 for step 7, roughly how long the connection was down.
