@@ -1,23 +1,35 @@
 import { Box, Static, useCursor, useInput, usePaste, useWindowSize } from "ink";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import pkg from "../../package.json" with { type: "json" };
-import { assertNever, type ServiceId } from "../core/types.ts";
+import { isCancel } from "../core/input.ts";
+import { assertNever } from "../core/types.ts";
 import { Entry } from "./Entry.tsx";
 import { TooSmall, tooSmall, useViewport, viewportHeight, ViewportRows } from "./Fullscreen.tsx";
 import { footerLines, inputLayout, lineWidth } from "./layout.ts";
-import { applyKey, emptyEditor, insert, type LineEditor } from "./line-editor.ts";
+import {
+  applyKey,
+  emptyEditor,
+  insert,
+  masked,
+  type EditMode,
+  type LineEditor,
+} from "./line-editor.ts";
 import { locationText, tag } from "./lines.ts";
 import { Live, maxInputRows, ROWS_ABOVE_INPUT } from "./Live.tsx";
 import { afterEdit, closedPicker, listRows, openList, pickKey, type Picker } from "./picker.ts";
 import { useRun } from "./run-context.ts";
-import type { Busy, Session } from "./session.ts";
-import { stubContext, suggestions } from "./suggest.ts";
+import type { Busy, Session, Snapshot } from "./session.ts";
+import { suggestions, type SuggestContext, type SuggestionView } from "./suggest.ts";
 
 const SPINNER = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 const SPINNER_MS = 80;
 
 function busyText(busy: Busy): string | undefined {
   switch (busy) {
+    case "verifying":
+      return "로그인 확인 중…";
+    case "disconnecting":
+      return "연결 해제 중…";
     case "sending":
       return "보내는 중…";
     case "loading":
@@ -40,11 +52,6 @@ function useSpinner(active: boolean): string {
   return SPINNER[frame] ?? "";
 }
 
-export interface AppInfo {
-  readonly services: readonly ServiceId[];
-  readonly demo: boolean;
-}
-
 /** The editor and the suggestion list under it change together, key by key. */
 interface Composer {
   readonly editor: LineEditor;
@@ -53,7 +60,19 @@ interface Composer {
 
 const emptyComposer: Composer = { editor: emptyEditor, picker: closedPicker };
 
-export function App({ session, info }: { readonly session: Session; readonly info: AppInfo }) {
+const noSuggestions = (): SuggestionView | undefined => undefined;
+
+/** A flow question without choices (a secret above all) gets no list, so nothing typed is matched. */
+const suggestFor = (snapshot: Snapshot) =>
+  snapshot.flow !== undefined && snapshot.flow.choices === undefined ? noSuggestions : suggestions;
+
+/** Lines typed in a flow or pick mode stay out of ↑ history; a secret field shows dots. */
+const editModeOf = ({ flow }: Snapshot): EditMode => ({
+  remember: flow === undefined,
+  secret: flow?.secret === true,
+});
+
+export function App({ session, demo }: { readonly session: Session; readonly demo: boolean }) {
   const snapshot = useSyncExternalStore(
     (listener) => session.subscribe(listener),
     () => session.snapshot(),
@@ -65,7 +84,17 @@ export function App({ session, info }: { readonly session: Session; readonly inf
   const { setCursorPosition } = useCursor();
   const latest = useRef(emptyComposer);
   const [{ editor, picker }, setComposer] = useState(emptyComposer);
-  const context = useMemo(() => stubContext(info.services), [info.services]);
+  const context = useMemo<SuggestContext>(
+    () => ({
+      knownChats: () => ({ state: "unknown" }),
+      requestChats: () => {},
+      services: () => session.snapshot().services,
+      flowChoices: () => session.snapshot().flow?.choices,
+    }),
+    [session],
+  );
+  const suggest = suggestFor(snapshot);
+  const shown = snapshot.flow?.secret === true ? masked(editor) : editor;
   const status = busyText(snapshot.busy);
   const spinner = useSpinner(status !== undefined);
 
@@ -81,21 +110,27 @@ export function App({ session, info }: { readonly session: Session; readonly inf
   const width = lineWidth(columns);
   // The list takes the rows the editor's text does not need, and gives them up first.
   const budget = maxInputRows(size);
-  const textRows = inputLayout(snapshot.prompt, editor, width, budget).rows.length;
-  const list = listRows(openList(editor, picker, suggestions, context), budget - textRows);
-  const input = inputLayout(snapshot.prompt, editor, width, maxInputRows(size, list.length));
+  const textRows = inputLayout(snapshot.prompt, shown, width, budget).rows.length;
+  const list = listRows(openList(editor, picker, suggest, context), budget - textRows);
+  const input = inputLayout(snapshot.prompt, shown, width, maxInputRows(size, list.length));
   const height = fullscreen ? viewportHeight(size, input.rows.length + list.length) : 0;
   const viewport = useViewport(snapshot.entries, width, height, fullscreen);
 
   useInput((typed, key) => {
     if (viewport.page(key)) return;
     const current = latest.current;
-    const open = openList(current.editor, current.picker, suggestions, context);
+    // The session may have moved on since this render (a flow starting on the last submit).
+    const now = session.snapshot();
+    const editMode = editModeOf(now);
+    const open = openList(current.editor, current.picker, suggestFor(now), context);
     const picked =
-      open === undefined ? undefined : pickKey(current.editor, current.picker, open, key);
+      open === undefined ? undefined : pickKey(current.editor, current.picker, open, key, editMode);
+    // Esc with no list open leaves the flow: the first Esc closes a list, the second cancels.
+    if (picked === undefined && key.escape && session.cancel()) return;
     // The same wrap the editor is drawn with, so ↑/↓ move by the rows on screen.
     const action =
-      picked?.action ?? applyKey(current.editor, typed, key, { prompt: snapshot.prompt, width });
+      picked?.action ??
+      applyKey(current.editor, typed, key, { prompt: now.prompt, width }, editMode);
     const nextPicker = picked?.picker ?? current.picker;
     switch (action.kind) {
       case "edit":
@@ -105,6 +140,8 @@ export function App({ session, info }: { readonly session: Session; readonly inf
         });
         return;
       case "submit":
+        // While a login is verified only /취소 gets through; the typed text stays.
+        if (now.flow?.working !== undefined && !isCancel(action.text)) return;
         update({ editor: action.editor, picker: closedPicker });
         session.submit(action.text);
         viewport.toNewest();
@@ -134,9 +171,9 @@ export function App({ session, info }: { readonly session: Session; readonly inf
   const footer = footerLines(
     {
       location: locationText(snapshot.view),
-      services: info.services.map(tag),
+      services: snapshot.connected.map(tag),
       unread: snapshot.unread,
-      version: `termsg ${pkg.version}${info.demo ? " demo" : ""}`,
+      version: `termsg ${pkg.version}${demo ? " demo" : ""}`,
     },
     width,
   );

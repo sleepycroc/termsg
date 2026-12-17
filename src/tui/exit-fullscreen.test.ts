@@ -5,6 +5,7 @@ import { createElement, useEffect, useState } from "react";
 import { createDemoAdapters } from "../services/demo/adapter.ts";
 import { ptyChild, PTY_TEST_TIMEOUT_MS, within, type ChildMode } from "./pty.test-support.ts";
 import { runTerminal, startTui } from "./start.tsx";
+import { demoServices } from "./session.ts";
 
 const SIZE = { columns: 80, rows: 24 };
 const ENTER_ALT = "\u001b[?1049h";
@@ -40,8 +41,7 @@ describe("leaving the alternate screen", () => {
   ] as const) {
     test(`${name} brings back the screen from before, the cursor and cooked mode`, async () => {
       const term = started();
-      const exited = startTui(createDemoAdapters(), term.streams, {
-        demo: true,
+      const exited = startTui(demoServices(createDemoAdapters()), term.streams, {
         mode: "fullscreen",
       });
       await term.screen.waitFor(homeShown, "the home timeline above the editor");
@@ -73,7 +73,9 @@ describe("leaving the alternate screen", () => {
 
   test("an unhandled rejection restores the terminal and rejects with it", async () => {
     const term = started();
-    const exited = startTui(createDemoAdapters(), term.streams, { demo: true, mode: "fullscreen" });
+    const exited = startTui(demoServices(createDemoAdapters()), term.streams, {
+      mode: "fullscreen",
+    });
     await term.screen.waitFor(homeShown, "the home timeline above the editor");
     process.emit("unhandledRejection", new Error("late close"), Promise.resolve());
     const outcome = await within(

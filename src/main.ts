@@ -14,17 +14,16 @@ import { loadAdapters, type LoadEnv } from "./config/load.ts";
 import { InputClosedError, terminalPrompter } from "./config/prompt.ts";
 import { keychainStore } from "./config/store.ts";
 import { DEFAULT_TUI_MODE, parseTuiMode, TUI_MODES, type TuiMode } from "./config/tui-mode.ts";
-import type { AdapterMap } from "./core/effects.ts";
 import { createDemoAdapters } from "./services/demo/adapter.ts";
 import { serviceDefinitions } from "./services/registry.ts";
+import { demoServices, type SessionServices } from "./tui/session.ts";
 
 export interface CliDeps extends AccountsEnv, LoadEnv {
   /** Resolves to the exit status: 0 after the user quits, 128 + n after closing signal n. */
-  startTui(adapters: AdapterMap, options: StartOptions): Promise<number>;
+  startTui(services: SessionServices, options: StartOptions): Promise<number>;
 }
 
 export interface StartOptions {
-  readonly demo: boolean;
   readonly mode: TuiMode;
 }
 
@@ -35,7 +34,7 @@ const TUI_MODE_FLAG = "--tui-mode";
 const usage = `termsg ${pkg.version} - every messenger in one terminal UI
 
 Usage:
-  termsg                         start the terminal UI with the connected services
+  termsg                         start the terminal UI (connect services there with /연결)
   termsg connect <service>       link a service (secrets go to the system keychain)
   termsg disconnect <service>    unlink a service and delete its stored secrets
   termsg status                  show which services are connected
@@ -91,14 +90,12 @@ async function chooseMode(flag: ModeFlag, deps: CliDeps): Promise<TuiMode> {
   return DEFAULT_TUI_MODE;
 }
 
+/** Starts the TUI even with nothing connected; `/연결` connects services there. */
 async function startConnected(deps: CliDeps, flag: ModeFlag): Promise<number> {
-  const { adapters } = await loadAdapters(deps);
-  if (adapters.size === 0) {
-    deps.out("No services are connected. Run `termsg connect <service>` to link one.");
-    deps.out(listServices(deps.services));
-    return 1;
-  }
-  return deps.startTui(adapters, { demo: false, mode: await chooseMode(flag, deps) });
+  const loaded = await loadAdapters(deps);
+  const { services, store, configDir } = deps;
+  const config = { services, store, configDir, log: deps.log.bind(deps) };
+  return deps.startTui({ loaded, config }, { mode: await chooseMode(flag, deps) });
 }
 
 async function dispatch(argv: readonly string[], deps: CliDeps): Promise<number> {
@@ -113,7 +110,8 @@ async function dispatch(argv: readonly string[], deps: CliDeps): Promise<number>
   const [service] = rest;
   if (first === undefined) return startConnected(deps, flag);
   if (first === "--demo" && rest.length === 0) {
-    return deps.startTui(createDemoAdapters(), { demo: true, mode: await chooseMode(flag, deps) });
+    const services = demoServices(createDemoAdapters());
+    return deps.startTui(services, { mode: await chooseMode(flag, deps) });
   }
   if (flag.kind === "set") return unknownArguments(argv, deps);
   if (first === "--version" && rest.length === 0) {
@@ -162,10 +160,10 @@ if (import.meta.main) {
     out: (text) => console.log(text),
     err: (text) => console.error(text),
     log: logFile(configDir),
-    startTui: async (adapters, options) => {
+    startTui: async (services, options) => {
       const { startTui } = await import("./tui/start.tsx");
       // An adapter still holding a socket must not keep termsg alive once its screen is gone.
-      process.exit(await startTui(adapters, {}, options));
+      process.exit(await startTui(services, {}, options));
     },
   });
 }

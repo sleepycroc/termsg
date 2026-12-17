@@ -91,7 +91,8 @@ export interface FooterInfo {
 }
 
 export function footerLines(info: FooterInfo, width: number): readonly [string, string] {
-  const first = fit(`${info.location} • ${info.services.join(" · ")}`, width);
+  const services = info.services.length === 0 ? "" : ` • ${info.services.join(" · ")}`;
+  const first = fit(`${info.location}${services}`, width);
   const left = `안 읽음 ${info.unread}`;
   const gap = width - Bun.stringWidth(left) - Bun.stringWidth(info.version);
   const second = gap >= 1 ? left + " ".repeat(gap) + info.version : fit(left, width);

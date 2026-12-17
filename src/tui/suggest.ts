@@ -6,8 +6,10 @@
  * The editor, its keys and its rows use only `SuggestionView`, so a new kind of suggestion is one
  * more provider and nothing else.
  */
-import { commandCatalogue, type CatalogueEntry } from "../core/input.ts";
+import { commandCatalogue, commandWords, type CatalogueEntry } from "../core/input.ts";
+import { serviceCommands, serviceNames } from "../core/services.ts";
 import type { Chat, ServiceId } from "../core/types.ts";
+import { statusText } from "./account-texts.ts";
 
 export interface SuggestionItem {
   /** The primary column, for example `/카톡`. */
@@ -78,17 +80,21 @@ const folded = (text: string): string => text.normalize("NFKD").toLowerCase();
 
 const words = (entry: CatalogueEntry): readonly string[] => [entry.ko, ...entry.aliases];
 
-/** Commands any of whose words start with `typed` (catalogue order), then those containing it. */
-export function matchCommands(typed: string): readonly CatalogueEntry[] {
+/** Items whose words start with `typed` (in order), then those containing it. */
+function ranked<T>(items: readonly T[], wordsOf: (item: T) => readonly string[], typed: string) {
   const query = folded(typed);
-  const catalogue = commandCatalogue();
-  const any = (test: (word: string) => boolean) => (entry: CatalogueEntry) =>
-    words(entry).some((word) => test(folded(word)));
-  const prefix = catalogue.filter(any((word) => word.startsWith(query)));
-  const inside = catalogue.filter(
-    (entry) => !prefix.includes(entry) && any((word) => word.includes(query))(entry),
+  const matches = (test: (word: string) => boolean) => (item: T) =>
+    wordsOf(item).some((word) => test(folded(word)));
+  const prefix = items.filter(matches((word) => word.startsWith(query)));
+  const inside = items.filter(
+    (item) => !prefix.includes(item) && matches((word) => word.includes(query))(item),
   );
   return [...prefix, ...inside];
+}
+
+/** Commands any of whose words start with `typed` (catalogue order), then those containing it. */
+export function matchCommands(typed: string): readonly CatalogueEntry[] {
+  return ranked(commandCatalogue(), words, typed);
 }
 
 const commandItem = (entry: CatalogueEntry): SuggestionItem => ({
@@ -116,10 +122,56 @@ export const commandProvider: SuggestionProvider = (text) => {
     : { items: [], emptyText: `${entry.usage} — ${entry.description}` };
 };
 
-/** #42: the answers of a running flow (`/연결` asking which service, for example). */
-export const flowChoiceProvider: SuggestionProvider = () => undefined;
-/** #42: the services after `/연결 ` and `/연결해제 `, from `context.services()`. */
-export const serviceProvider: SuggestionProvider = () => undefined;
+export const NO_CHOICE = "일치하는 항목 없음";
+export const NO_SERVICE = "일치하는 서비스 없음";
+
+const statusOf = (context: SuggestContext, ko: string): ServiceStatus | undefined =>
+  context.services().find((status) => serviceNames(status.service).ko === ko);
+
+const wordsOfChoice = (context: SuggestContext) => (choice: string) => {
+  const status = statusOf(context, choice);
+  return status === undefined ? [choice] : serviceCommands(status.service);
+};
+
+/**
+ * The answers a running flow waits for (`/연결` asking which service, a `예/아니오`), matched
+ * against the whole typed text; a service also matches its English names and shows its status.
+ */
+export const flowChoiceProvider: SuggestionProvider = (text, context) => {
+  const choices = context.flowChoices();
+  if (choices === undefined) return undefined;
+  const items = ranked(choices, wordsOfChoice(context), text.trim()).map((choice) => {
+    const status = statusOf(context, choice);
+    const description = status === undefined ? "" : statusText(status);
+    return { label: choice, description, value: choice, runs: true };
+  });
+  return { items, emptyText: NO_CHOICE };
+};
+
+const SERVICE_ARGUMENT = /^\/(\S+)\s+(\S*)$/;
+
+/**
+ * The services after `/연결 ` (all of them) and `/연결해제 ` (those with a saved account), with
+ * their status. The value keeps the command word as typed and adds the Korean service name.
+ */
+export const serviceProvider: SuggestionProvider = (text, context) => {
+  const match = SERVICE_ARGUMENT.exec(text);
+  if (match === null) return undefined;
+  const [, word = "", typed = ""] = match;
+  const command = word.toLowerCase();
+  const disconnecting = commandWords("disconnect").includes(command);
+  if (!disconnecting && !commandWords("connect").includes(command)) return undefined;
+  const offered = context
+    .services()
+    .filter((status) => !disconnecting || status.state.kind !== "disconnected");
+  const items = ranked(offered, (status) => serviceCommands(status.service), typed).map(
+    (status): SuggestionItem => {
+      const { ko } = serviceNames(status.service);
+      return { label: ko, description: statusText(status), value: `/${word} ${ko}`, runs: true };
+    },
+  );
+  return { items, emptyText: NO_SERVICE };
+};
 /** #41: chat names after a service command, from `context.knownChats()`. */
 export const chatProvider: SuggestionProvider = () => undefined;
 

@@ -1,12 +1,17 @@
 export { FORCED_COLOR_LEVEL } from "./truecolor.test-support.ts";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { PassThrough, Writable } from "node:stream";
+import type { TuiMode } from "../config/tui-mode.ts";
+import { memoryStore } from "../config/store.ts";
 import type { Adapter } from "../core/adapter.ts";
 import type { AdapterMap } from "../core/effects.ts";
 import { SERVICE_IDS, type AdapterEvent, type ServiceId } from "../core/types.ts";
 import { createDemoAdapter } from "../services/demo/adapter.ts";
 import type { SeedChat } from "../services/demo/data.ts";
 import type { TerminalSize } from "./layout.ts";
-import { startTui, type TuiOptions, type TuiStreams } from "./start.tsx";
+import { demoServices, type SessionServices } from "./session.ts";
+import { startTui, type TuiStreams } from "./start.tsx";
 import { xtermMirror, type XtermMirror } from "./xterm-mirror.test-support.ts";
 
 export const KEYS = {
@@ -101,14 +106,33 @@ export function liveRegion(screen: XtermMirror) {
   };
 }
 
+export interface RunOptions {
+  readonly demo: boolean;
+  readonly mode: TuiMode;
+}
+
+/**
+ * `adapters` as the session's services: demo ones, or connected ones without any service
+ * definition, so `/연결` lists nothing and never writes the temporary config dir.
+ */
+export function servicesOf(adapters: AdapterMap, demo: boolean): SessionServices {
+  if (demo) return demoServices(adapters);
+  const configDir = join(tmpdir(), `termsg-unused-${crypto.randomUUID()}`);
+  return {
+    loaded: { adapters, accounts: new Map(), failures: new Map() },
+    config: { services: [], store: memoryStore(), configDir, log: () => {} },
+  };
+}
+
 export function runTui(
-  adapters: AdapterMap,
+  setup: AdapterMap | SessionServices,
   size: TerminalSize = { columns: 100, rows: 40 },
-  options: TuiOptions = { demo: false, mode: "regular" },
+  options: RunOptions = { demo: false, mode: "regular" },
   kitty = false,
 ) {
   const terminal = fakeTerminal(size, kitty);
-  const exited = startTui(adapters, terminal.streams, options);
+  const services = "loaded" in setup ? setup : servicesOf(setup, options.demo);
+  const exited = startTui(services, terminal.streams, { mode: options.mode });
   return {
     ...terminal,
     exited,

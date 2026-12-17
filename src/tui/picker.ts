@@ -1,6 +1,13 @@
 import type { Key } from "ink";
 import { stopBrowsing } from "./history.ts";
-import { enter, textOf, type KeyAction, type LineEditor } from "./line-editor.ts";
+import {
+  enter,
+  NORMAL_EDIT,
+  textOf,
+  type EditMode,
+  type KeyAction,
+  type LineEditor,
+} from "./line-editor.ts";
 import type { SuggestContext, SuggestionItem, SuggestionView } from "./suggest.ts";
 import { graphemes } from "./wrap.ts";
 
@@ -81,6 +88,7 @@ export function pickKey(
   picker: Picker,
   list: OpenList,
   key: Key,
+  mode: EditMode = NORMAL_EDIT,
 ): Picked | undefined {
   const edit = (next: LineEditor): KeyAction => ({ kind: "edit", editor: next });
   if (key.escape) return { action: edit(editor), picker: { ...picker, dismissed: textOf(editor) } };
@@ -96,7 +104,7 @@ export function pickKey(
   if (key.tab) return { action: edit(complete(editor, item.value)), picker };
   if (key.return && !key.shift && !key.meta) {
     const action = item.runs
-      ? enter(complete(editor, item.value.trimEnd()))
+      ? enter(complete(editor, item.value.trimEnd()), mode)
       : edit(complete(editor, item.value));
     return { action, picker };
   }

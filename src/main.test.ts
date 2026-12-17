@@ -46,7 +46,11 @@ describe("runCli", () => {
   test("--demo starts the TUI with a demo adapter for every service", async () => {
     const h = await setup();
     expect(await runCli(["--demo"], h.deps)).toBe(0);
-    expect([...(h.started[0]?.keys() ?? [])].toSorted()).toEqual(SERVICE_IDS.toSorted());
+    const [services] = h.started;
+    expect([...(services?.loaded.adapters.keys() ?? [])].toSorted()).toEqual(
+      SERVICE_IDS.toSorted(),
+    );
+    expect(services?.config).toBeUndefined();
   });
 
   test("--demo exits with the status the TUI reports, e.g. after SIGTERM", async () => {
@@ -55,14 +59,27 @@ describe("runCli", () => {
     expect(await runCli(["--demo"], h.deps)).toBe(143);
   });
 
-  test("with nothing connected, explains how to connect and lists the services", async () => {
+  test("with nothing connected, starts the TUI with a notice saying how to connect", async () => {
     const h = await setup([fakeService("slack"), fakeService("kakao")]);
-    expect(await runCli([], h.deps)).toBe(1);
-    expect(h.out).toEqual([
-      "No services are connected. Run `termsg connect <service>` to link one.",
-      "Services: slack (슬랙), kakao (카톡)",
-    ]);
-    expect(h.started).toHaveLength(0);
+    const started = Promise.withResolvers<ReturnType<typeof runTui>>();
+    const exitCode = runCli([], {
+      ...h.deps,
+      startTui: (services) => {
+        const running = runTui(services);
+        started.resolve(running);
+        return running.exited;
+      },
+    });
+    tui = await started.promise;
+    const screen = await tui.waitFor(
+      (f) => f.includes("대화가 없어요."),
+      "the empty home under the notice",
+    );
+    expect(screen).toContain("연결된 서비스가 없어요. /연결 로 연결하세요");
+    expect(h.out).toEqual([]);
+    tui.submit("/종료");
+    expect(await exitCode).toBe(0);
+    tui = undefined;
   });
 
   test("a malformed config file is reported, not thrown", async () => {
@@ -97,8 +114,8 @@ describe("termsg with connected services", () => {
     const started = Promise.withResolvers<ReturnType<typeof runTui>>();
     const deps = {
       ...h.deps,
-      startTui: (adapters: Parameters<typeof runTui>[0]) => {
-        const running = runTui(adapters);
+      startTui: (services: Parameters<typeof runTui>[0]) => {
+        const running = runTui(services);
         started.resolve(running);
         return running.exited;
       },

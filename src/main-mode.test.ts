@@ -26,7 +26,7 @@ describe("choosing the TUI mode", () => {
   test("is regular by default", async () => {
     const h = await setup();
     expect(await runCli(["--demo"], h.deps)).toBe(0);
-    expect(h.startOptions).toEqual([{ demo: true, mode: "regular" }]);
+    expect(h.startOptions).toEqual([{ mode: "regular" }]);
     expect(h.err).toEqual([]);
   });
 

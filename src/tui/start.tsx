@@ -3,10 +3,9 @@ import { constants } from "node:os";
 import { ReadStream } from "node:tty";
 import { Component, useMemo, useSyncExternalStore, type ReactNode } from "react";
 import type { TuiMode } from "../config/tui-mode.ts";
-import type { AdapterMap } from "../core/effects.ts";
 import { App } from "./App.tsx";
 import { RunContext } from "./run-context.ts";
-import { createSession, type Session } from "./session.ts";
+import { createSession, type Session, type SessionServices } from "./session.ts";
 
 export type TuiStreams = Pick<
   RenderOptions,
@@ -215,24 +214,23 @@ async function closeWithin(session: Session, ms: number): Promise<void> {
 }
 
 export interface TuiOptions {
-  readonly demo: boolean;
   readonly mode: TuiMode;
 }
 
 /**
- * Runs the terminal UI on `adapters` until the user quits or a closing signal arrives, then
+ * Runs the terminal UI on `services` until the user quits or a closing signal arrives, then
  * closes every adapter, waiting at most `CLOSE_TIMEOUT_MS`. Resolves to the exit status
  * `runTerminal` reports.
  */
 export async function startTui(
-  adapters: AdapterMap,
+  services: SessionServices,
   streams: TuiStreams = {},
-  options: TuiOptions = { demo: false, mode: "regular" },
+  options: TuiOptions = { mode: "regular" },
 ): Promise<number> {
-  const session = createSession(adapters);
-  const info = { services: [...adapters.keys()], demo: options.demo };
+  const session = createSession(services);
+  const demo = services.config === undefined;
   try {
-    return await runTerminal(<App session={session} info={info} />, options.mode, streams);
+    return await runTerminal(<App session={session} demo={demo} />, options.mode, streams);
   } finally {
     await closeWithin(session, CLOSE_TIMEOUT_MS);
   }
