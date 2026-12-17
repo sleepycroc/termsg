@@ -42,6 +42,17 @@ export function pickChat(chats: readonly Chat[], text: string): PickResult {
   );
 }
 
+/**
+ * The chat a name after a service word picks: an exact title (case-insensitive) first, so a chat
+ * named `2024` or a suffixed duplicate `엄마 (2)` opens by name; otherwise as `pickChat`.
+ */
+export function pickNamed(chats: readonly Chat[], text: string): PickResult {
+  const query = text.toLowerCase();
+  return (
+    oneOrMany(chats.filter((chat) => chat.title.toLowerCase() === query)) ?? pickChat(chats, text)
+  );
+}
+
 /** `fallback`, unless the unmatched plain `text` is a command typed without its `/`. */
 export function hintOr(text: string, fallback: Notice): Notice {
   const command = commandHint(text);

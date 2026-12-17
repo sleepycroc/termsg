@@ -2,7 +2,8 @@ import { SERVICES, serviceCommands, serviceNames } from "./services.ts";
 import type { ServiceId } from "./types.ts";
 
 export type Command =
-  | { readonly name: "service"; readonly service: ServiceId }
+  /** `chat` is the name typed after the service word (`/카톡 엄마`); absent when none was. */
+  | { readonly name: "service"; readonly service: ServiceId; readonly chat?: string }
   | { readonly name: "search"; readonly query: string }
   | { readonly name: "back" }
   | { readonly name: "home" }
@@ -54,7 +55,13 @@ const WORDS: ReadonlyMap<string, Word> = new Map<string, Word>([
 function toCommand(word: Word, arg: string): ParsedInput {
   switch (word.kind) {
     case "service":
-      return { kind: "command", command: { name: "service", service: word.service } };
+      return {
+        kind: "command",
+        command:
+          arg === ""
+            ? { name: "service", service: word.service }
+            : { name: "service", service: word.service, chat: arg },
+      };
     case "search":
       return arg === ""
         ? { kind: "invalid", problem: { kind: "missingQuery" } }
@@ -118,7 +125,7 @@ export function commandCatalogue(): readonly CatalogueEntry[] {
   return [
     ...SERVICES.map(({ id, ko }): CatalogueEntry => {
       const [, ...aliases] = serviceCommands(id);
-      return { ko, aliases, description: `${ko} 대화 목록`, usage: `/${ko}`, takesArg: "none" };
+      return { ko, aliases, description: `${ko} 대화 목록`, usage: `/${ko}`, takesArg: "optional" };
     }),
     ...FIXED.map((kind): CatalogueEntry => {
       const [ko, en] = FIXED_WORDS[kind];

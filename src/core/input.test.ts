@@ -24,12 +24,12 @@ const SERVICE_ALIASES: readonly (readonly [string, ServiceId])[] = [
 describe("commandCatalogue", () => {
   test("lists the service words first, then search, back, home, help and quit", () => {
     expect(commandCatalogue().map(({ ko, takesArg }) => `${ko}:${takesArg}`)).toEqual([
-      "문자:none",
-      "슬랙:none",
-      "메일:none",
-      "디코:none",
-      "카톡:none",
-      "인스타:none",
+      "문자:optional",
+      "슬랙:optional",
+      "메일:optional",
+      "디코:optional",
+      "카톡:optional",
+      "인스타:optional",
       "검색:required",
       "뒤로:none",
       "홈:none",
@@ -81,6 +81,23 @@ describe("parseInput", () => {
       kind: "invalid",
       problem: { kind: "unknownCommand", command: "라인" },
     });
+  });
+
+  test.each<readonly [string, ServiceId, string]>([
+    ["/카톡 엄마", "kakao", "엄마"],
+    ["/KAKAO  대학 동기 ", "kakao", "대학 동기"],
+    ["/슬랙 #gen", "slack", "#gen"],
+  ])("%j names the chat to open", (line, service, chat) => {
+    expect(parseInput(line)).toEqual({
+      kind: "command",
+      command: { name: "service", service, chat },
+    });
+  });
+
+  test("a service word with only spaces after it has no chat name", () => {
+    const parsed = parseInput("/카톡   ");
+    expect(parsed).toEqual({ kind: "command", command: { name: "service", service: "kakao" } });
+    expect(parsed.kind === "command" && "chat" in parsed.command).toBe(false);
   });
 
   test("english command words match case-insensitively", () => {
