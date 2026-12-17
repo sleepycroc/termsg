@@ -1,12 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { rejectionOf } from "../config/fixtures.test-support.ts";
 import { AdapterError } from "../core/errors.ts";
-import {
-  codeChallenge,
-  oauthLoopback,
-  SUCCESS_TEXT,
-  type LoopbackOptions,
-} from "./oauth-loopback.ts";
+import { oauthLoopback, SUCCESS_TEXT, type LoopbackOptions } from "./oauth-loopback.ts";
 
 const CODE = "auth-code-789";
 
@@ -93,7 +88,8 @@ describe("oauthLoopback", () => {
     const [form] = auth.exchanged;
     const verifier = form?.get("code_verifier") ?? "";
     expect(verifier.length).toBeGreaterThanOrEqual(43);
-    expect(query?.get("code_challenge")).toBe(await codeChallenge(verifier));
+    const sha256 = new Bun.CryptoHasher("sha256").update(verifier).digest("base64url");
+    expect(query?.get("code_challenge")).toBe(sha256);
     expect(query?.get("code_challenge_method")).toBe("S256");
     expect(query?.get("user_scope")).toBe("channels:history");
     expect(query?.get("state")?.length).toBeGreaterThanOrEqual(43);
