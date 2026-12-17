@@ -101,6 +101,7 @@ export type Notice =
   | { readonly code: "alreadyHome" }
   | { readonly code: "unknownCommand"; readonly command: string }
   | { readonly code: "missingQuery" }
+  | { readonly code: "multilineCommand" }
   | { readonly code: "noResults"; readonly query: string }
   | { readonly code: "pickByNumber" };
 

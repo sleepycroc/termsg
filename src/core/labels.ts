@@ -45,6 +45,8 @@ export function noticeText(notice: Notice): string {
       return `모르는 명령이에요: /${notice.command} (/도움 으로 목록 보기)`;
     case "missingQuery":
       return "검색어를 함께 입력해 주세요: /검색 <검색어>";
+    case "multilineCommand":
+      return "명령은 한 줄로 입력하세요";
     case "noResults":
       return `'${notice.query}' 검색 결과가 없어요.`;
     case "pickByNumber":
