@@ -10,18 +10,23 @@ export interface FakeCookie {
 }
 
 export interface FakeBrowserScript {
-  /** What each `Storage.getCookies` answers, call by call; the last answer repeats. */
+  /**
+   * What each `Storage.getCookies` answers, call by call, once `Target.createTarget` opened a page;
+   * before that every call answers no cookies. The last answer repeats.
+   */
   readonly cookies?: readonly (readonly FakeCookie[])[];
   /** `false`: the browser never writes `DevToolsActivePort`. */
   readonly writesPort?: boolean;
   readonly exitsAtLaunch?: boolean;
   /** The browser ignores `Browser.close`, so only a kill ends it. */
   readonly ignoresClose?: boolean;
-  /** The browser starts on its own onboarding page; the login page opens on `openLoginPage`. */
+  /**
+   * The browser starts on an onboarding window only. Like Aside, `finishOnboarding` closes it with
+   * any page opened meanwhile and opens its own window on `chrome://newtab/`.
+   */
   readonly onboarding?: boolean;
 }
 
-const LOGIN_PAGE = "https://www.instagram.com/accounts/login/";
 const ONBOARDING_PAGE = "chrome-extension://aside/main.html#/onboarding/splash";
 
 const created = (targetId: string, type: string, url: string) =>
@@ -38,11 +43,14 @@ const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
 /**
  * A stand-in for a Chromium browser: `launch` writes `DevToolsActivePort` into the profile the
  * command names, and a CDP websocket on 127.0.0.1 answers the browser-target methods the login
- * uses, with one page target.
+ * uses. It starts on one page of its own; `Target.createTarget` opens `page-1` on the given URL.
  */
 export function fakeBrowser(script: FakeBrowserScript = {}) {
   const methods: string[] = [];
   const commands: (readonly string[])[] = [];
+  const opened: string[] = [];
+  let onboarding = script.onboarding === true;
+  let openedDuringOnboarding = false;
   const kills: { readonly signal: string; readonly profileExisted: boolean }[] = [];
   const exit = Promise.withResolvers<number>();
   let socket: ServerWebSocket | undefined;
@@ -66,16 +74,23 @@ export function fakeBrowser(script: FakeBrowserScript = {}) {
         const reply = (result: Readonly<Record<string, unknown>>) =>
           ws.send(JSON.stringify({ id, result }));
         if (method === "Target.setDiscoverTargets") {
-          reply({});
           ws.send(created("worker-1", "service_worker", "chrome-extension://aside/bg.js"));
           ws.send(
-            script.onboarding === true
+            onboarding
               ? created("onboarding-1", "page", ONBOARDING_PAGE)
-              : created("page-1", "page", LOGIN_PAGE),
+              : created("blank-1", "page", "about:blank"),
           );
+          reply({});
+        } else if (method === "Target.createTarget") {
+          const url = isRecord(message["params"]) ? String(message["params"]["url"]) : "";
+          opened.push(url);
+          openedDuringOnboarding = onboarding;
+          reply({ targetId: "page-1" });
+          ws.send(created("page-1", "page", url));
         } else if (method === "Storage.getCookies") {
           cookieCalls += 1;
-          reply({ cookies: answers[Math.min(cookieCalls, answers.length) - 1] ?? [] });
+          const answer = answers[Math.min(cookieCalls, answers.length) - 1] ?? [];
+          reply({ cookies: opened.length === 0 ? [] : answer });
         } else if (method === "Browser.close" && script.ignoresClose !== true) {
           reply({});
           exit.resolve(0);
@@ -107,12 +122,17 @@ export function fakeBrowser(script: FakeBrowserScript = {}) {
     launch,
     methods,
     commands,
+    opened,
     kills,
     profile: () => profile,
     cookieCalls: () => cookieCalls,
     closePage: () => socket?.send(destroyed("page-1")),
-    closeOnboarding: () => socket?.send(destroyed("onboarding-1")),
-    openLoginPage: () => socket?.send(created("page-1", "page", LOGIN_PAGE)),
+    finishOnboarding() {
+      onboarding = false;
+      socket?.send(destroyed("onboarding-1"));
+      if (openedDuringOnboarding) socket?.send(destroyed("page-1"));
+      socket?.send(created("newtab-1", "page", "chrome://newtab/"));
+    },
     quit: () => exit.resolve(0),
     stop: () => server.stop(true),
   };

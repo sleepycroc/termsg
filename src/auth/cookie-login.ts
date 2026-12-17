@@ -1,8 +1,7 @@
-import { existsSync } from "node:fs";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
-import { homedir, tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { mkdir, mkdtemp, readdir, readFile, readlink, rm, stat } from "node:fs/promises";
+import { join } from "node:path";
 import { AdapterError } from "../core/errors.ts";
+import { browserName } from "./cookie-login-browser.ts";
 
 /**
  * A cookie login: a Chromium-family browser on a fresh temporary profile opens the login page, and
@@ -19,6 +18,11 @@ export interface CookieLoginOptions {
   /** The browser executable, from `findBrowser`. */
   readonly browser: string;
   readonly url: string;
+  /**
+   * A directory owned by termsg for the temporary profiles, e.g. `<stateDir>/login-profiles`. Each
+   * login first removes the profiles in it that no browser uses any more (termsg killed mid-login).
+   */
+  readonly profiles: string;
   /** Cookies of this domain or its subdomains count. */
   readonly domain: string;
   readonly names: readonly string[];
@@ -37,87 +41,39 @@ const LAUNCH_TIMEOUT_MS = 10_000;
 const CLOSE_TIMEOUT_MS = 5_000;
 const PORT_POLL_MS = 100;
 const TICK_MS = 1_000;
-
-/** Dia is left out: it does not write `DevToolsActivePort` into a `--user-data-dir` profile. */
-const MAC_APPS = [
-  "Google Chrome",
-  "Chromium",
-  "Brave Browser",
-  "Microsoft Edge",
-  "Arc",
-  "Aside",
-  "Vivaldi",
-];
-const LINUX_COMMANDS = [
-  "google-chrome",
-  "chromium",
-  "chromium-browser",
-  "brave-browser",
-  "microsoft-edge",
-];
-
-export interface BrowserSearch {
-  readonly platform: NodeJS.Platform;
-  readonly home: string;
-  exists(path: string): boolean;
-  which(command: string): string | null;
-}
-
-const systemSearch = (): BrowserSearch => ({
-  platform: process.platform,
-  home: homedir(),
-  exists: existsSync,
-  which: (command) => Bun.which(command),
-});
-
-/** `config.browserPath` when it is a path, else the first installed Chromium-family browser. */
-export function findBrowser(browserPath: unknown, search = systemSearch()): string {
-  if (typeof browserPath === "string" && browserPath.trim() !== "") return browserPath.trim();
-  const found =
-    search.platform === "darwin"
-      ? ["/Applications", join(search.home, "Applications")]
-          .flatMap((dir) => MAC_APPS.map((app) => `${dir}/${app}.app/Contents/MacOS/${app}`))
-          .find((path) => search.exists(path))
-      : search.platform === "linux"
-        ? LINUX_COMMANDS.map((command) => search.which(command)).find((path) => path !== null)
-        : undefined;
-  if (found === undefined || found === null) {
-    throw new AdapterError(
-      "unavailable",
-      "크로미움 계열 브라우저를 찾지 못했어요. config.json의 browserPath에 브라우저 실행 파일 경로를 적어 주세요",
-    );
-  }
-  return found;
-}
-
-/** `Dia` for `/Applications/Dia.app/Contents/MacOS/Dia`, else the file name. */
-export const browserName = (path: string): string =>
-  /([^/]+)\.app\/Contents\/MacOS\//.exec(path)?.[1] ?? basename(path);
+/** Ticks to wait for the browser's own window before opening the login page anyway. */
+const READY_TICKS = 30;
 
 function spawnBrowser(command: readonly string[]): BrowserProcess {
   const proc = Bun.spawn([...command], { stdio: ["ignore", "ignore", "ignore"] });
   return { exited: proc.exited, kill: (signal) => proc.kill(signal) };
 }
 
+const isWeb = (url: string) => /^https?:/.test(url);
+
 /**
  * Follows the page targets and calls `closed` once the last web page is gone. Only http(s) pages
- * count: a browser's own pages (Aside's onboarding) come and go before the login page opens.
+ * count: a browser's own pages (Aside's onboarding) come and go around the login page.
  */
-function webPages(closed: () => void) {
-  const pages = new Map<string, boolean>();
+function pageTracker(closed: () => void) {
+  const pages = new Map<string, string>();
   let seen = false;
-  return (method: string, params: Readonly<Record<string, unknown>>) => {
-    const info = isRecord(params["targetInfo"]) ? params["targetInfo"] : {};
-    if (
-      (method === "Target.targetCreated" || method === "Target.targetInfoChanged") &&
-      info["type"] === "page"
-    ) {
-      const web = /^https?:/.test(String(info["url"]));
-      pages.set(String(info["targetId"]), web);
-      seen ||= web;
-    } else if (method === "Target.targetDestroyed" && pages.delete(String(params["targetId"]))) {
-      if (seen && ![...pages.values()].includes(true)) closed();
-    }
+  return {
+    /** A page of the browser's own window is open, not only an extension's first-run page. */
+    ready: () => [...pages.values()].some((url) => !url.startsWith("chrome-extension:")),
+    onEvent(method: string, params: Readonly<Record<string, unknown>>) {
+      const info = isRecord(params["targetInfo"]) ? params["targetInfo"] : {};
+      if (
+        (method === "Target.targetCreated" || method === "Target.targetInfoChanged") &&
+        info["type"] === "page"
+      ) {
+        const url = String(info["url"]);
+        pages.set(String(info["targetId"]), url);
+        seen ||= isWeb(url);
+      } else if (method === "Target.targetDestroyed" && pages.delete(String(params["targetId"]))) {
+        if (seen && ![...pages.values()].some(isWeb)) closed();
+      }
+    },
   };
 }
 
@@ -133,6 +89,33 @@ const defaultTick = (signal: AbortSignal) =>
 
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
+
+function isRunning(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error instanceof Error && "code" in error && error.code === "EPERM";
+  }
+}
+
+/**
+ * Whether a browser may still use `profile`: Chromium's `SingletonLock` links to `<host>-<pid>` of
+ * the browser holding it; a profile without one counts while a launch could still be starting.
+ */
+async function inUse(profile: string): Promise<boolean> {
+  const lock = await readlink(join(profile, "SingletonLock")).catch(() => undefined);
+  if (lock !== undefined) return isRunning(Number(/-(\d+)$/.exec(lock)?.[1] ?? "0"));
+  const made = await stat(profile).catch(() => undefined);
+  return made !== undefined && Date.now() - made.mtimeMs < LAUNCH_TIMEOUT_MS;
+}
+
+async function removeStaleProfiles(parent: string): Promise<void> {
+  for (const name of await readdir(parent)) {
+    const profile = join(parent, name);
+    if (!(await inUse(profile))) await rm(profile, { recursive: true, force: true });
+  }
+}
 
 /** The browser websocket from `DevToolsActivePort` (port, then path), once it is complete. */
 async function endpoint(profile: string): Promise<string | undefined> {
@@ -202,6 +185,18 @@ function pick(result: unknown, domain: string, names: readonly string[]) {
     : undefined;
 }
 
+/**
+ * Ends the processes still naming `profile` once the browser is gone; the random profile path
+ * matches only what this login started (Aside's crash handler outlives the browser by seconds).
+ */
+async function endLeftovers(profile: string): Promise<void> {
+  const pkill = Bun.which("pkill");
+  if (pkill === null) return;
+  const pattern = profile.replaceAll(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  await Bun.spawn([pkill, "-KILL", "-f", pattern], { stdio: ["ignore", "ignore", "ignore"] })
+    .exited;
+}
+
 /** Closes the browser (`Browser.close`, else SIGTERM), kills it after the timeout, awaits its exit. */
 async function shutDown(proc: BrowserProcess, cdp: Cdp | undefined, timeoutMs: number) {
   if (cdp === undefined) proc.kill("SIGTERM");
@@ -222,7 +217,9 @@ export async function cookieLogin(options: CookieLoginOptions): Promise<Record<s
     "unavailable",
     `${browserName(options.browser)}가 임시 프로필로 열리지 않았어요`,
   );
-  const profile = await mkdtemp(join(tmpdir(), "termsg-browser-"));
+  await mkdir(options.profiles, { recursive: true, mode: 0o700 });
+  await removeStaleProfiles(options.profiles);
+  const profile = await mkdtemp(join(options.profiles, "profile-"));
   // Rejects once the login cannot finish: abort, the browser gone, no window left, or no start.
   const ended = Promise.withResolvers<never>();
   ended.promise.catch(() => undefined);
@@ -243,7 +240,7 @@ export async function cookieLogin(options: CookieLoginOptions): Promise<Record<s
         ...command,
         "--no-first-run",
         "--no-default-browser-check",
-        options.url,
+        "about:blank",
       ]);
     } catch (error) {
       throw new AdapterError("unavailable", notOpened.message, { cause: error });
@@ -262,17 +259,26 @@ export async function cookieLogin(options: CookieLoginOptions): Promise<Record<s
     const cancel = () => ended.reject(new AdapterError("auth", CANCELLED_TEXT));
     const ws = await race(openSocket(url));
     ws.addEventListener("close", cancel);
-    cdp = new Cdp(ws, webPages(cancel));
+    const pages = pageTracker(cancel);
+    cdp = new Cdp(ws, (method, params) => pages.onEvent(method, params));
     await race(cdp.call("Target.setDiscoverTargets", { discover: true }));
+    // A browser may hold a command-line URL behind its first-run window and close a page opened
+    // there (Aside does both), so the login page opens once the browser's own window is up.
+    const tick = options.tick ?? defaultTick;
+    for (let waited = 0; waited < READY_TICKS && !pages.ready(); waited++) await race(tick(signal));
+    await race(cdp.call("Target.createTarget", { url: options.url }));
     for (;;) {
-      await race((options.tick ?? defaultTick)(signal));
+      await race(tick(signal));
       const found = pick(await race(cdp.call("Storage.getCookies")), domain, names);
       if (found !== undefined) return found;
     }
   } finally {
     clearTimeout(launchTimer);
     signal.removeEventListener("abort", onAbort);
-    if (proc !== undefined) await shutDown(proc, cdp, options.closeTimeoutMs ?? CLOSE_TIMEOUT_MS);
+    if (proc !== undefined) {
+      await shutDown(proc, cdp, options.closeTimeoutMs ?? CLOSE_TIMEOUT_MS);
+      await endLeftovers(profile);
+    }
     await rm(profile, { recursive: true, force: true });
   }
 }

@@ -1,4 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fakeBrowser, type FakeBrowser } from "../../auth/cookie-login.test-support.ts";
 import type { LoginContext } from "../../core/adapter.ts";
 import { DEFAULT_INSTAGRAM_OPTIONS } from "./adapter.ts";
@@ -7,15 +10,18 @@ import { createInstagramService, INSTAGRAM_LOGIN } from "./service.ts";
 const BROWSER = "/Applications/Fake.app/Contents/MacOS/Fake";
 
 let browser: FakeBrowser | undefined;
+let stateDir = "";
 afterEach(async () => {
   await browser?.stop();
   browser = undefined;
+  if (stateDir !== "") await rm(stateDir, { recursive: true, force: true });
+  stateDir = "";
 });
 
 function loginContext(waited: (string | undefined)[]): LoginContext {
   return {
     credentials: {},
-    stateDir: "/nonexistent",
+    stateDir,
     oauth: {},
     log: () => {},
     saveCredentials: async () => {},
@@ -51,6 +57,7 @@ describe("the Instagram browser login", () => {
       launch: browser.launch,
       tick: async () => {},
     });
+    stateDir = await mkdtemp(join(tmpdir(), "termsg-ig-login-"));
     const waited: (string | undefined)[] = [];
     const filled = await service.login?.run(loginContext(waited));
 
@@ -58,6 +65,7 @@ describe("the Instagram browser login", () => {
     expect(waited).toEqual([undefined]);
     const command = browser.commands[0] ?? [];
     expect(command[0]).toBe(BROWSER);
-    expect(command.at(-1)).toBe("https://www.instagram.com/accounts/login/");
+    expect(browser.opened).toEqual(["https://www.instagram.com/accounts/login/"]);
+    expect(browser.profile().startsWith(join(stateDir, "login-profiles", "profile-"))).toBe(true);
   });
 });

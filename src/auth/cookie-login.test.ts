@@ -1,14 +1,11 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync } from "node:fs";
+import { existsSync, mkdtempSync } from "node:fs";
+import { mkdir, readdir, rm, symlink, utimes } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { rejectionOf } from "../config/fixtures.test-support.ts";
 import { AdapterError } from "../core/errors.ts";
-import {
-  CANCELLED_TEXT,
-  cookieLogin,
-  findBrowser,
-  type BrowserSearch,
-  type CookieLoginOptions,
-} from "./cookie-login.ts";
+import { CANCELLED_TEXT, cookieLogin, type CookieLoginOptions } from "./cookie-login.ts";
 import {
   fakeBrowser,
   type FakeBrowser,
@@ -18,6 +15,7 @@ import {
 const BROWSER = "/Applications/Fake.app/Contents/MacOS/Fake";
 const NAMES = ["sessionid", "csrftoken", "ds_user_id"];
 const SITE = "instagram.com";
+const LOGIN_URL = "https://www.instagram.com/accounts/login/";
 const ALL = [
   { name: "sessionid", value: "111%3Aabc", domain: ".instagram.com" },
   { name: "csrftoken", value: "csrf-1", domain: ".instagram.com" },
@@ -27,9 +25,12 @@ const ALL = [
 ];
 
 let browsers: FakeBrowser[] = [];
+let roots: string[] = [];
 afterEach(async () => {
   await Promise.all(browsers.map((browser) => browser.stop()));
+  await Promise.all(roots.map((root) => rm(root, { recursive: true, force: true })));
   browsers = [];
+  roots = [];
 });
 
 function setup(script: FakeBrowserScript, onTick: (tick: number) => void = () => {}) {
@@ -38,9 +39,12 @@ function setup(script: FakeBrowserScript, onTick: (tick: number) => void = () =>
   const controller = new AbortController();
   let ticks = 0;
   let waited = 0;
+  const root = mkdtempSync(join(tmpdir(), "termsg-cookie-test-"));
+  roots.push(root);
   const options: CookieLoginOptions = {
     browser: BROWSER,
-    url: "https://www.instagram.com/accounts/login/",
+    url: LOGIN_URL,
+    profiles: join(root, "login-profiles"),
     domain: SITE,
     names: NAMES,
     signal: controller.signal,
@@ -62,6 +66,7 @@ describe("cookieLogin", () => {
     expect(run.waited()).toBe(1);
     expect(run.browser.methods).toEqual([
       "Target.setDiscoverTargets",
+      "Target.createTarget",
       "Storage.getCookies",
       "Storage.getCookies",
       "Storage.getCookies",
@@ -75,9 +80,10 @@ describe("cookieLogin", () => {
       "--remote-debugging-port=0",
       "--no-first-run",
       "--no-default-browser-check",
-      "https://www.instagram.com/accounts/login/",
+      "about:blank",
     ]);
-    expect(profile).toContain("termsg-browser-");
+    expect(run.browser.opened).toEqual([LOGIN_URL]);
+    expect(profile.startsWith(join(run.options.profiles, "profile-"))).toBe(true);
     expect(existsSync(profile)).toBe(false);
     expect(run.browser.kills).toEqual([]);
   });
@@ -97,7 +103,7 @@ describe("cookieLogin", () => {
     expect(existsSync(run.browser.profile())).toBe(false);
   });
 
-  test("closing the last window is a cancel even though the browser keeps running", async () => {
+  test("closing the login page is a cancel though the browser keeps its own page open", async () => {
     const run = setup({}, (tick) => tick === 2 && run.browser.closePage());
     expect(await rejectionOf(cookieLogin(run.options))).toMatchObject({
       kind: "auth",
@@ -107,13 +113,53 @@ describe("cookieLogin", () => {
     expect(existsSync(run.browser.profile())).toBe(false);
   });
 
-  test("the browser's own onboarding page closing before the login page opens is no cancel", async () => {
-    const run = setup({ onboarding: true, cookies: [[], [], ALL] }, (tick) => {
-      if (tick === 1) run.browser.closeOnboarding();
-      if (tick === 2) run.browser.openLoginPage();
+  test("opens the login page through Target.createTarget once an onboarding window is gone", async () => {
+    const run = setup({ onboarding: true, cookies: [ALL] }, (tick) => {
+      if (tick === 1) run.browser.finishOnboarding();
     });
     expect(await cookieLogin(run.options)).toMatchObject({ ds_user_id: "111" });
-    expect(run.ticks()).toBe(3);
+    expect(run.browser.opened).toEqual([LOGIN_URL]);
+    expect(run.browser.commands[0]?.at(-1)).toBe("about:blank");
+  });
+
+  test("a helper the browser left running on its profile is ended before the profile goes", async () => {
+    const run = setup({ cookies: [ALL] });
+    const helpers: ReturnType<typeof Bun.spawn>[] = [];
+    await cookieLogin({
+      ...run.options,
+      launch(command) {
+        const browser = run.browser.launch(command);
+        const argv0 = join(run.browser.profile(), "crash-handler");
+        helpers.push(Bun.spawn(["/bin/sleep", "30"], { argv0 }));
+        return browser;
+      },
+    });
+    const [helper] = helpers;
+    await helper?.exited;
+    expect(helper?.signalCode).toBe("SIGKILL");
+  });
+
+  test("first removes profiles no browser uses any more, and only inside its own directory", async () => {
+    const run = setup({ cookies: [ALL] });
+    const exited = Bun.spawn(["true"]);
+    await exited.exited;
+    const profiles = run.options.profiles;
+    const lockedBy = async (dir: string, pid: number) => {
+      await mkdir(dir, { recursive: true });
+      await symlink(`host-${pid}`, join(dir, "SingletonLock"));
+    };
+    await lockedBy(join(profiles, "profile-stale"), exited.pid);
+    await lockedBy(join(profiles, "profile-in-use"), process.pid);
+    await mkdir(join(profiles, "profile-starting"));
+    await mkdir(join(profiles, "profile-never-started"));
+    const hourAgo = new Date(Date.now() - 3_600_000);
+    await utimes(join(profiles, "profile-never-started"), hourAgo, hourAgo);
+    const outside = join(profiles, "..", "not-ours");
+    await lockedBy(outside, exited.pid);
+
+    await cookieLogin(run.options);
+    expect((await readdir(profiles)).toSorted()).toEqual(["profile-in-use", "profile-starting"]);
+    expect(existsSync(outside)).toBe(true);
   });
 
   test("a browser that exits before DevToolsActivePort did not open the temp profile", async () => {
@@ -141,54 +187,5 @@ describe("cookieLogin", () => {
     await cookieLogin({ ...run.options, closeTimeoutMs: 1 });
     expect(run.browser.kills).toEqual([{ signal: "SIGKILL", profileExisted: true }]);
     expect(existsSync(run.browser.profile())).toBe(false);
-  });
-});
-
-function search(platform: NodeJS.Platform, installed: readonly string[]): BrowserSearch {
-  return {
-    platform,
-    home: "/Users/owner",
-    exists: (path) => installed.includes(path),
-    which: (command) => (installed.includes(command) ? `/usr/bin/${command}` : null),
-  };
-}
-
-const app = (dir: string, name: string) => `${dir}/${name}.app/Contents/MacOS/${name}`;
-
-describe("findBrowser", () => {
-  test("browserPath wins over every installed browser; a blank one is ignored", () => {
-    const mac = search("darwin", [app("/Applications", "Google Chrome")]);
-    expect(findBrowser(" /opt/my/chrome ", mac)).toBe("/opt/my/chrome");
-    expect(findBrowser("  ", mac)).toBe(app("/Applications", "Google Chrome"));
-  });
-
-  test("macOS tries the list in order under /Applications, then ~/Applications", () => {
-    const both = [app("/Applications", "Aside"), app("/Applications", "Arc")];
-    expect(findBrowser(undefined, search("darwin", both))).toBe(app("/Applications", "Arc"));
-    const dia = [app("/Applications", "Dia"), app("/Applications", "Aside")];
-    expect(findBrowser(undefined, search("darwin", dia))).toBe(app("/Applications", "Aside"));
-    const home = [
-      app("/Users/owner/Applications", "Google Chrome"),
-      app("/Applications", "Vivaldi"),
-    ];
-    expect(findBrowser(undefined, search("darwin", home))).toBe(app("/Applications", "Vivaldi"));
-    expect(
-      findBrowser(undefined, search("darwin", [app("/Users/owner/Applications", "Arc")])),
-    ).toBe(app("/Users/owner/Applications", "Arc"));
-  });
-
-  test("Linux takes the first command on PATH", () => {
-    const linux = search("linux", ["brave-browser", "chromium"]);
-    expect(findBrowser(undefined, linux)).toBe("/usr/bin/chromium");
-  });
-
-  test("no browser asks for browserPath", () => {
-    expect(() => findBrowser(undefined, search("darwin", []))).toThrow(
-      new AdapterError(
-        "unavailable",
-        "크로미움 계열 브라우저를 찾지 못했어요. config.json의 browserPath에 브라우저 실행 파일 경로를 적어 주세요",
-      ),
-    );
-    expect(() => findBrowser(undefined, search("win32", ["chrome"]))).toThrow(AdapterError);
   });
 });

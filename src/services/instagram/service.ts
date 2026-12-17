@@ -1,4 +1,6 @@
-import { cookieLogin, findBrowser, type CookieLoginOptions } from "../../auth/cookie-login.ts";
+import { join } from "node:path";
+import { findBrowser } from "../../auth/cookie-login-browser.ts";
+import { cookieLogin, type CookieLoginOptions } from "../../auth/cookie-login.ts";
 import type { ServiceDefinition } from "../../core/adapter.ts";
 import { AdapterError } from "../../core/errors.ts";
 import {
@@ -63,6 +65,7 @@ export function createInstagramService(
         cookieLogin({
           ...login,
           browser: findBrowser(ctx.browserPath),
+          profiles: join(ctx.stateDir, "login-profiles"),
           names: COOKIES,
           signal: ctx.signal,
           waiting: () => ctx.waiting(),
