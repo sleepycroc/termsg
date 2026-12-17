@@ -1,0 +1,63 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { fakeBrowser, type FakeBrowser } from "../../auth/cookie-login.test-support.ts";
+import type { LoginContext } from "../../core/adapter.ts";
+import { DEFAULT_INSTAGRAM_OPTIONS } from "./adapter.ts";
+import { createInstagramService, INSTAGRAM_LOGIN } from "./service.ts";
+
+const BROWSER = "/Applications/Fake.app/Contents/MacOS/Fake";
+
+let browser: FakeBrowser | undefined;
+afterEach(async () => {
+  await browser?.stop();
+  browser = undefined;
+});
+
+function loginContext(waited: (string | undefined)[]): LoginContext {
+  return {
+    credentials: {},
+    stateDir: "/nonexistent",
+    oauth: {},
+    log: () => {},
+    saveCredentials: async () => {},
+    signal: new AbortController().signal,
+    browserPath: BROWSER,
+    openUrl: async () => {},
+    waiting: (url) => waited.push(url),
+  };
+}
+
+describe("the Instagram browser login", () => {
+  test("is always offered and fills the three cookies", () => {
+    const login = createInstagramService().login;
+    expect(login?.fills).toEqual(["sessionid", "csrftoken", "ds_user_id"]);
+    expect(login?.skips).toEqual([]);
+    expect(login?.available({})).toBe(true);
+    expect(login?.provider({})).toBeUndefined();
+  });
+
+  test("opens the login page in browserPath and returns that session's instagram.com cookies", async () => {
+    browser = fakeBrowser({
+      cookies: [
+        [
+          { name: "sessionid", value: "111%3Aabc", domain: ".instagram.com" },
+          { name: "csrftoken", value: "csrf-1", domain: ".instagram.com" },
+          { name: "ds_user_id", value: "111", domain: ".instagram.com" },
+          { name: "sessionid", value: "other", domain: ".facebook.com" },
+        ],
+      ],
+    });
+    const service = createInstagramService(DEFAULT_INSTAGRAM_OPTIONS, {
+      ...INSTAGRAM_LOGIN,
+      launch: browser.launch,
+      tick: async () => {},
+    });
+    const waited: (string | undefined)[] = [];
+    const filled = await service.login?.run(loginContext(waited));
+
+    expect(filled).toEqual({ sessionid: "111%3Aabc", csrftoken: "csrf-1", ds_user_id: "111" });
+    expect(waited).toEqual([undefined]);
+    const command = browser.commands[0] ?? [];
+    expect(command[0]).toBe(BROWSER);
+    expect(command.at(-1)).toBe("https://www.instagram.com/accounts/login/");
+  });
+});
