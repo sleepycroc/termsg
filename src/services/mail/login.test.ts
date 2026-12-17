@@ -72,8 +72,8 @@ const NO_HOSTS = ["", "", "", ""];
 const lastAccessToken = (provider: MockProvider) => `access-${provider.grants.length}`;
 
 describe("connect mail through the browser", () => {
-  test("me@gmail.com logs in with Google, saves authMethod=google and the refresh token, and asks no password", async () => {
-    const run = await connectMail(["me@gmail.com", "", "google-client", "", ...NO_HOSTS]);
+  test("me@gmail.com logs in with Google, saves authMethod=google and the refresh token, and asks no password, host or port", async () => {
+    const run = await connectMail(["me@gmail.com", "", "google-client", ""]);
     expect(run.errors).toEqual([]);
     expect(run.code).toBe(0);
     expect(run.questions).toEqual([
@@ -81,7 +81,6 @@ describe("connect mail through the browser", () => {
       CLI_TEXTS.loginQuestion,
       "Google app Client ID: ",
       "Google app Client Secret (optional): ",
-      ...HOSTS_AND_PORTS,
     ]);
 
     const authorize = run.google.authorizations[0];
@@ -99,7 +98,7 @@ describe("connect mail through the browser", () => {
   });
 
   test("me@outlook.com logs in with Microsoft on localhost and saves the rotated refresh token", async () => {
-    const run = await connectMail(["me@outlook.com", "browser", "ms-client", ...NO_HOSTS], (ms) =>
+    const run = await connectMail(["me@outlook.com", "browser", "ms-client"], (ms) =>
       ms.refreshAnswers.push({
         status: 200,
         body: {
@@ -110,7 +109,11 @@ describe("connect mail through the browser", () => {
       }),
     );
     expect(run.code).toBe(0);
-    expect(run.questions).not.toContain("Microsoft app Client Secret (optional): ");
+    expect(run.questions).toEqual([
+      "Email address: ",
+      CLI_TEXTS.loginQuestion,
+      "Microsoft app Client ID: ",
+    ]);
 
     const authorize = run.microsoft.authorizations[0];
     expect(authorize?.get("scope")).toBe(
@@ -125,6 +128,19 @@ describe("connect mail through the browser", () => {
       user: "me@outlook.com",
       accessToken: "access-rotated",
     });
+  });
+
+  test("me@gmail.com typed by hand asks the password and the hosts as before", async () => {
+    const run = await connectMail(["me@gmail.com", "manual", "app-pw", ...NO_HOSTS]);
+    expect(run.code).toBe(0);
+    expect(run.questions).toEqual([
+      "Email address: ",
+      CLI_TEXTS.loginQuestion,
+      "App password (optional): ",
+      ...HOSTS_AND_PORTS,
+    ]);
+    expect(run.fields).toEqual({ address: "me@gmail.com" });
+    expect(run.google.grants).toHaveLength(0);
   });
 
   test("me@naver.com asks no login method and asks the password", async () => {

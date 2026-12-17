@@ -13,7 +13,7 @@ termsg treats email like a messenger: one chat per correspondent, built from the
 | `imapHost`, `imapPort` | no       | Only for a provider without a preset. Port defaults to 993 (TLS).                               |
 | `smtpHost`, `smtpPort` | no       | Only for a provider without a preset. Port defaults to 465 (TLS); other ports require STARTTLS. |
 
-\* Not asked after a browser login (below). Connecting checks the login on both IMAP and SMTP before the account
+\* Not asked after a browser login (below), and neither are the hosts and ports: the preset supplies them. Connecting checks the login on both IMAP and SMTP before the account
 is saved.
 
 ## Presets

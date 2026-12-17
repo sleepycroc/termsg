@@ -59,11 +59,14 @@ export interface OAuthDeps {
   readonly now: () => number;
 }
 
-/** Gmail and Outlook addresses log in through the browser; the login fills the refresh token. */
+/**
+ * Gmail and Outlook addresses log in through the browser; the login fills the refresh token.
+ * Their preset supplies the servers, so a browser login asks neither the password nor the hosts.
+ */
 export function mailLogin(deps: OAuthDeps): BrowserLogin {
   return {
     fills: ["authMethod", "oauthRefreshToken"],
-    skips: ["password"],
+    skips: ["password", "imapHost", "imapPort", "smtpHost", "smtpPort"],
     provider: (answers) => providerOf(answers["address"]),
     available: (answers) => providerOf(answers["address"]) !== undefined,
     async run(ctx) {
