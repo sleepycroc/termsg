@@ -119,10 +119,16 @@ export function createKakaoAdapter(deps: KakaoDeps): Adapter {
     async listChats(): Promise<Chat[]> {
       const kakao = await session.connect();
       const chats = await listed(await session.chatList(kakao.app));
+      const known = await ids();
+      // Later rooms sharing a title show its ` (2)`, ` (3)` … suffix, so a name tells them apart.
+      const shown = (chat: ChatSnapshot): string => {
+        const occurrence = known.resolve(chat.id)?.occurrence ?? 0;
+        return occurrence === 0 ? chat.title : `${chat.title} (${occurrence + 1})`;
+      };
       return chats.map((chat): Chat => ({
         service: "kakao",
         id: chat.id,
-        title: chat.title,
+        title: shown(chat),
         unread: chat.unread,
         ...(chat.preview === "" ? {} : { lastMessage: listMessage(chat, deps.now()) }),
       }));
