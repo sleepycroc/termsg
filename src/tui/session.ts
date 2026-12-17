@@ -3,7 +3,10 @@ import { AdapterError } from "../core/errors.ts";
 import { promptLabel } from "../core/labels.ts";
 import type { Effect, NavigatorInput, Output, Step, View } from "../core/navigation.ts";
 import { reduce, start } from "../core/navigator.ts";
-import type { AdapterEvent } from "../core/types.ts";
+import { applyMarks } from "../core/read-marks.ts";
+import type { AdapterEvent, ServiceId } from "../core/types.ts";
+import { createKnownChats } from "./known-chats.ts";
+import type { ChatsView } from "./suggest.ts";
 import {
   appendEntry,
   introEntry,
@@ -36,6 +39,10 @@ export interface Session {
   snapshot(): Snapshot;
   subscribe(listener: () => void): () => void;
   submit(line: string): void;
+  /** The latest chat list seen of a service, with the unread counts read here subtracted. */
+  knownChats(service: ServiceId): ChatsView;
+  /** Loads a service's list in the background, once, without transcript output. */
+  requestChats(service: ServiceId): void;
   /** Unsubscribes from and closes every adapter; later effect results are dropped. */
   close(): Promise<void>;
 }
@@ -121,7 +128,16 @@ export function createSession(adapters: AdapterMap): Session {
     return true;
   };
 
+  const known = createKnownChats(
+    [...adapters.keys()],
+    (service) => runEffect({ kind: "loadChats", service }, adapters),
+    () => {
+      if (!closed) publish(undefined);
+    },
+  );
+
   const dispatch = (input: NavigatorInput) => {
+    known.observe(input);
     const next = reduce(state, input);
     // The user block of the submitted line already shows what was sent, so its echo is dropped.
     const echo = input.kind === "sent" || echoOf(input);
@@ -164,6 +180,13 @@ export function createSession(adapters: AdapterMap): Session {
         };
       dispatch({ kind: "line", line });
     },
+    knownChats(service) {
+      const view = known.view(service);
+      return view.state === "ready"
+        ? { state: "ready", chats: applyMarks(state.read, view.chats).chats }
+        : view;
+    },
+    requestChats: (service) => known.request(service),
     async close() {
       if (closed) return;
       closed = true;

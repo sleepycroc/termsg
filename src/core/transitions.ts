@@ -8,6 +8,7 @@ import {
   type Step,
   type View,
 } from "./navigation.ts";
+import { numbered, pickNamed } from "./matching.ts";
 import { markOpened } from "./read-marks.ts";
 import { assertNever, type Chat, type ServiceId } from "./types.ts";
 
@@ -16,6 +17,7 @@ const INITIAL: NavigatorState = {
   chats: [],
   hits: [],
   candidates: [],
+  pick: undefined,
   seen: [],
   read: [],
 };
@@ -42,6 +44,48 @@ export const goHome = (from: NavigatorState): Step =>
 
 export const openList = (from: NavigatorState, service: ServiceId): Step =>
   enter(from, { kind: "list", service }, { kind: "loadChats", service });
+
+/**
+ * `/<service> <name>`: loads the list like `openList` but prints nothing yet, because a single
+ * match opens the chat without the list (`pickLoaded`).
+ */
+export const openNamed = (from: NavigatorState, service: ServiceId, name: string): Step =>
+  step({ ...INITIAL, view: { kind: "list", service }, read: from.read, pick: name }, [
+    { kind: "loadChats", service },
+  ]);
+
+/** Applies the pending `pick` to the loaded list: the chat, the candidates, or the no-match list. */
+export function pickLoaded(state: NavigatorState, name: string): Step {
+  const header: Output = { kind: "header", view: state.view };
+  const list: Output = { kind: "chatList", entries: numbered(state.chats), showService: false };
+  const result = pickNamed(state.chats, name);
+  switch (result.kind) {
+    case "picked":
+      return openChat(state, result.chat);
+    case "ambiguous":
+      return step(
+        { ...state, candidates: result.candidates },
+        [],
+        [header, { kind: "candidates", query: name, entries: numbered(result.candidates) }],
+      );
+    case "noMatch":
+      return step(
+        state,
+        [],
+        [header, list, { kind: "notice", notice: { code: "noMatch", query: name } }],
+      );
+    case "badNumber": {
+      const { number, max } = result;
+      return step(
+        state,
+        [],
+        [header, list, { kind: "notice", notice: { code: "badNumber", number, max } }],
+      );
+    }
+    default:
+      return assertNever(result);
+  }
+}
 
 export const openChat = (from: NavigatorState, chat: Chat): Step =>
   enter(

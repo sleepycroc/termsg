@@ -71,7 +71,7 @@ describe("the command provider", () => {
       items: [],
       emptyText: "/검색 <검색어> — 메시지 검색",
     });
-    expect(suggestions("/KAKAO x", context)?.emptyText).toBe("/카톡 — 카톡 대화 목록");
+    expect(commandProvider("/KAKAO x", context)?.emptyText).toBe("/카톡 — 카톡 대화 목록");
   });
 
   test.each(["", "안녕", "//카톡", "/zz x", "/ x"])("%j gets no view", (text) => {
