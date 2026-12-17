@@ -16,11 +16,11 @@ export interface SocketMode {
   close(): void;
 }
 
-function backoffMs(failures: number): number {
+export function backoffMs(failures: number): number {
   return Math.min(MAX_BACKOFF_MS, 1000 * 2 ** Math.max(0, failures - 1));
 }
 
-function parseFrame(data: unknown): JsonObject | undefined {
+export function parseFrame(data: unknown): JsonObject | undefined {
   if (typeof data !== "string") return undefined;
   try {
     const frame: unknown = JSON.parse(data);
@@ -37,11 +37,11 @@ function messageEvent(frame: JsonObject): SlackMessage | undefined {
   return isRecord(event) && event["type"] === "message" ? parseMessage(event) : undefined;
 }
 
-function isFatal(error: unknown): boolean {
+export function isFatal(error: unknown): boolean {
   return error instanceof AdapterError && (error.kind === "auth" || error.kind === "permission");
 }
 
-function asError(error: unknown): Error {
+export function asError(error: unknown): Error {
   return error instanceof Error ? error : new Error(String(error));
 }
 

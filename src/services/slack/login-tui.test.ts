@@ -26,22 +26,27 @@ afterEach(async () => {
   await mock.stop();
 });
 
-/** The real Slack definition on the mock, with `browse` as the owner's browser. */
+/** The real Slack definition on the mock, with `browse` as the owner's browser for OAuth. */
 function slackOnMock(options = mock.options()): ServiceDefinition {
   const service = createSlackService(options);
-  const login = service.logins?.[0];
-  if (login === undefined) throw new Error("the Slack service has no browser login");
-  const run: typeof login.run = (ctx) => login.run({ ...ctx, openUrl: browse });
-  return { ...service, logins: [{ ...login, run }] };
+  const logins = (service.logins ?? []).map((login) =>
+    login.id === "oauth"
+      ? {
+          ...login,
+          run: (ctx: Parameters<typeof login.run>[0]) => login.run({ ...ctx, openUrl: browse }),
+        }
+      : login,
+  );
+  return { ...service, logins };
 }
 
-async function loginWithBrowser(definition: ServiceDefinition) {
+async function loginWithOAuth(definition: ServiceDefinition) {
   current = await launchConnect([definition]);
   const { tui } = current;
   await waitPrompt(tui, ">");
   tui.submit("/연결 슬랙");
   await waitPrompt(tui, "[슬랙 연결: 로그인 방법] >");
-  tui.press(KEYS.enter);
+  tui.submit("공식 앱(OAuth)");
   await waitPrompt(tui, "[슬랙 연결: Slack 앱 Client ID] >");
   tui.submit("123.456");
   return current;
@@ -52,9 +57,9 @@ async function expectNothingSaved(app: Connecting) {
   expect((await readConfig(app.configDir)).services.size).toBe(0);
 }
 
-describe("/연결 슬랙 with 브라우저", () => {
+describe("/연결 슬랙 with 공식 앱(OAuth)", () => {
   test("saves the user token from oauth.v2.access, still asks the app token, and connects", async () => {
-    const app = await loginWithBrowser(slackOnMock());
+    const app = await loginWithOAuth(slackOnMock());
     const { tui } = app;
     await waitPrompt(tui, "[슬랙 연결: App-Level Token (xapp-...)] >");
     expect(transcript(tui)).toContain("App-Level Token (xapp-...) (선택)");
@@ -70,7 +75,7 @@ describe("/연결 슬랙 with 브라우저", () => {
 
   test("invalid_code shows the error and saves nothing", async () => {
     mock.handle("oauth.v2.access", () => ({ ok: false, error: "invalid_code" }));
-    const app = await loginWithBrowser(slackOnMock());
+    const app = await loginWithOAuth(slackOnMock());
     await app.tui.waitFor(
       (t) => t.includes("슬랙 연결 실패: auth: Slack oauth.v2.access failed: invalid_code"),
       "the failure",
@@ -82,7 +87,7 @@ describe("/연결 슬랙 with 브라우저", () => {
   test("a busy callback port shows the port notice and saves nothing", async () => {
     const taken = occupyLoopbackPort();
     try {
-      const app = await loginWithBrowser(slackOnMock({ ...mock.options(), loginPort: taken.port }));
+      const app = await loginWithOAuth(slackOnMock({ ...mock.options(), loginPort: taken.port }));
       await app.tui.waitFor(
         (t) => t.includes(`슬랙 연결 실패: unavailable: ${taken.port} 포트를 쓰는 중이에요`),
         "the port notice",

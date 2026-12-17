@@ -9,7 +9,7 @@ import {
   type Message,
 } from "../../core/types.ts";
 import { slackApi, type SlackCall } from "./api.ts";
-import { slackTokens, type SlackOptions } from "./config.ts";
+import { authOf, slackTokens, type SlackOptions } from "./config.ts";
 import {
   history,
   isShownMessage,
@@ -18,7 +18,7 @@ import {
   toMessage,
   type Workspace,
 } from "./conversations.ts";
-import { startSocketMode } from "./socket-mode.ts";
+import { startRealtime } from "./realtime.ts";
 import { userNames } from "./users.ts";
 import { searchMatches, stringField, type SlackMessage } from "./wire.ts";
 
@@ -83,15 +83,9 @@ function preSendFailure(error: unknown): unknown {
   }
 }
 
-function urlOf(body: Readonly<Record<string, unknown>>): string {
-  const url = stringField(body, "url");
-  if (url === undefined) throw new AdapterError("unavailable", "Slack returned no Socket Mode URL");
-  return url;
-}
-
 export function createSlackAdapter(ctx: AdapterContext, options: SlackOptions): Adapter {
   const tokens = slackTokens(ctx.credentials);
-  const call = slackApi(tokens.userToken, options);
+  const call = slackApi(authOf(tokens), options);
   const workspace: Workspace = { call, names: userNames(call), self: selfLookup(call) };
   const listeners = new Set<(event: AdapterEvent) => void>();
   let openChat: OpenChat | undefined;
@@ -106,6 +100,10 @@ export function createSlackAdapter(ctx: AdapterContext, options: SlackOptions): 
 
   const deliver = (raw: SlackMessage): void => {
     if (raw.channel === undefined || !isShownMessage(raw)) return;
+    const target = openChat;
+    if (target?.chat === raw.channel && Number(raw.ts) > Number(target.newestTs ?? 0)) {
+      openChat = { chat: target.chat, newestTs: raw.ts };
+    }
     toMessage(workspace, chatId(raw.channel), raw).then(
       (message) => emit({ type: "message", message }),
       emitError,
@@ -125,18 +123,13 @@ export function createSlackAdapter(ctx: AdapterContext, options: SlackOptions): 
     for (const message of fresh) emit({ type: "message", message });
   };
 
-  const startRealtime = (): (() => void) => {
-    if (tokens.appToken === undefined)
-      return options.pollTicker(() => pollOpenChat().catch(emitError));
-    const appCall = slackApi(tokens.appToken, options);
-    const socket = startSocketMode({
-      openUrl: async () => urlOf(await appCall("apps.connections.open")),
+  const realtime = () =>
+    startRealtime(tokens, options, {
+      call,
       onMessage: deliver,
       onError: emitError,
-      sleep: options.sleep,
+      catchUp: pollOpenChat,
     });
-    return () => socket.close();
-  };
 
   return {
     listChats() {
@@ -195,7 +188,7 @@ export function createSlackAdapter(ctx: AdapterContext, options: SlackOptions): 
     },
     subscribe(listener) {
       listeners.add(listener);
-      stopRealtime ??= startRealtime();
+      stopRealtime ??= realtime();
       return () => {
         listeners.delete(listener);
         if (listeners.size > 0) return;

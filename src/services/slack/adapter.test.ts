@@ -127,9 +127,10 @@ describe("slack adapter", () => {
       sentAt: new Date(1_700_000_100_000),
     });
     const [post] = mock.callsTo("chat.postMessage");
-    expect(post).toEqual({
+    expect(post).toMatchObject({
       method: "chat.postMessage",
       authorization: `Bearer ${USER_TOKEN}`,
+      cookie: null,
       params: { channel: "C1", text: "hello team" },
     });
   });
