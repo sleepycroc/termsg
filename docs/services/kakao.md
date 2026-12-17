@@ -63,6 +63,8 @@ everything it sees is what the app you are signed into shows.
   every command fails with `unavailable` until you unlock. Keeping the display awake (for example
   `caffeinate -d`) avoids the display-off lock.
 - Only messages **loaded in the chat window** are visible; older history needs scrolling in KakaoTalk.
+  A history page asked for before a message that has left the loaded window comes back empty, so `/이전`
+  ends there with `더 이전 대화가 없어요 (카톡은 창에 불러온 메시지까지만 볼 수 있어요)`.
 - Bubbles of about 500+ characters are **folded** by KakaoTalk; termsg shows the folded text ending in `…`.
 - Two rooms with the same title get ids by their order in the chat list, which can swap when the list reorders.
 - Identical bubbles (same direction and text) within one minute that straddle the top of the 25-row watch

@@ -20,10 +20,17 @@ termsg 0.1.0
 
 카톡 · 엄마
 
+엄마 12:00  아빠가 전화하래                  ← the latest 10 messages
+...
 나 14:00  오늘 늦어요
 엄마 18:00  밥 먹었니
 
-  안녕                                     ← sent; it shows once, as this block
+  안녕                                     ← your line, sent
+
+카톡 · 엄마                                 ← the latest page again, ending in it
+...
+엄마 18:00  밥 먹었니
+나 21:30  안녕
 
 ───────────────────────────────────────────────────
 [카톡 → 엄마] >
@@ -33,7 +40,10 @@ termsg 0.1.0
 ```
 
 The prompt label in the editor says where a plain line goes (`>` at home, `[카톡] >` in a list,
-`[카톡 → 엄마] >` in a chat). Messages from other people in the open chat are printed as they arrive;
+`[카톡 → 엄마] >` in a chat). Opening a chat prints its latest page of messages under its title. Each
+send reads like an omo turn: your blue block, then one conversation block, `카톡 · 엄마` and the latest page,
+ending in the message you sent. Your message shows once, even when the service also reports it back. A send that fails
+ends its block with `나  전송 실패  <text>` in red, followed by the error. Messages from other people in the open chat are printed as they arrive;
 messages in other chats print a one-line notification such as `[슬랙 #dev] 김팀장: 리뷰 부탁해요`.
 While something loads or sends, the editor's top border shows `─── ⠋ 불러오는 중…`. A long or multi-line input grows
 the editor until it fills the terminal less one row, and then it scrolls inside; rows after the first start
@@ -42,6 +52,26 @@ first or last row, recall the inputs you submitted earlier. The footer shows
 where you are, the connected services, the unread total and the version. When the terminal changes width,
 termsg clears it and prints the whole transcript again at the new width. When you quit, the transcript stays
 in the terminal and the editor and footer are gone.
+
+## Chat pages
+
+In a chat, `/이전 [n]` (or `/+n`) prints the `n` messages just before the last block, under a title such as
+`카톡 · 엄마 · 이전 11–20`; the numbers count back from the newest message, which is 1. `/다음 [n]` (or `/-n`)
+prints the `n` messages just after it, from what termsg already has, so it never asks the service. Every page is a new
+block with only that page, so nothing repeats in the scrollback.
+
+- `n` is 1 to 100 and defaults to the page size; anything else prints `1부터 100 사이 숫자로 적어 주세요`.
+- With no older message left, `/이전` prints `더 이전 대화가 없어요`; a short page prints what exists. At the latest
+  page `/다음` prints any messages that arrived since, or `가장 최근이에요`.
+- While older messages load, another `/이전` prints `이전 대화를 불러오는 중이에요`.
+- A message arriving while you page back is printed as one line and does not move your place; a send returns you
+  to the latest page.
+- Outside a chat both commands print `대화방에서만 쓸 수 있어요`.
+
+The page size is 10. Set it with `"chatPageSize": <1-100>` in the config file. An invalid value prints
+`chatPageSize 설정이 올바르지 않아 기본값 10을 써요` once at startup and uses 10. Saving the config from
+`/연결` keeps the value as written. Regular mode prints a whole page even when it is taller than the
+terminal, because the scrollback holds it. Fullscreen mode scrolls it in the viewport.
 
 ## TUI modes
 
@@ -166,7 +196,9 @@ and KakaoTalk rooms sharing a name are told apart by the ` (2)`, ` (3)` … thei
 | `/카톡` / `/kakao`, `/kakaotalk`                 | KakaoTalk chats                |
 | `/인스타` / `/instagram`, `/ig`                  | Instagram chats                |
 | `/검색 <query>` / `/search <query>`              | search messages                |
-| `/뒤로` / `/back`                                | previous screen                |
+| `/이전 [n]` / `/older`, `/+n`                    | older messages in a chat       |
+| `/다음 [n]` / `/newer`, `/-n`                    | newer messages in a chat       |
+| `/뒤로` / `/back`                                | back to the list               |
 | `/홈` / `/home`                                  | all chats (home)               |
 | `/연결 [service]` / `/connect`, `/login`         | service status, or connect one |
 | `/연결해제 <service>` / `/disconnect`, `/logout` | disconnect a service           |
@@ -191,7 +223,9 @@ Each page explains how to get the credentials, the permissions involved, the lim
 
 - iMessage / SMS and KakaoTalk work only on macOS.
 - KakaoTalk for Mac must be running and signed in, the screen must be unlocked, and only messages loaded
-  in its chat windows are visible. KakaoTalk keeps one PC session: signing in on another PC signs this Mac out.
+  in its chat windows are visible, so `/이전` ends there with `더 이전 대화가 없어요 (카톡은 창에 불러온 메시지까지만
+  볼 수 있어요)`. KakaoTalk keeps one PC session: signing in on another PC signs this Mac out.
+- Discord returns at most 100 messages per page, the same as the largest `/이전` count, so no page is cut short.
 - Discord user tokens, Instagram session cookies and KakaoTalk automation use your own account in ways those
   services do not allow; any of them can get the account challenged, restricted or banned. Keep the volume low.
 - Attachments are shown as labels (for example `[사진]`); sending is text only.
