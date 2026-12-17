@@ -1,20 +1,29 @@
 #!/usr/bin/env bun
 /**
- * Runs a command in a real PTY of a set size, types scripted lines into it and captures the
+ * Runs a command in a real PTY of a set size, plays scripted steps into it and captures the
  * screen after every step as `NN-<step>.png` and `.txt` (rendered with xterm.js) for PR evidence.
+ * See `USAGE` in `terminal-capture-args.ts` for the flags.
  *
- *   bun scripts/qa/terminal-capture.ts --out <dir> [--cols 100] [--rows 32] \
- *     [--line <text>]... [--key pageup|pagedown]... [--resize <cols>x<rows>]... [--quit <text>] \
- *     -- <command> [args...]
- *
- * Steps: `start`, then each `--line` (typed, then Enter), then each `--key`, then each `--resize`, then `--quit`
- * (typed, then Enter) with two last captures once the command has exited: `exit`, the screen,
+ * Steps run in the order given: `--line` (typed, then Enter), `--type` (typed only), `--key`,
+ * `--paste` (bracketed, as a terminal pastes) and `--resize`. Then `--quit` is typed with Enter,
+ * each `--after-quit` is typed with Enter (input for whatever runs after the program, such as a
+ * shell's `read`), and two last captures follow once the command has exited: `exit`, the screen,
  * and `exit-scrollback`, the whole buffer including the scrollback. The script waits for the
  * output to go quiet after every step.
+ *
+ * With `--kitty` the PTY answers the kitty keyboard protocol query like a terminal that supports
+ * it, and `kitty.txt` records how often the program pushed and popped the protocol.
  */
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { parseArgs } from "node:util";
+import {
+  KEYS,
+  parseOptions,
+  USAGE,
+  type Options,
+  type Size,
+  type Step,
+} from "./terminal-capture-args.ts";
 import { render, type RenderOptions, type Segment } from "./xterm-render.ts";
 
 const QUIET_MS = 400;
@@ -23,99 +32,12 @@ const STARTUP_QUIET_MS = 2_000;
 const STEP_TIMEOUT_MS = 10_000;
 const EXIT_TIMEOUT_MS = 5_000;
 
-interface Size {
-  readonly cols: number;
-  readonly rows: number;
-}
-
-const USAGE = `usage: bun scripts/qa/terminal-capture.ts --out <dir> [--cols 100] [--rows 32]
-  [--line <text>]... [--key pageup|pagedown]... [--resize <cols>x<rows>]... [--quit <text>]
-  -- <command> [args...]`;
-
-const KEYS: Readonly<Record<string, string>> = { pageup: "\u001b[5~", pagedown: "\u001b[6~" };
-
-interface Options {
-  readonly out: string;
-  readonly size: Size;
-  readonly lines: readonly string[];
-  readonly keys: readonly string[];
-  readonly resizes: readonly Size[];
-  readonly quit: string | undefined;
-  readonly command: readonly string[];
-}
-
-type Parsed =
-  | { readonly kind: "run"; readonly options: Options }
-  | { readonly kind: "help" }
-  | { readonly kind: "invalid"; readonly problem: string };
-
-function parseSize(text: string): Size | undefined {
-  const match = /^(\d+)x(\d+)$/.exec(text);
-  return match === null ? undefined : { cols: Number(match[1]), rows: Number(match[2]) };
-}
-
-/** `parseArgs` reports an unknown or malformed flag as a `TypeError` with an `ERR_PARSE_ARGS_*` code. */
-function isArgsError(error: unknown): error is TypeError {
-  return (
-    error instanceof TypeError &&
-    "code" in error &&
-    typeof error.code === "string" &&
-    error.code.startsWith("ERR_PARSE_ARGS_")
-  );
-}
-
-function readArgs(argv: readonly string[]) {
-  return parseArgs({
-    args: [...argv],
-    options: {
-      help: { type: "boolean", short: "h", default: false },
-      out: { type: "string" },
-      cols: { type: "string", default: "100" },
-      rows: { type: "string", default: "32" },
-      line: { type: "string", multiple: true, default: [] },
-      key: { type: "string", multiple: true, default: [] },
-      resize: { type: "string", multiple: true, default: [] },
-      quit: { type: "string" },
-    },
-    allowPositionals: true,
-  });
-}
-
-function parseOptions(argv: readonly string[]): Parsed {
-  let args: ReturnType<typeof readArgs>;
-  try {
-    args = readArgs(argv);
-  } catch (error) {
-    if (isArgsError(error)) return { kind: "invalid", problem: error.message };
-    throw error;
-  }
-  const { values, positionals } = args;
-  if (values.help) return { kind: "help" };
-  if (values.out === undefined || positionals.length === 0) {
-    return { kind: "invalid", problem: "--out and a command after -- are required" };
-  }
-  const resizes = values.resize.map(parseSize);
-  const bad = values.resize.find((_, index) => resizes[index] === undefined);
-  if (bad !== undefined) {
-    return { kind: "invalid", problem: `--resize takes <cols>x<rows>, got ${bad}` };
-  }
-  const unknownKey = values.key.find((key) => KEYS[key] === undefined);
-  if (unknownKey !== undefined) {
-    return { kind: "invalid", problem: `--key takes pageup or pagedown, got ${unknownKey}` };
-  }
-  return {
-    kind: "run",
-    options: {
-      out: values.out,
-      size: { cols: Number(values.cols), rows: Number(values.rows) },
-      lines: values.line,
-      keys: values.key,
-      resizes: resizes.filter((size) => size !== undefined),
-      quit: values.quit,
-      command: positionals,
-    },
-  };
-}
+const PASTE_START = "\u001b[200~";
+const PASTE_END = "\u001b[201~";
+const KITTY_QUERY = "\u001b[?u";
+const KITTY_REPLY = "\u001b[?0u";
+const KITTY_PUSH = "\u001b[>";
+const KITTY_POP = "\u001b[<u";
 
 /** Collects PTY output per terminal size and resolves `quiet()` once no bytes arrived for `QUIET_MS`. */
 function outputRecorder(initial: Size) {
@@ -152,8 +74,41 @@ function outputRecorder(initial: Size) {
   };
 }
 
+function kittyProtocolWatch() {
+  const decoder = new TextDecoder();
+  let text = "";
+  let answered = 0;
+  const count = (part: string) => text.split(part).length - 1;
+  return {
+    newQueries(data: Uint8Array): number {
+      text += decoder.decode(data, { stream: true });
+      const fresh = count(KITTY_QUERY) - answered;
+      answered += fresh;
+      return fresh;
+    },
+    summary: () => `queries ${answered}, pushed ${count(KITTY_PUSH)}, popped ${count(KITTY_POP)}\n`,
+  };
+}
+
 const stepName = (index: number, label: string) =>
-  `${String(index).padStart(2, "0")}-${label.replace(/[/\s]+/g, "_").replace(/^_/, "")}`;
+  `${String(index).padStart(2, "0")}-${label.replace(/[/\s\\]+/g, "_").replace(/^_/, "")}`;
+
+function stepLabel(step: Step): string {
+  switch (step.kind) {
+    case "line":
+      return step.text;
+    case "type":
+      return `type-${step.text}`;
+    case "key":
+      return `key-${step.name}`;
+    case "paste":
+      return "paste";
+    case "resize":
+      return `resize-${step.size.cols}x${step.size.rows}`;
+    default:
+      return step satisfies never;
+  }
+}
 
 async function save(
   out: string,
@@ -169,47 +124,67 @@ async function save(
 
 async function run(options: Options): Promise<void> {
   const recorder = outputRecorder(options.size);
+  const protocol = kittyProtocolWatch();
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => key !== "CI"));
   const proc = Bun.spawn([...options.command], {
     env: { ...env, TERM: "xterm-256color", COLORTERM: "truecolor" },
     terminal: {
       cols: options.size.cols,
       rows: options.size.rows,
-      data: (_terminal, data) => recorder.record(data),
+      data: (pty, data) => {
+        recorder.record(data);
+        const queries = protocol.newQueries(data);
+        if (options.kitty && queries > 0) pty.write(KITTY_REPLY.repeat(queries));
+      },
     },
   });
   const { terminal } = proc;
   if (terminal === undefined) throw new Error("the PTY was not created");
-  let step = 0;
+  let index = 0;
   const capture = async (label: string) =>
-    save(options.out, stepName(step++, label), recorder.snapshot());
+    save(options.out, stepName(index++, label), recorder.snapshot());
+  const play = async (step: Step) => {
+    switch (step.kind) {
+      case "line":
+        terminal.write(step.text);
+        await recorder.quiet();
+        terminal.write("\r");
+        return;
+      case "type":
+        terminal.write(step.text);
+        return;
+      case "key":
+        terminal.write(KEYS[step.name] ?? "");
+        return;
+      case "paste":
+        terminal.write(`${PASTE_START}${step.text}${PASTE_END}`);
+        return;
+      case "resize":
+        recorder.resized(step.size);
+        terminal.resize(step.size.cols, step.size.rows);
+        return;
+      default:
+        step satisfies never;
+    }
+  };
   try {
     await recorder.quiet(STARTUP_QUIET_MS);
     await capture("start");
-    for (const line of options.lines) {
-      terminal.write(line);
+    for (const step of options.steps) {
+      await play(step);
       await recorder.quiet();
-      terminal.write("\r");
-      await recorder.quiet();
-      await capture(line);
-    }
-    for (const key of options.keys) {
-      terminal.write(KEYS[key] ?? "");
-      await recorder.quiet();
-      await capture(`key-${key}`);
-    }
-    for (const size of options.resizes) {
-      recorder.resized(size);
-      terminal.resize(size.cols, size.rows);
-      await recorder.quiet();
-      await capture(`resize-${size.cols}x${size.rows}`);
+      await capture(stepLabel(step));
     }
     if (options.quit !== undefined) {
       terminal.write(`${options.quit}\r`);
+      for (const text of options.afterQuit) {
+        await recorder.quiet();
+        terminal.write(`${text}\r`);
+      }
       await Promise.race([proc.exited, Bun.sleep(EXIT_TIMEOUT_MS)]);
       await recorder.quiet();
       await capture("exit");
-      await save(options.out, stepName(step++, "exit-scrollback"), recorder.snapshot(), {
+      await save(options.out, stepName(index++, "exit-scrollback"), recorder.snapshot(), {
         fullHeight: true,
       });
     }
@@ -217,6 +192,7 @@ async function run(options: Options): Promise<void> {
     const exited = await Promise.race([proc.exited, Bun.sleep(EXIT_TIMEOUT_MS).then(() => null)]);
     if (exited === null) proc.kill("SIGKILL");
     terminal.close();
+    if (options.kitty) await Bun.write(join(options.out, "kitty.txt"), protocol.summary());
   }
 }
 
