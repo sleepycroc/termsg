@@ -92,7 +92,7 @@ async function chooseMode(flag: ModeFlag, deps: CliDeps): Promise<TuiMode> {
 }
 
 async function startConnected(deps: CliDeps, flag: ModeFlag): Promise<number> {
-  const adapters = await loadAdapters(deps);
+  const { adapters } = await loadAdapters(deps);
   if (adapters.size === 0) {
     deps.out("No services are connected. Run `termsg connect <service>` to link one.");
     deps.out(listServices(deps.services));

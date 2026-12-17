@@ -15,7 +15,7 @@ import {
   rejectionOf,
   type Harness,
 } from "./fixtures.test-support.ts";
-import { loadAdapters } from "./load.ts";
+import { loadAdapters, loadService } from "./load.ts";
 
 let current: Harness | undefined;
 
@@ -41,8 +41,10 @@ describe("loadAdapters", () => {
     });
     await runCli(["connect", "slack"], current.deps);
 
-    const adapters = await loadAdapters(current.deps);
+    const { adapters, accounts, failures } = await loadAdapters(current.deps);
     expect([...adapters.keys()]).toEqual(["slack"]);
+    expect([...accounts]).toEqual([["slack", "team-a-bot"]]);
+    expect(failures.size).toBe(0);
     expect(contexts.map((c) => c.credentials)).toEqual([
       { workspace: "team-a", mode: "a", token: GOOD_TOKEN },
     ]);
@@ -66,7 +68,11 @@ describe("loadAdapters", () => {
     await runCli(["connect", "discord"], current.deps);
     await current.store.delete("slack", "token");
 
-    const adapters = await loadAdapters(current.deps);
+    const { adapters, failures } = await loadAdapters(current.deps);
+    expect([...failures]).toEqual([
+      ["slack", "auth"],
+      ["discord", "unavailable"],
+    ]);
     expect(await rejectionOf(adapters.get("slack")?.listChats())).toMatchObject({
       kind: "auth",
       message: "could not start: Token is missing from the keychain; run termsg connect slack",
@@ -98,7 +104,8 @@ describe("loadAdapters", () => {
     });
     await runCli(["connect", "slack"], current.deps);
     await runCli(["connect", "discord"], current.deps);
-    const adapters = await loadAdapters(current.deps);
+    const { adapters, failures } = await loadAdapters(current.deps);
+    expect([...failures]).toEqual([["discord", "permission"]]);
     expect((await adapters.get("slack")?.listChats())?.map((c) => c.title)).toEqual([
       "#general",
       "#dev",
@@ -106,5 +113,18 @@ describe("loadAdapters", () => {
     expect(await rejectionOf(adapters.get("discord")?.listChats())).toMatchObject({
       kind: "permission",
     });
+  });
+});
+
+describe("loadService", () => {
+  test("builds one saved service with its account, and nothing for an unsaved one", async () => {
+    const slack = fakeService("slack");
+    const discord = fakeService("discord");
+    current = await harness({ services: [slack, discord], answers: ["team-a", GOOD_TOKEN, ""] });
+    await runCli(["connect", "slack"], current.deps);
+    const loaded = await loadService(slack, current.deps);
+    expect(loaded).toMatchObject({ account: "team-a-bot", failure: undefined });
+    expect((await loaded?.adapter.listChats())?.map((c) => c.title)).toEqual(["#general", "#dev"]);
+    expect(await loadService(discord, current.deps)).toBeUndefined();
   });
 });
