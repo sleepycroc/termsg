@@ -118,6 +118,27 @@ describe("oauthLoopback", () => {
     expect(auth.exchanged[0]?.get("client_secret")).toBe("shh");
   });
 
+  test("stops after the first valid callback: a repeat is refused, then the port is closed", async () => {
+    const repeated = Promise.withResolvers<void>();
+    const statuses: number[] = [];
+    let callbackUrl = "";
+    const { opened } = options(mockAuth("code"), {
+      openUrl: async (url) => {
+        const first = await fetch(url);
+        await first.text();
+        callbackUrl = first.url;
+        statuses.push((await fetch(callbackUrl)).status);
+        repeated.resolve();
+      },
+      // The token exchange waits for the repeat, so the server is still up when it arrives.
+      fetch: (input, init) => repeated.promise.then(() => fetch(input, init)),
+    });
+    await oauthLoopback(opened);
+    expect(new URL(callbackUrl).searchParams.get("code")).toBe(CODE);
+    expect(statuses).toEqual([404]);
+    expect(await rejectionOf(fetch(callbackUrl))).toBeInstanceOf(Error);
+  });
+
   test("rejects a callback whose state does not match", async () => {
     const { opened } = options(mockAuth("wrong-state"));
     const error = await rejectionOf(oauthLoopback(opened));
