@@ -9,6 +9,8 @@ import { KEYS, runTui, seededAdapters } from "./terminal.test-support.ts";
 const SIZE = { columns: 100, rows: 30 };
 const USER_BG = Number.parseInt(COLORS.userMessageBg.slice(1), 16);
 const CHAT_PROMPT = "[카톡 → 엄마] >";
+/** Rows after the first start under the text, after the prompt and its space. */
+const INDENT = " ".repeat(Bun.stringWidth(`${CHAT_PROMPT} `));
 const MULTILINE_NOTICE = noticeText({ code: "multilineCommand" });
 
 let running: ReturnType<typeof runTui> | undefined;
@@ -74,7 +76,7 @@ describe("multi-line input in a chat", () => {
     await tui.waitFor(() => editorRows(tui).length === 2, "a second editor row");
     tui.press("잘 지내?");
     await tui.waitFor(() => tui.inputLine().endsWith("잘 지내?"), "the second line");
-    expect(editorRows(tui)).toEqual([`${CHAT_PROMPT} 안녕`, "잘 지내?"]);
+    expect(editorRows(tui)).toEqual([`${CHAT_PROMPT} 안녕`, `${INDENT}잘 지내?`]);
 
     tui.press(KEYS.enter);
     await tui.waitFor(() => transcript(tui).includes(" 잘 지내?"), "the user block");
@@ -91,7 +93,7 @@ describe("multi-line input in a chat", () => {
 
     tui.press(KEYS.up);
     await tui.waitFor(() => editorRows(tui).length === 2, "the recalled entry");
-    expect(editorRows(tui)).toEqual([`${CHAT_PROMPT} 안녕`, "잘 지내?"]);
+    expect(editorRows(tui)).toEqual([`${CHAT_PROMPT} 안녕`, `${INDENT}잘 지내?`]);
   });
 
   test("a raw chunk ending in Enter submits once: x\\r sends x, a\\rb\\r sends a and b together", async () => {
@@ -135,8 +137,8 @@ describe("keys that break the line instead of submitting", () => {
     tui.press(key);
     await tui.waitFor(() => editorRows(tui).length === 2, "a second editor row");
     tui.press("b");
-    await tui.waitFor(() => tui.inputLine() === "> ab", "b on the second row");
-    expect(editorRows(tui)).toEqual(["> a", "b"]);
+    await tui.waitFor(() => tui.inputLine() === "> a  b", "b on the second row");
+    expect(editorRows(tui)).toEqual(["> a", "  b"]);
     expect(transcript(tui)).toEqual(before);
   });
 
@@ -170,7 +172,7 @@ describe("paste", () => {
     const before = transcript(tui);
     tui.press(chunk);
     await tui.waitFor(() => editorRows(tui).length === 2, "both pasted lines");
-    expect(editorRows(tui)).toEqual(["> a", "b"]);
+    expect(editorRows(tui)).toEqual(["> a", "  b"]);
     expect(transcript(tui)).toEqual(before);
     tui.press(KEYS.enter);
     await tui.waitFor(() => transcript(tui).includes(" b"), "the user block");

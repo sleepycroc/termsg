@@ -9,7 +9,7 @@ import {
   type History,
   type Recall,
 } from "./history.ts";
-import { graphemes, LINE_BREAK, wrapGraphemes } from "./wrap.ts";
+import { graphemes, LINE_BREAK, wrapEditor } from "./wrap.ts";
 
 /** The input: text as grapheme clusters, so one Korean syllable is one cursor step. */
 export interface LineEditor {
@@ -52,21 +52,15 @@ export interface CursorPosition {
 }
 
 /**
- * Where the edit point lands when the prompt, one space and the line are hard-wrapped into
- * `columns`. A wide character that would straddle the right edge starts the next row, as it
- * does both in Ink's `wrap="hard"` and in the terminal.
+ * Where the edit point lands on screen when the prompt, one space and the line are wrapped
+ * into `columns` as the editor draws them (`wrapEditor`), hanging indent included.
  */
 export function cursorPosition(
   prompt: string,
   editor: LineEditor,
   columns: number,
 ): CursorPosition {
-  const { rows, endX } = wrapGraphemes(
-    [...graphemes(`${prompt} `), ...editor.chars.slice(0, editor.cursor)],
-    columns,
-  );
-  const y = rows.length - 1;
-  return endX >= columns ? { x: 0, y: y + 1 } : { x: endX, y };
+  return wrapEditor(prompt, editor.chars, editor.cursor, columns).cursor;
 }
 
 /** Inserts `text` at the cursor with `\r\n` and `\r` turned into `\n`. */
@@ -118,24 +112,20 @@ function recalled(recall: Recall, place: "start" | "end"): LineEditor {
   return { chars, cursor: place === "start" ? 0 : chars.length, history: recall.history };
 }
 
-/** The rows of the prompt, one space and the line, plus the row the edit point is on. */
-function visualRows(editor: LineEditor, geometry: Geometry) {
-  const { rows } = wrapGraphemes(
-    [...graphemes(`${geometry.prompt} `), ...editor.chars],
-    geometry.width,
-  );
-  const { x, y } = cursorPosition(geometry.prompt, editor, geometry.width);
-  return { rows: rows.length < y + 1 ? [...rows, []] : rows, x, y };
-}
+/** The rows as drawn, including the row the edit point is on. */
+const visualRows = (editor: LineEditor, geometry: Geometry) =>
+  wrapEditor(geometry.prompt, editor.chars, editor.cursor, geometry.width);
 
 /** Moves the edit point one visual row up or down, keeping its screen column where it can. */
 function moveRow(editor: LineEditor, geometry: Geometry, step: -1 | 1): LineEditor {
-  const { rows, x, y } = visualRows(editor, geometry);
+  const { rows, starts, indent, cursor } = visualRows(editor, geometry);
+  const { x, y } = cursor;
   const target = y + step;
   const row = rows[target] ?? [];
-  const start = rows.slice(0, target).reduce((sum, earlier) => sum + earlier.length, 0);
+  const start = starts[target] ?? 0;
   let offset = 0;
-  let column = 0;
+  // Rows after the first begin under the text, `indent` columns in.
+  let column = target === 0 ? 0 : indent;
   while (offset < row.length && column + Bun.stringWidth(row[offset] ?? "") <= x) {
     column += Bun.stringWidth(row[offset] ?? "");
     offset += 1;
@@ -146,7 +136,7 @@ function moveRow(editor: LineEditor, geometry: Geometry, step: -1 | 1): LineEdit
 }
 
 function arrowUp(editor: LineEditor, geometry: Geometry): LineEditor {
-  if (visualRows(editor, geometry).y > 0) return moveRow(editor, geometry, -1);
+  if (visualRows(editor, geometry).cursor.y > 0) return moveRow(editor, geometry, -1);
   const mayRecall = editor.chars.length === 0 || isBrowsing(editor.history) || editor.cursor === 0;
   if (!mayRecall) return moveTo(editor, 0);
   const recall = older(editor.history, textOf(editor));
@@ -154,8 +144,8 @@ function arrowUp(editor: LineEditor, geometry: Geometry): LineEditor {
 }
 
 function arrowDown(editor: LineEditor, geometry: Geometry): LineEditor {
-  const { rows, y } = visualRows(editor, geometry);
-  if (y < rows.length - 1) return moveRow(editor, geometry, 1);
+  const { rows, cursor } = visualRows(editor, geometry);
+  if (cursor.y < rows.length - 1) return moveRow(editor, geometry, 1);
   const recall = newer(editor.history);
   return recall === undefined ? moveTo(editor, editor.chars.length) : recalled(recall, "end");
 }

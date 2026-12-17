@@ -56,22 +56,22 @@ describe("working status", () => {
 });
 
 describe("editor height", () => {
-  test("wrapped input grows to 5 rows, then scrolls with ↑ N more and ↓ N more", async () => {
+  test("wrapped input grows to 12 - 6 rows, then scrolls with ↑ N more and ↓ N more", async () => {
     const tui = launch();
     await ready(tui);
     tui.press("가".repeat(40));
-    // "> " and 40 syllables of two columns each wrap into 39-column rows: 3 rows.
+    // "> " and 18 syllables fill the first 39-column row, and 18 fit after each row's indent.
     await tui.waitFor(() => tui.live().input.length === 3, "a three-row editor");
     expect(tui.live().top).toBe(rule(40));
     tui.press("가".repeat(100));
     await tui.waitFor(() => tui.live().top.includes("↑"), "the hidden rows above");
-    expect(tui.live().input).toHaveLength(5);
-    expect(tui.live().top).toMatch(/^─── ↑ 3 more ─+$/);
+    expect(tui.live().input).toHaveLength(6);
+    expect(tui.live().top).toMatch(/^─── ↑ 2 more ─+$/);
     expect(tui.live().bottom).toBe(rule(40));
     tui.press(KEYS.home);
     await tui.waitFor(() => tui.live().bottom.includes("↓"), "the hidden rows below");
     expect(tui.live().top).toBe(rule(40));
-    expect(tui.live().bottom).toMatch(/^─── ↓ 3 more ─+$/);
+    expect(tui.live().bottom).toMatch(/^─── ↓ 2 more ─+$/);
     expect(tui.live().input[0]).toStartWith(">");
   });
 });

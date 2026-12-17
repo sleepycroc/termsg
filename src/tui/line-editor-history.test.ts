@@ -177,12 +177,26 @@ describe("input history on wrapped lines", () => {
 
   test("up on the second line moves to the first line instead of recalling", () => {
     const editor = insert(submitAll("old"), "abc\nde");
-    // The prompt takes two columns of the first row, so column 2 is before "a".
+    // "de" starts under "a", so the cursor after it is at column 4, before "c" on the first row.
     const moved = up(editor);
-    expect(moved.cursor).toBe(0);
+    expect(moved.cursor).toBe(2);
     expect(textOf(moved)).toBe("abc\nde");
     expect(moved.history.index).toBe(-1);
     expect(down(moved).cursor).toBe(6);
+  });
+
+  test("on indented rows, up and down keep the screen column and stay in the text", () => {
+    const chat = { prompt: "[카톡 → 엄마] >", width: 79 };
+    const editor = insert(submitAll("old"), "abcdef\nwxyz");
+    // The second row starts at column 16, under "a"; its end, after "z", is column 20.
+    const raised = up(editor, chat);
+    expect(raised.cursor).toBe(4);
+    expect(raised.history.index).toBe(-1);
+    expect(down(moveTo(editor, 2), chat).cursor).toBe(9);
+    const start = up(moveTo(editor, 3), chat);
+    expect(start.cursor).toBe(0);
+    expect(textOf(start)).toBe("abcdef\nwxyz");
+    expect(start.history.index).toBe(-1);
   });
 
   test("up from below a longer line lands at the end of the shorter line above, before its break", () => {

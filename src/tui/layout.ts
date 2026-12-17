@@ -1,8 +1,5 @@
 import type { CursorPosition, LineEditor } from "./line-editor.ts";
-import { cursorPosition } from "./line-editor.ts";
-import { fit, graphemes, wrapGraphemes } from "./wrap.ts";
-
-export const MAX_INPUT_ROWS = 5;
+import { fit, graphemes, wrapEditor } from "./wrap.ts";
 
 export interface TerminalSize {
   readonly columns: number;
@@ -15,7 +12,10 @@ export interface TerminalSize {
  */
 export const lineWidth = (columns: number): number => Math.max(columns - 1, 1);
 
-/** One row of the editor: the part of the prompt on it, then the typed text (no line break). */
+/**
+ * One row of the editor: the part of the prompt on it, then the typed text (no line break),
+ * which on rows after the first starts with the hanging indent's spaces.
+ */
 export interface InputRow {
   readonly prompt: string;
   readonly text: string;
@@ -30,34 +30,31 @@ export interface InputLayout {
 }
 
 /**
- * The prompt, one space and the line wrapped into `width`, showing at most `maxRows` rows:
- * the last ones, or the ones holding the edit point when it is further up.
+ * The editor as `wrapEditor` lays it out, showing at most `maxRows` rows: the last ones, or the
+ * ones holding the edit point when it is further up.
  */
 export function inputLayout(
   prompt: string,
   editor: LineEditor,
   width: number,
-  maxRows = MAX_INPUT_ROWS,
+  maxRows: number,
 ): InputLayout {
   const promptLength = graphemes(prompt).length;
-  const { rows } = wrapGraphemes([...graphemes(`${prompt} `), ...editor.chars], width);
-  const cursor = cursorPosition(prompt, editor, width);
-  const total = Math.max(rows.length, cursor.y + 1);
+  const { rows, starts, indent, cursor } = wrapEditor(prompt, editor.chars, editor.cursor, width);
+  const total = rows.length;
   const shown = Math.min(total, maxRows);
   const first = Math.min(total - shown, cursor.y);
-  const starts = rows.map((_, index) =>
-    rows.slice(0, index).reduce((sum, row) => sum + row.length, 0),
-  );
   const shownRows = Array.from({ length: shown }, (_, offset): InputRow => {
     const index = first + offset;
     const row = rows[index] ?? [];
     const promptChars = Math.max(0, Math.min(row.length, promptLength - (starts[index] ?? 0)));
+    const text = row
+      .slice(promptChars)
+      .filter((char) => char !== "\n")
+      .join("");
     return {
       prompt: row.slice(0, promptChars).join(""),
-      text: row
-        .slice(promptChars)
-        .filter((char) => char !== "\n")
-        .join(""),
+      text: index === 0 ? text : " ".repeat(indent) + text,
     };
   });
   return {

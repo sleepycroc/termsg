@@ -36,7 +36,8 @@ The prompt label in the editor says where a plain line goes (`>` at home, `[카�
 `[카톡 → 엄마] >` in a chat). Messages from other people in the open chat are printed as they arrive;
 messages in other chats print a one-line notification such as `[슬랙 #dev] 김팀장: 리뷰 부탁해요`.
 While something loads or sends, the editor's top border shows `─── ⠋ 불러오는 중…`. A long or multi-line input grows
-the editor up to five rows and then scrolls inside it. ↑/↓ move between the rows of the editor and, from its
+the editor until it fills the terminal less one row, and then it scrolls inside; rows after the first start
+under the text, after the prompt. ↑/↓ move between the rows of the editor and, from its
 first or last row, recall the inputs you submitted earlier. The footer shows
 where you are, the connected services, the unread total and the version. When the terminal changes width,
 termsg clears it and prints the whole transcript again at the new width. When you quit, the transcript stays
