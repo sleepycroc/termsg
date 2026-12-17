@@ -11,7 +11,7 @@ import { Live, maxInputRows, ROWS_ABOVE_INPUT } from "./Live.tsx";
 import { afterEdit, closedPicker, listRows, openList, pickKey, type Picker } from "./picker.ts";
 import { useRun } from "./run-context.ts";
 import type { Busy, Session } from "./session.ts";
-import { stubContext, suggestions } from "./suggest.ts";
+import { stubContext, suggestions, type SuggestContext } from "./suggest.ts";
 
 const SPINNER = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 const SPINNER_MS = 80;
@@ -65,7 +65,14 @@ export function App({ session, info }: { readonly session: Session; readonly inf
   const { setCursorPosition } = useCursor();
   const latest = useRef(emptyComposer);
   const [{ editor, picker }, setComposer] = useState(emptyComposer);
-  const context = useMemo(() => stubContext(info.services), [info.services]);
+  const context = useMemo(
+    (): SuggestContext => ({
+      ...stubContext(info.services),
+      knownChats: (service) => session.knownChats(service),
+      requestChats: (service) => session.requestChats(service),
+    }),
+    [info.services, session],
+  );
   const status = busyText(snapshot.busy);
   const spinner = useSpinner(status !== undefined);
 
