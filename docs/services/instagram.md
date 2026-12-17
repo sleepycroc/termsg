@@ -16,8 +16,39 @@ It never asks for or stores your password: you type it into Instagram's own page
 ## Risk
 
 This is unofficial. Instagram may ask you to log in again, show a security challenge, or restrict the account.
-termsg polls slowly (inbox every 30 s plus jitter, the open chat every 10 s, doubling the delay after a `429`),
-and it never resends a message by itself.
+termsg receives new messages over Instagram's web realtime socket (see [Real-time messages](#real-time-messages)) and
+polls only while that socket is down: slowly (inbox every 30 s plus jitter, the open chat every 10 s, doubling the
+delay after a `429`). It never resends a message by itself.
+
+## Real-time messages
+
+While a chat list or chat is open, termsg keeps one connection to the socket that Instagram's own web inbox uses
+(`wss://gateway.instagram.com/ws/lightspeed`). This follows what the open-source bridge
+[mautrix-meta](https://github.com/mautrix/meta) does; the protocol is undocumented by Meta.
+
+1. termsg loads `https://www.instagram.com/direct/inbox/` once with your cookies and user agent and reads the app id,
+   the sync parameters and the LightSpeed version that page carries.
+2. It opens the socket with the same cookies and asks for updates of your inbox (database 1).
+3. Every new message Instagram pushes is matched to a chat by the thread's `thread_v2_id` and to a sender by
+   `interop_messaging_user_fbid`, then shown at once. A message in a chat termsg has not loaded yet makes termsg
+   read the inbox once to find that chat.
+4. termsg pings the socket every 10 s and treats 30 s without an answer as a dropped connection.
+
+When the connection drops, termsg reconnects after 1 s, then after 2 s. After three failures in a row it falls back to
+polling as above and tries the socket again every 5 minutes; once the socket works again, polling stops.
+A message seen both ways is shown once.
+
+When Instagram ends the session (a deauth frame, close code `4003`, or the inbox page sending termsg to the login),
+termsg stops receiving and shows `인스타가 다시 로그인하래요. /연결 인스타 를 다시 해 주세요`.
+Reconnect with `/연결 인스타`. Bun does not tell termsg the HTTP status of a refused upgrade, so an upgrade refused with
+`401` counts as a drop at first; the inbox page termsg loads before the next attempt then shows whether the session
+ended.
+
+The socket gets the web cookies and the user agent stored with them. After `직접 입력`, that user agent is the mobile
+app's, which the web inbox may refuse; then termsg simply keeps polling.
+
+termsg's tests run against a local fake of this socket written from the bridge's source. They prove that termsg
+follows that reading of the protocol, not that Instagram behaves the same; your first real session is the real test.
 
 ## Log in with a browser
 
@@ -126,5 +157,8 @@ Run these once with your own account and report anything that fails, with the er
    Report any item shown as `[지원하지 않는 메시지]` and what it really was.
 4. Send a short text to a test account or a friend who expects it. Expect it to appear once in the Instagram app.
    If termsg reports the send as uncertain because the answer had no `payload.item_id`, report that and check the app before sending again.
-5. Have someone message you while the chat is open. Expect it within about 10 seconds; in another chat, within about 40 seconds.
+5. Have someone message you while the chat is open. Expect it within a second or two, in that chat and in any other.
+   If it takes about 10 seconds (or about 40 in another chat), the realtime socket is not working and termsg is
+   polling: report it, with any error line termsg showed.
+   Also report whether `인스타가 다시 로그인하래요` ever appears while the session still works in the browser.
 6. Leave termsg running for an hour. Report any `rate_limited` errors, a `checkpoint_required` / `login_required` that appears later, or warnings from Instagram in the app.
