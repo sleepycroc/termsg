@@ -187,11 +187,16 @@ export async function connect(def: ServiceDefinition, env: AccountsEnv): Promise
   }
   const existed = await isDirectory(stateDirOf(env.configDir, def.id));
   const stateDir = await ensureStateDir(env.configDir, def.id);
+  const signal = env.signal ?? new AbortController().signal;
+  // A verify still running after a cancel must not print into the flow it left.
+  const log = (line: string) => {
+    if (!signal.aborted) env.err(line);
+  };
   let saved = false;
   try {
     let account: string;
     try {
-      const verified = def.verify({ credentials, stateDir, log: (line) => env.err(line) });
+      const verified = def.verify({ credentials, stateDir, log, signal });
       ({ account } = await untilAborted(verified, env.signal));
     } catch (error) {
       if (error instanceof AdapterError) {

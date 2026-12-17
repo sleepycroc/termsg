@@ -39,6 +39,11 @@ export interface AdapterContext {
   log(message: string): void;
 }
 
+export interface VerifyContext extends AdapterContext {
+  /** Aborts when the owner cancels the connect; a verify should stop and write nothing more. */
+  readonly signal?: AbortSignal;
+}
+
 export interface VerifiedAccount {
   readonly account: string;
 }
@@ -51,5 +56,5 @@ export interface ServiceDefinition {
   notice?(credentials: Credentials): string | undefined;
   create(ctx: AdapterContext): Adapter;
   /** Rejects with an `AdapterError` when the credentials do not work. */
-  verify(ctx: AdapterContext): Promise<VerifiedAccount>;
+  verify(ctx: VerifyContext): Promise<VerifiedAccount>;
 }

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdir, readFile, stat } from "node:fs/promises";
+import type { VerifyContext } from "../core/adapter.ts";
 import { runCli } from "../main.ts";
 import { CLI_TEXTS, connect } from "./accounts.ts";
 import { configPath, readConfig, stateDirOf } from "./file.ts";
@@ -129,21 +130,26 @@ describe("connect driven by another front end", () => {
 
   test("an abort while verifying saves nothing and removes the state dir it created", async () => {
     const controller = new AbortController();
-    const verifying = Promise.withResolvers<void>();
+    const verifying = Promise.withResolvers<VerifyContext>();
     const base = fakeService("slack");
     const hanging = {
       ...base,
-      verify: () => {
-        verifying.resolve();
+      verify: (ctx: VerifyContext) => {
+        verifying.resolve(ctx);
         return new Promise<{ account: string }>(() => {});
       },
     };
     const h = await setup(["team-a", GOOD_TOKEN, ""], [hanging]);
     const attempt = connect(hanging, { ...h.deps, signal: controller.signal });
-    await verifying.promise;
+    const ctx = await verifying.promise;
     expect(await exists(stateDirOf(h.configDir, "slack"))).toBe(true);
+    ctx.log("still verifying");
     controller.abort();
     expect(await rejectionOf(attempt)).toMatchObject({ name: "AbortError" });
+    // The verify sees the cancel, and its late lines go nowhere.
+    expect(ctx.signal?.aborted).toBe(true);
+    ctx.log("verified anyway");
+    expect(h.err).toEqual(["still verifying"]);
     expect(h.store.entries().size).toBe(0);
     expect((await readConfig(h.configDir)).services.size).toBe(0);
     expect(await exists(stateDirOf(h.configDir, "slack"))).toBe(false);
