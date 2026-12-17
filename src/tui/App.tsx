@@ -1,5 +1,5 @@
 import { Box, Static, useCursor, useInput, usePaste, useWindowSize } from "ink";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import pkg from "../../package.json" with { type: "json" };
 import { assertNever, type ServiceId } from "../core/types.ts";
 import { Entry } from "./Entry.tsx";
@@ -8,8 +8,10 @@ import { footerLines, inputLayout, lineWidth } from "./layout.ts";
 import { applyKey, emptyEditor, insert, type LineEditor } from "./line-editor.ts";
 import { locationText, tag } from "./lines.ts";
 import { Live, maxInputRows, ROWS_ABOVE_INPUT } from "./Live.tsx";
+import { afterEdit, closedPicker, listRows, openList, pickKey, type Picker } from "./picker.ts";
 import { useRun } from "./run-context.ts";
 import type { Busy, Session } from "./session.ts";
+import { stubContext, suggestions } from "./suggest.ts";
 
 const SPINNER = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 const SPINNER_MS = 80;
@@ -43,6 +45,14 @@ export interface AppInfo {
   readonly demo: boolean;
 }
 
+/** The editor and the suggestion list under it change together, key by key. */
+interface Composer {
+  readonly editor: LineEditor;
+  readonly picker: Picker;
+}
+
+const emptyComposer: Composer = { editor: emptyEditor, picker: closedPicker };
+
 export function App({ session, info }: { readonly session: Session; readonly info: AppInfo }) {
   const snapshot = useSyncExternalStore(
     (listener) => session.subscribe(listener),
@@ -53,8 +63,9 @@ export function App({ session, info }: { readonly session: Session; readonly inf
   const { columns } = size;
   const fullscreen = mode === "fullscreen";
   const { setCursorPosition } = useCursor();
-  const latest = useRef(emptyEditor);
-  const [editor, setEditor] = useState(emptyEditor);
+  const latest = useRef(emptyComposer);
+  const [{ editor, picker }, setComposer] = useState(emptyComposer);
+  const context = useMemo(() => stubContext(info.services), [info.services]);
   const status = busyText(snapshot.busy);
   const spinner = useSpinner(status !== undefined);
 
@@ -62,26 +73,39 @@ export function App({ session, info }: { readonly session: Session; readonly inf
     if (snapshot.quit) close();
   }, [snapshot.quit, close]);
 
-  const update = (next: LineEditor) => {
+  const update = (next: Composer) => {
     latest.current = next;
-    setEditor(next);
+    setComposer(next);
   };
 
   const width = lineWidth(columns);
-  const input = inputLayout(snapshot.prompt, editor, width, maxInputRows(size));
-  const height = fullscreen ? viewportHeight(size, input.rows.length) : 0;
+  // The list takes the rows the editor's text does not need, and gives them up first.
+  const budget = maxInputRows(size);
+  const textRows = inputLayout(snapshot.prompt, editor, width, budget).rows.length;
+  const list = listRows(openList(editor, picker, suggestions, context), budget - textRows);
+  const input = inputLayout(snapshot.prompt, editor, width, maxInputRows(size, list.length));
+  const height = fullscreen ? viewportHeight(size, input.rows.length + list.length) : 0;
   const viewport = useViewport(snapshot.entries, width, height, fullscreen);
 
   useInput((typed, key) => {
     if (viewport.page(key)) return;
+    const current = latest.current;
+    const open = openList(current.editor, current.picker, suggestions, context);
+    const picked =
+      open === undefined ? undefined : pickKey(current.editor, current.picker, open, key);
     // The same wrap the editor is drawn with, so ↑/↓ move by the rows on screen.
-    const action = applyKey(latest.current, typed, key, { prompt: snapshot.prompt, width });
+    const action =
+      picked?.action ?? applyKey(current.editor, typed, key, { prompt: snapshot.prompt, width });
+    const nextPicker = picked?.picker ?? current.picker;
     switch (action.kind) {
       case "edit":
-        update(action.editor);
+        update({
+          editor: action.editor,
+          picker: afterEdit(nextPicker, current.editor, action.editor),
+        });
         return;
       case "submit":
-        update(action.editor);
+        update({ editor: action.editor, picker: closedPicker });
         session.submit(action.text);
         viewport.toNewest();
         return;
@@ -95,7 +119,11 @@ export function App({ session, info }: { readonly session: Session; readonly inf
     }
   });
   // A bracketed paste goes into the editor, line breaks included; only Enter sends it.
-  usePaste((text) => update(insert(latest.current, text)));
+  usePaste((text) => {
+    const current = latest.current;
+    const next = insert(current.editor, text);
+    update({ editor: next, picker: afterEdit(current.picker, current.editor, next) });
+  });
 
   if (fullscreen && tooSmall(size)) {
     setCursorPosition(undefined);
@@ -120,6 +148,7 @@ export function App({ session, info }: { readonly session: Session; readonly inf
       status={status === undefined ? undefined : `${spinner} ${status}`}
       footer={footer}
       unseen={viewport.unseen}
+      list={list}
     />
   );
 
