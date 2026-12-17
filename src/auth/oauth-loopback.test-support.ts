@@ -1,4 +1,4 @@
-import type { LoopbackOptions } from "./oauth-loopback.ts";
+import type { Listen, LoopbackOptions } from "./oauth-loopback.ts";
 
 export const CODE = "auth-code-789";
 
@@ -23,6 +23,50 @@ export async function stopTracked(): Promise<void> {
 export function portOf(server: { readonly port: number | undefined }): number {
   if (server.port === undefined) throw new Error("the test server has no port");
   return server.port;
+}
+
+export const serveOn = (hostname: string, port: number) =>
+  track(Bun.serve({ hostname, port, fetch: () => new Response() }));
+
+/** Throws, failing the test, unless `port` binds on both 127.0.0.1 and ::1 again. */
+export async function bindBoth(port: number): Promise<void> {
+  const held = [serveOn("127.0.0.1", port), serveOn("::1", port)];
+  await Promise.all(held.map((server) => server.stop(true)));
+  if (held.some((server) => server.port !== port)) throw new Error(`${port} did not bind twice`);
+}
+
+export const redirectPort = (url: string) =>
+  Number(new URL(new URL(url).searchParams.get("redirect_uri") ?? "").port);
+
+export const localhost = (port: number) => ({
+  host: "localhost" as const,
+  port,
+  path: "/callback",
+});
+
+/** What Bun 1.4 throws for a busy port and for an address it lacks alike (evidence/pr-58). */
+const bunListenError = (port: number) =>
+  Object.assign(new Error(`Failed to start server. Is port ${port} in use?`), {
+    code: "EADDRINUSE",
+    errno: 0,
+    syscall: "listen",
+  });
+
+/** `Bun.serve` except where `fails` says to throw; records every bind and which stay open. */
+export function injectedListen(fails: (hostname: string, port: number) => boolean) {
+  const calls: [string, number][] = [];
+  const open = new Set<unknown>();
+  const listen: Listen = (hostname, port, fetch) => {
+    calls.push([hostname, port]);
+    if (fails(hostname, port)) throw bunListenError(port);
+    const server = track(Bun.serve({ hostname, port, fetch }));
+    open.add(server);
+    return {
+      port: server.port,
+      stop: (force) => (open.delete(server), server.stop(force)),
+    };
+  };
+  return { listen, calls, open };
 }
 
 /** An authorization server on 127.0.0.1 that redirects back at once and issues a token. */

@@ -1,54 +1,21 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { rejectionOf } from "../config/fixtures.test-support.ts";
-import { oauthLoopback, SUCCESS_TEXT, type Listen } from "./oauth-loopback.ts";
+import { oauthLoopback, SUCCESS_TEXT } from "./oauth-loopback.ts";
 import {
+  bindBoth,
   CODE,
   freePort,
+  injectedListen,
+  localhost,
   mockAuth,
   options,
   portOf,
+  redirectPort,
+  serveOn,
   stopTracked,
-  track,
 } from "./oauth-loopback.test-support.ts";
 
 afterEach(stopTracked);
-
-const serveOn = (hostname: string, port: number) =>
-  track(Bun.serve({ hostname, port, fetch: () => new Response() }));
-
-async function bindBoth(port: number): Promise<void> {
-  const held = [serveOn("127.0.0.1", port), serveOn("::1", port)];
-  expect(held.map(portOf)).toEqual([port, port]);
-  await Promise.all(held.map((server) => server.stop(true)));
-}
-
-const redirectPort = (url: string) =>
-  Number(new URL(new URL(url).searchParams.get("redirect_uri") ?? "").port);
-
-/** What Bun 1.4 throws for a busy port and for an address it lacks alike (evidence/pr-58). */
-const bunListenError = (port: number) =>
-  Object.assign(new Error(`Failed to start server. Is port ${port} in use?`), {
-    code: "EADDRINUSE",
-    errno: 0,
-    syscall: "listen",
-  });
-
-/** `Bun.serve` except where `fails` says to throw; records every bind and which stay open. */
-function injectedListen(fails: (hostname: string, port: number) => boolean) {
-  const calls: [string, number][] = [];
-  const open = new Set<unknown>();
-  const listen: Listen = (hostname, port, fetch) => {
-    calls.push([hostname, port]);
-    if (fails(hostname, port)) throw bunListenError(port);
-    const server = track(Bun.serve({ hostname, port, fetch }));
-    open.add(server);
-    return {
-      port: server.port,
-      stop: (force) => (open.delete(server), server.stop(force)),
-    };
-  };
-  return { listen, calls, open };
-}
 
 /**
  * A browser that resolved `localhost` to `address`: it follows the redirect there, then repeats the
@@ -71,8 +38,6 @@ function browserVia(address: string, other?: string) {
   };
   return { openUrl, statuses, pages, repeated: repeated.promise };
 }
-
-const localhost = (port: number) => ({ host: "localhost" as const, port, path: "/callback" });
 
 describe("oauthLoopback on localhost", () => {
   test.each(["127.0.0.1", "::1"])(

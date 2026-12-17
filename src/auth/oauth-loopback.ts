@@ -100,11 +100,13 @@ async function hasIpv6(listen: Listen): Promise<boolean> {
 
 /**
  * The same port on 127.0.0.1 and ::1, so a program holding just one of them cannot receive the
- * redirect a browser resolving `localhost` sends there. Port 0 retries with a fresh port.
+ * redirect a browser resolving `localhost` sends there. Port 0 retries with a fresh port, unless
+ * `signal` aborted while the last attempt's server stopped.
  */
-async function listenBoth(listen: Listen, port: number, handle: Handle) {
+async function listenBoth(listen: Listen, port: number, handle: Handle, signal: AbortSignal) {
   let cause: unknown;
   for (let attempt = 0; attempt < (port === 0 ? PORT_ATTEMPTS : 1); attempt += 1) {
+    signal.throwIfAborted();
     const ipv4 = listenIpv4(listen, port, handle);
     try {
       return [ipv4, listen("::1", ipv4.port ?? port, handle)];
@@ -117,16 +119,23 @@ async function listenBoth(listen: Listen, port: number, handle: Handle) {
   throw new AdapterError("unavailable", "로그인용 포트를 열지 못했어요", { cause });
 }
 
-/** Every server the redirect may reach, all on one port and sharing `handle`. */
+/**
+ * Every server the redirect may reach, all on one port and sharing `handle`. An abort seen before a
+ * bind rejects with the signal's reason; one after the last bind is for the caller to check.
+ */
 async function listenAll(
   options: LoopbackOptions,
   handle: Handle,
 ): Promise<readonly LoopbackServer[]> {
+  const { signal } = options;
   const listen = options.listen ?? bunListen;
   const { host, port } = options.redirect;
-  return host === "localhost" && (await hasIpv6(listen))
-    ? await listenBoth(listen, port, handle)
-    : [listenIpv4(listen, port, handle)];
+  signal.throwIfAborted();
+  if (host === "localhost" && (await hasIpv6(listen))) {
+    return await listenBoth(listen, port, handle, signal);
+  }
+  signal.throwIfAborted();
+  return [listenIpv4(listen, port, handle)];
 }
 
 /** The code from the first callback with the right `state`, or the error it reported. */
@@ -183,7 +192,8 @@ async function exchange(
  * Opens the authorize URL, waits for the callback, and returns the token endpoint's JSON for the
  * service to interpret. The servers answer only the exact callback path on the requested loopback
  * host (both 127.0.0.1 and ::1 for `localhost`), stop together after the first callback with the
- * right `state`, and are always closed before this settles, so the port is free again. Rejects with an `AdapterError`, or the signal's reason.
+ * right `state`, and are always closed before this settles, so the port is free again. Rejects
+ * with an `AdapterError`, or the signal's reason.
  */
 export async function oauthLoopback(
   options: LoopbackOptions,
@@ -209,6 +219,10 @@ export async function oauthLoopback(
     return page(SUCCESS_TEXT, 200);
   });
   const stopAll = (force: boolean) => Promise.all(servers.map((server) => server.stop(force)));
+  if (signal.aborted) {
+    await stopAll(true);
+    throw signal.reason;
+  }
   const port = servers[0]?.port;
   if (port === undefined) {
     await stopAll(true);
