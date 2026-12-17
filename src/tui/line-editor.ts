@@ -9,7 +9,8 @@ import {
   type History,
   type Recall,
 } from "./history.ts";
-import { graphemes, LINE_BREAK, wrapEditor } from "./wrap.ts";
+import { LINE_BREAK } from "../core/text.ts";
+import { graphemes, wrapEditor } from "./wrap.ts";
 
 /** The input: text as grapheme clusters, so one Korean syllable is one cursor step. */
 export interface LineEditor {

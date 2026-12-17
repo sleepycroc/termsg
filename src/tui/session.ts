@@ -1,13 +1,21 @@
 import type { LoadedServices } from "../config/load.ts";
 import { runEffect, type AdapterMap } from "../core/effects.ts";
 import { AdapterError } from "../core/errors.ts";
+import { isPageCount } from "../core/input.ts";
 import { promptLabel } from "../core/labels.ts";
-import type { Effect, NavigatorInput, Output, Step, View } from "../core/navigation.ts";
+import {
+  DEFAULT_PAGE_SIZE,
+  type Effect,
+  type NavigatorInput,
+  type Step,
+  type View,
+} from "../core/navigation.ts";
 import { reduce, start } from "../core/navigator.ts";
 import { applyMarks } from "../core/read-marks.ts";
+import { sameText } from "../core/text.ts";
 import { goHome } from "../core/transitions.ts";
 import type { ServiceId } from "../core/types.ts";
-import { DEMO_ACCOUNT, NO_SERVICES } from "./account-texts.ts";
+import { BAD_PAGE_SIZE, DEMO_ACCOUNT, NO_SERVICES } from "./account-texts.ts";
 import { createAccounts, type AccountsSetup, type FlowView } from "./accounts-flow.ts";
 import { createKnownChats } from "./known-chats.ts";
 import { liveAdapters } from "./live-adapters.ts";
@@ -23,11 +31,6 @@ import {
   type TranscriptEntry,
   type Unread,
 } from "./transcript.ts";
-import { LINE_BREAK } from "./wrap.ts";
-
-/** Services report line breaks their own way; an echo matches whatever its breaks are. */
-const sameText = (a: string, b: string): boolean =>
-  a.replace(LINE_BREAK, "\n") === b.replace(LINE_BREAK, "\n");
 
 /** What the session is waiting for; a running flow outranks a send, and a send a load. */
 export type Busy = "verifying" | "disconnecting" | "sending" | "loading" | "idle";
@@ -63,6 +66,11 @@ export interface Session {
 
 export type SessionServices = AccountsSetup;
 
+export interface SessionOptions {
+  /** The config's `chatPageSize` as written; absent means the default. */
+  readonly chatPageSize?: unknown;
+}
+
 /** Demo adapters, every one connected to the demo account; connecting is refused. */
 export function demoServices(adapters: AdapterMap): SessionServices {
   const accounts = new Map([...adapters.keys()].map((service) => [service, DEMO_ACCOUNT]));
@@ -81,9 +89,12 @@ const belongsTo = (view: View, service: ServiceId): boolean =>
  * submitted line and every step's output is appended to the transcript; one adapter failing
  * only appends its error.
  */
-export function createSession(services: SessionServices): Session {
+export function createSession(services: SessionServices, options: SessionOptions = {}): Session {
+  const { chatPageSize } = options;
+  const badPageSize = chatPageSize !== undefined && !isPageCount(chatPageSize);
+  const pageSize = isPageCount(chatPageSize) ? chatPageSize : DEFAULT_PAGE_SIZE;
   const listeners = new Set<() => void>();
-  let state = start().state;
+  let state = start({ pageSize }).state;
   let unread: Unread = new Map();
   const pending = { sends: 0, loads: 0 };
   /** Sends not yet settled; the service may report one back as an incoming message first. */
@@ -170,18 +181,18 @@ export function createSession(services: SessionServices): Session {
     );
   };
 
-  const apply = (next: Step, shown: readonly Output[] = next.output) => {
+  const apply = (next: Step) => {
     state = next.state;
     unread = next.output.reduce(trackUnread, unread);
     for (const effect of next.effects) track(effect, 1);
-    publish(stepBody(shown), next.quit || snapshot.quit);
+    publish(stepBody(next.output), next.quit || snapshot.quit);
     for (const effect of next.effects) run(effect);
     if (next.account !== undefined) accounts.open(next.account);
   };
 
-  /** Claims the pending send an incoming message of the owner echoes, if any. */
-  const echoOf = (input: NavigatorInput): boolean => {
-    if (input.kind !== "incoming" || input.event.type !== "message") return false;
+  /** Claims the pending send an incoming message of the owner echoes, and flags it as that echo. */
+  const echoOf = (input: NavigatorInput): NavigatorInput => {
+    if (input.kind !== "incoming" || input.event.type !== "message") return input;
     const { message } = input.event;
     const echoed = [...sending].find(
       (send) =>
@@ -190,9 +201,9 @@ export function createSession(services: SessionServices): Session {
         send.chatId === message.chatId &&
         sameText(send.text, message.text),
     );
-    if (echoed === undefined) return false;
+    if (echoed === undefined) return input;
     sending.delete(echoed);
-    return true;
+    return { ...input, ownEcho: true };
   };
 
   const known = createKnownChats(
@@ -205,16 +216,14 @@ export function createSession(services: SessionServices): Session {
 
   const dispatch = (input: NavigatorInput) => {
     known.observe(input);
-    const next = reduce(state, input);
-    // The user block of the submitted line already shows what was sent, so its echo is dropped.
-    const echo = input.kind === "sent" || echoOf(input);
-    apply(next, echo ? next.output.filter((output) => output.kind !== "message") : undefined);
+    apply(reduce(state, echoOf(input)));
   };
 
   if (services.config !== undefined && services.loaded.adapters.size === 0) {
     publish({ kind: "output", lines: [{ tone: "dim", text: NO_SERVICES }] });
   }
-  apply(start());
+  if (badPageSize) publish({ kind: "output", lines: [{ tone: "dim", text: BAD_PAGE_SIZE }] });
+  apply(start({ pageSize }));
   adapters.listen();
 
   return {

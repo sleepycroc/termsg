@@ -12,6 +12,7 @@ export function problemNotice(problem: InputProblem): Notice {
     case "missingQuery":
     case "missingService":
     case "multilineCommand":
+    case "badCount":
       return { code: problem.kind };
     default:
       return assertNever(problem);

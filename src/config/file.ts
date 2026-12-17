@@ -12,6 +12,8 @@ export interface Config {
   readonly services: ReadonlyMap<ServiceId, ServiceEntry>;
   /** `tuiMode` as written; an invalid value is kept so that saving the config leaves it alone. */
   readonly tuiMode?: unknown;
+  /** `chatPageSize` as written, kept the same way as `tuiMode`. */
+  readonly chatPageSize?: unknown;
 }
 
 export class ConfigError extends Error {
@@ -80,7 +82,11 @@ export function parseConfig(text: string): Config {
     if (!isServiceId(service)) throw new ConfigError(`unknown service in config: ${service}`);
     services.set(service, parseEntry(service, entry));
   }
-  return "tuiMode" in raw ? { services, tuiMode: raw["tuiMode"] } : { services };
+  return {
+    services,
+    ...("tuiMode" in raw ? { tuiMode: raw["tuiMode"] } : {}),
+    ...("chatPageSize" in raw ? { chatPageSize: raw["chatPageSize"] } : {}),
+  };
 }
 
 /** An absent file is an empty config. */
@@ -111,6 +117,7 @@ export async function writeConfig(configDir: string, config: Config): Promise<vo
   const body = {
     services: Object.fromEntries(config.services),
     ...(config.tuiMode === undefined ? {} : { tuiMode: config.tuiMode }),
+    ...(config.chatPageSize === undefined ? {} : { chatPageSize: config.chatPageSize }),
   };
   const path = configPath(configDir);
   const temp = `${path}.${process.pid}.tmp`;

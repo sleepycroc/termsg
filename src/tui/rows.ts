@@ -1,9 +1,10 @@
 import pkg from "../../package.json" with { type: "json" };
+import { LINE_BREAK } from "../core/text.ts";
 import { assertNever } from "../core/types.ts";
 import type { Tone } from "./lines.ts";
 import { COLORS } from "./theme.ts";
 import type { TranscriptEntry } from "./transcript.ts";
-import { LINE_BREAK, wrapWords } from "./wrap.ts";
+import { wrapWords } from "./wrap.ts";
 
 export const HINTS = [
   "/ 명령",

@@ -1,8 +1,5 @@
 const segmenter = new Intl.Segmenter();
 
-/** `\r\n`, `\r` or `\n`; for `split` and `replace` only, since a global regex keeps state in `test`. */
-export const LINE_BREAK = /\r\n?|\n/g;
-
 export function graphemes(text: string): readonly string[] {
   return Array.from(segmenter.segment(text), (part) => part.segment);
 }

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { effectOf, feed, message, only, type } from "./fixtures.test-support.ts";
 import { AdapterError } from "./errors.ts";
-import { MESSAGE_PAGE_SIZE, type Step } from "./navigation.ts";
+import { DEFAULT_PAGE_SIZE, type Step } from "./navigation.ts";
 import { start } from "./navigator.ts";
 import {
   dad,
@@ -36,8 +36,36 @@ describe("home timeline", () => {
       kind: "loadMessages",
       service: "slack",
       chatId: general.id,
-      limit: MESSAGE_PAGE_SIZE,
+      limit: DEFAULT_PAGE_SIZE,
     });
+    expect(DEFAULT_PAGE_SIZE).toBe(10);
+  });
+
+  test("the start's page size opens chats and survives every screen change", () => {
+    const sized = feed(start({ pageSize: 3 }), { kind: "homeLoaded", chats: [mom], failures: [] });
+    const limitOf = (step: Step) => {
+      const effect = effectOf(step);
+      return effect?.kind === "loadMessages" ? effect.limit : undefined;
+    };
+    expect(limitOf(type(sized, "1"))).toBe(3);
+    const named = feed(type(sized, "/홈", "/카톡 엄마"), {
+      kind: "chatsLoaded",
+      service: "kakao",
+      chats: kakaoChats,
+    });
+    expect(limitOf(named)).toBe(3);
+  });
+
+  test("/이전 and /다음 outside a chat only print that they need one", () => {
+    for (const line of ["/이전", "/-2"]) {
+      const step = type(home(), line);
+      expect(step.effects).toEqual([]);
+      expect(only(step, "notice")[0]?.notice).toEqual({ code: "chatOnly" });
+    }
+  });
+
+  test("a bad count is a notice", () => {
+    expect(only(type(home(), "/이전 101"), "notice")[0]?.notice).toEqual({ code: "badCount" });
   });
 
   test("a name picks across services", () => {
@@ -146,18 +174,23 @@ describe("chat", () => {
       messages: [message("kakao", mom.id, "밥 먹었니", 300)],
     });
 
-  test("shows the loaded messages", () => {
-    expect(only(inChat(), "message").map((m) => m.message.text)).toEqual(["밥 먹었니"]);
+  test("shows the loaded messages as one block under the header", () => {
+    const [block] = only(inChat(), "block");
+    expect(block?.title).toBeUndefined();
+    expect(block?.messages.map((m) => m.text)).toEqual(["밥 먹었니"]);
   });
 
-  test("plain text sends, and the echo of the sent message prints once", () => {
+  test("plain text sends, and the sent message prints once, in its block", () => {
     const sending = type(inChat(), "응 먹었어");
     expect(sending.effects).toEqual([
       { kind: "send", service: "kakao", chatId: mom.id, text: "응 먹었어" },
     ]);
     const sent = message("kakao", mom.id, "응 먹었어", 301, true);
     const shown = feed(sending, { kind: "sent", message: sent });
-    expect(only(shown, "message")).toEqual([{ kind: "message", message: sent }]);
+    expect(only(shown, "block")[0]?.messages.map((m) => m.text)).toEqual([
+      "밥 먹었니",
+      "응 먹었어",
+    ]);
     const echoed = feed(shown, {
       kind: "incoming",
       service: "kakao",

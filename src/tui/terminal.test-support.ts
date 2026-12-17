@@ -109,6 +109,7 @@ export function liveRegion(screen: XtermMirror) {
 export interface RunOptions {
   readonly demo: boolean;
   readonly mode: TuiMode;
+  readonly chatPageSize?: unknown;
 }
 
 /**
@@ -132,7 +133,8 @@ export function runTui(
 ) {
   const terminal = fakeTerminal(size, kitty);
   const services = "loaded" in setup ? setup : servicesOf(setup, options.demo);
-  const exited = startTui(services, terminal.streams, { mode: options.mode });
+  const { mode, chatPageSize } = options;
+  const exited = startTui(services, terminal.streams, { mode, chatPageSize });
   return {
     ...terminal,
     exited,

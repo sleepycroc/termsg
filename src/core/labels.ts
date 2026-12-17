@@ -53,6 +53,18 @@ export function noticeText(notice: Notice): string {
       return "취소할 연결이 없어요.";
     case "multilineCommand":
       return "명령은 한 줄로 입력하세요";
+    case "badCount":
+      return "1부터 100 사이 숫자로 적어 주세요";
+    case "chatOnly":
+      return "대화방에서만 쓸 수 있어요";
+    case "noOlder":
+      return notice.kakao
+        ? "더 이전 대화가 없어요 (카톡은 창에 불러온 메시지까지만 볼 수 있어요)"
+        : "더 이전 대화가 없어요";
+    case "newest":
+      return "가장 최근이에요";
+    case "loadingOlder":
+      return "이전 대화를 불러오는 중이에요";
     case "noResults":
       return `'${notice.query}' 검색 결과가 없어요.`;
     case "pickByNumber":

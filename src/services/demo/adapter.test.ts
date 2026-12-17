@@ -43,13 +43,20 @@ describe("demo adapters", () => {
     const { kakao } = demo();
     const mom = await chatNamed(kakao.listChats(), "엄마");
     const all = await kakao.fetchMessages(mom.id, { limit: 50 });
-    expect(all.map((m) => m.text)).toEqual(["오늘 늦어요", "알겠어", "밥 먹었니"]);
+    expect(all).toHaveLength(25);
+    expect(all.map((m) => m.text).slice(0, 2)).toEqual(["일어났니", "네 일어났어요"]);
+    expect(all.map((m) => m.text).slice(-3)).toEqual(["오늘 늦어요", "알겠어", "밥 먹었니"]);
+    const times = all.map((m) => m.sentAt.getTime());
+    expect(times).toEqual(times.toSorted((a, b) => a - b));
     const latest = await kakao.fetchMessages(mom.id, { limit: 2 });
     expect(latest.map((m) => m.text)).toEqual(["알겠어", "밥 먹었니"]);
     const [oldestShown] = latest;
     if (oldestShown === undefined) throw new Error("expected a page");
     const older = await kakao.fetchMessages(mom.id, { limit: 2, before: oldestShown.id });
-    expect(older.map((m) => m.text)).toEqual(["오늘 늦어요"]);
+    expect(older.map((m) => m.text)).toEqual(["저녁은 집에서 먹어", "오늘 늦어요"]);
+    const first = all[0];
+    if (first === undefined) throw new Error("expected the oldest message");
+    expect(await kakao.fetchMessages(mom.id, { limit: 2, before: first.id })).toEqual([]);
   });
 
   test("send appends, stamps the clock and notifies subscribers until unsubscribed", async () => {

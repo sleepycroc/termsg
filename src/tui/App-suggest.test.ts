@@ -44,14 +44,14 @@ async function listFor(tui: Tui, keys: string, done: (rows: readonly string[]) =
   return list(tui);
 }
 
-const ALL = ["/문자", "/슬랙", "/메일", "/디코", "/카톡", "/인스타", "/검색", "/뒤로"];
+const ALL = ["/문자", "/슬랙", "/메일", "/디코", "/카톡", "/인스타", "/검색", "/이전"];
 
 describe("the list under the editor at 100x30", () => {
-  test("/ lists the commands, → on the first, padded, then (1/14)", async () => {
+  test("/ lists the commands, → on the first, padded, then (1/16)", async () => {
     const tui = launch();
     await ready(tui);
     const rows = await listFor(tui, "/", (shown) => shown.length === 9);
-    expect(rows.map((row) => row.slice(2).split(" ")[0])).toEqual([...ALL, "(1/14)"]);
+    expect(rows.map((row) => row.slice(2).split(" ")[0])).toEqual([...ALL, "(1/16)"]);
     expect(rows[0]).toBe("→ /문자    문자 대화 목록 · sms, imessage");
     expect(rows[5]).toBe("  /인스타  인스타 대화 목록 · instagram, ig");
     const row = tui.screen.content().length - 2 - 9;
@@ -125,12 +125,12 @@ describe("the list under the editor at 100x30", () => {
   });
 });
 
-test("at 80x12 the list is cut to 4 items and (1/14), the live region is 11 rows, nothing clears", async () => {
+test("at 80x12 the list is cut to 4 items and (1/16), the live region is 11 rows, nothing clears", async () => {
   const tui = launch({ columns: 80, rows: 12 });
   await ready(tui);
   const firstFrame = tui.screen.raw().length;
   const rows = await listFor(tui, "/", (shown) => shown.length === 5);
-  expect(rows.map((row) => row.slice(2).split(" ")[0])).toEqual([...ALL.slice(0, 4), "(1/14)"]);
+  expect(rows.map((row) => row.slice(2).split(" ")[0])).toEqual([...ALL.slice(0, 4), "(1/16)"]);
   const content = tui.screen.content();
   // The blank margin row, the top border, one editor row, the bottom border, 5 list rows, 2 footer lines.
   expect(content.at(-11)).toBe("");

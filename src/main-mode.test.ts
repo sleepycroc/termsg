@@ -73,6 +73,19 @@ describe("choosing the TUI mode", () => {
     expect(h.err[0]).toBe("termsg: unknown arguments: status --tui-mode fullscreen");
   });
 
+  test("the config's chatPageSize reaches the TUI as written, and connecting keeps it", async () => {
+    const h = await setup({ services: {}, chatPageSize: "many" });
+    expect(await runCli(["--demo"], h.deps)).toBe(0);
+    expect(await runCli(["connect", "slack"], h.deps)).toBe(0);
+    expect((await readConfig(h.configDir)).chatPageSize).toBe("many");
+    expect(await runCli([], h.deps)).toBe(0);
+    expect(h.startOptions).toEqual([
+      { mode: "regular", chatPageSize: "many" },
+      { mode: "regular", chatPageSize: "many" },
+    ]);
+    expect(h.err).toEqual([]);
+  });
+
   test("an invalid tuiMode in the config falls back to regular with one notice", async () => {
     const h = await setup({ services: {}, tuiMode: "wide" });
     expect(await runCli(["--demo"], h.deps)).toBe(0);

@@ -3,6 +3,7 @@ import type { Adapter } from "../core/adapter.ts";
 import { AdapterError } from "../core/errors.ts";
 import { chatId, messageId, type AdapterEvent, type ServiceId } from "../core/types.ts";
 import { createDemoAdapters } from "../services/demo/adapter.ts";
+import { BAD_PAGE_SIZE } from "./account-texts.ts";
 import { createSession, demoServices } from "./session.ts";
 import { demoWith, hasLine, texts, until } from "./session.test-support.ts";
 
@@ -157,5 +158,38 @@ describe("createSession", () => {
     const session = createSession(demoServices(adapters));
     await session.close();
     expect({ closed, unsubscribed }).toEqual({ closed: 6, unsubscribed: 6 });
+  });
+});
+
+describe("chatPageSize", () => {
+  const opened = async (chatPageSize: unknown) => {
+    const limits: number[] = [];
+    const base = createDemoAdapters(() => new Date(0)).get("kakao");
+    if (base === undefined) throw new Error("no demo kakao adapter");
+    const session = createSession(
+      demoServices(
+        demoWith("kakao", {
+          fetchMessages: (id, page) => {
+            limits.push(page.limit);
+            return base.fetchMessages(id, page);
+          },
+        }),
+      ),
+      { chatPageSize },
+    );
+    await until(session, hasLine("1. [카톡] 엄마 (2) · 밥 먹었니"), "the home timeline");
+    session.submit("엄마");
+    const loaded = await until(session, (s) => s.busy === "idle", "the chat to load");
+    await session.close();
+    return { limits, notices: texts(loaded).filter((line) => line === BAD_PAGE_SIZE) };
+  };
+
+  test("a valid size is the page a chat opens with, without a notice", async () => {
+    expect(await opened(3)).toEqual({ limits: [3], notices: [] });
+    expect(await opened(undefined)).toEqual({ limits: [10], notices: [] });
+  });
+
+  test.each([0, 101, 2.5, "3", null])("%p falls back to 10 with one notice", async (size) => {
+    expect(await opened(size)).toEqual({ limits: [10], notices: [BAD_PAGE_SIZE] });
   });
 });

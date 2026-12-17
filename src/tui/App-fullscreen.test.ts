@@ -43,7 +43,7 @@ async function page(tui: Tui, key: string) {
 const PLAY_THROUGH = [
   ["/카톡", (tui: Tui) => shown(tui, "3. 김팀장 · 네 알겠습니다")],
   ["엄마", (tui: Tui) => idle(tui, "[카톡 → 엄마] >")],
-  ["안녕", (tui: Tui) => shown(tui, " 안녕") && idle(tui, "[카톡 → 엄마] >")],
+  ["안녕", (tui: Tui) => shown(tui, "나 21:30  안녕") && idle(tui, "[카톡 → 엄마] >")],
   ["/뒤로", (tui: Tui) => shown(tui, "1. 엄마 · 안녕")],
   ["/검색 회식", (tui: Tui) => idle(tui, "[카톡 검색: 회식] >")],
   ["/홈", (tui: Tui) => shown(tui, "12. [메일] GitHub · Your pull request was merged")],

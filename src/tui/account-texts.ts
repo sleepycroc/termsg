@@ -1,4 +1,5 @@
 import type { AccountTexts } from "../config/accounts.ts";
+import { DEFAULT_PAGE_SIZE } from "../core/navigation.ts";
 import { serviceNames } from "../core/services.ts";
 import { assertNever } from "../core/types.ts";
 import type { LineText } from "./lines.ts";
@@ -11,6 +12,7 @@ export const CONNECT_CANCELLED = "연결을 취소했어요";
 export const DISCONNECT_CANCELLED = "연결 해제를 취소했어요";
 export const DEMO_REFUSAL = "데모 모드에서는 연결을 바꿀 수 없어요";
 export const NO_SERVICES = "연결된 서비스가 없어요. /연결 로 연결하세요";
+export const BAD_PAGE_SIZE = `chatPageSize 설정이 올바르지 않아 기본값 ${DEFAULT_PAGE_SIZE}을 써요`;
 export const PICK_PROMPT = "[연결 선택] >";
 export const YES_NO: readonly string[] = ["예", "아니오"];
 

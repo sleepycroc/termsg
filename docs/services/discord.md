@@ -27,6 +27,9 @@ Connecting calls `GET /users/@me` to check the token.
 
 Unread counts are not tracked; every chat shows 0 unread.
 
+A history page holds at most 100 messages (`MAX_PAGE` in `src/services/discord/adapter.ts`). That is also the
+largest `/이전` count and `chatPageSize`, so termsg never asks for more and no page is cut short.
+
 ## Getting a bot token
 
 1. Open the [Discord developer portal](https://discord.com/developers/applications) and create an application.
