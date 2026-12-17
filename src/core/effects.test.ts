@@ -45,10 +45,12 @@ describe("runEffect", () => {
 
     const list = await settle(reduce(home.state, { kind: "line", line: "/카톡" }), adapters);
     const chat = await settle(reduce(list.state, { kind: "line", line: "엄마" }), adapters);
-    expect(only(chat, "message").map((m) => m.message.text)).toContain("밥 먹었니");
+    expect(only(chat, "block")[0]?.messages.map((m) => m.text)).toContain("밥 먹었니");
 
     const sent = await settle(reduce(chat.state, { kind: "line", line: "응" }), adapters);
-    expect(only(sent, "message").map((m) => m.message.text)).toEqual(["응"]);
+    const [block] = only(sent, "block");
+    expect(block?.title?.chat.title).toBe("엄마");
+    expect(block?.messages.at(-1)?.text).toBe("응");
   });
 
   test("home keeps the services that loaded and reports the ones that failed", async () => {

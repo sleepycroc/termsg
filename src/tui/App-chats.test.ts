@@ -61,7 +61,8 @@ describe("chat names after a service word, demo adapter at 100x30", () => {
     const shown = fromUserBlock(tui, "/카톡 엄마").filter(Boolean);
     expect(shown[1]).toContain("카톡 · 엄마");
     expect(shown.some((row) => /^\d+\. /.test(row))).toBe(false);
-    expect(shown.slice(2).filter(Boolean)).toHaveLength(3);
+    expect(shown.slice(2).filter(Boolean)).toHaveLength(10);
+    expect(shown.filter((row) => row.includes("카톡 · 엄마"))).toHaveLength(1);
   });
 
   test("/카톡 and a space lists every KakaoTalk chat, newest first", async () => {

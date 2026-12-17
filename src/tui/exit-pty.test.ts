@@ -131,7 +131,7 @@ describe("resizing a real terminal", () => {
       const outputs = [
         "1. 엄마 (2) · 밥 먹었니",
         "카톡 · 엄마",
-        "  오늘 늦어요",
+        "  아빠가 전화하래",
         "1. 엄마 · 안녕",
         "카톡 검색: 회식",
         "  이번주 금요일 회식 어때?",
@@ -140,7 +140,8 @@ describe("resizing a real terminal", () => {
       const linesOf = (output: string) =>
         lines.filter((line) => (output.startsWith(" ") ? line.endsWith(output) : line === output));
       expect(Object.fromEntries(outputs.map((output) => [output, linesOf(output).length]))).toEqual(
-        Object.fromEntries(outputs.map((output) => [output, 1])),
+        // The send's block repeats the chat title under its own user block.
+        { ...Object.fromEntries(outputs.map((output) => [output, 1])), "카톡 · 엄마": 2 },
       );
       expect(lines.filter((line) => line.includes("─"))).toEqual(["─".repeat(99), "─".repeat(99)]);
       expect(count(text, "안 읽음")).toBe(1);

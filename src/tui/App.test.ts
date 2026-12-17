@@ -82,6 +82,8 @@ describe("demo play-through at 80x16", () => {
       "카톡 · 엄마",
       "엄마 09:00  밥 먹었니",
       " 안녕",
+      "카톡 · 엄마",
+      "나 21:30  안녕",
       " /뒤로",
       "1. 엄마 · 안녕",
       " /검색 회식",
@@ -89,7 +91,7 @@ describe("demo play-through at 80x16", () => {
       "1. [카톡 · 대학동기방] 민수 07:00  이번주 금요일 회식 어때?",
     ]);
     expect(order).not.toContain(-1);
-    expect(lines.filter((line) => /^나 .*안녕/.test(line))).toEqual([]);
+    expect(lines.filter((line) => /^나 .*안녕/.test(line))).toEqual(["나 21:30  안녕"]);
 
     for (const text of ["/카톡", "엄마", "안녕", "/뒤로", "/검색 회식"]) {
       const rows = lines.flatMap((line, row) => (line.trimEnd() === ` ${text}` ? [row] : []));

@@ -74,7 +74,7 @@ describe("outputs in the transcript", () => {
     await tui.waitFor(() => tui.inputLine() === "[카톡 → 대학동기방] >", "the chat prompt");
   });
 
-  test("a failed send prints its error under the user block in the error color", async () => {
+  test("a failed send prints the latest block ending in 전송 실패, then its error, in the error color", async () => {
     const adapters = new Map(demo());
     const kakao = adapters.get("kakao");
     if (kakao === undefined) throw new Error("no demo kakao adapter");
@@ -88,9 +88,19 @@ describe("outputs in the transcript", () => {
     await shows(tui, "엄마 09:00  밥 먹었니");
     tui.submit("안녕");
     await shows(tui, "[카톡] network: offline");
-    expect(rowsAfterBlock(tui, "안녕")).toEqual(["[카톡] network: offline"]);
-    const row = tui.screen.content().findLastIndex((line) => line.startsWith("[카톡] network"));
-    expect(tui.screen.cell(row, 0).foreground).toBe(ERROR_FG);
+    const after = rowsAfterBlock(tui, "안녕");
+    expect(after[0]).toBe("카톡 · 엄마");
+    expect(after).toHaveLength(13);
+    expect(after.slice(-3)).toEqual([
+      expect.stringMatching(/^엄마 \d\d:\d\d  밥 먹었니$/),
+      "나  전송 실패  안녕",
+      "[카톡] network: offline",
+    ]);
+    const content = tui.screen.content();
+    for (const start of ["나  전송 실패", "[카톡] network"]) {
+      const row = content.findLastIndex((line) => line.startsWith(start));
+      expect(tui.screen.cell(row, 0).foreground).toBe(ERROR_FG);
+    }
   });
 
   test("messages of other people append to the open chat; other chats print a notification", async () => {

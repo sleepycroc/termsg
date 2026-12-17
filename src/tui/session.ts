@@ -7,12 +7,12 @@ import {
   DEFAULT_PAGE_SIZE,
   type Effect,
   type NavigatorInput,
-  type Output,
   type Step,
   type View,
 } from "../core/navigation.ts";
 import { reduce, start } from "../core/navigator.ts";
 import { applyMarks } from "../core/read-marks.ts";
+import { sameText } from "../core/text.ts";
 import { goHome } from "../core/transitions.ts";
 import type { ServiceId } from "../core/types.ts";
 import { BAD_PAGE_SIZE, DEMO_ACCOUNT, NO_SERVICES } from "./account-texts.ts";
@@ -31,11 +31,6 @@ import {
   type TranscriptEntry,
   type Unread,
 } from "./transcript.ts";
-import { LINE_BREAK } from "./wrap.ts";
-
-/** Services report line breaks their own way; an echo matches whatever its breaks are. */
-const sameText = (a: string, b: string): boolean =>
-  a.replace(LINE_BREAK, "\n") === b.replace(LINE_BREAK, "\n");
 
 /** What the session is waiting for; a running flow outranks a send, and a send a load. */
 export type Busy = "verifying" | "disconnecting" | "sending" | "loading" | "idle";
@@ -186,18 +181,18 @@ export function createSession(services: SessionServices, options: SessionOptions
     );
   };
 
-  const apply = (next: Step, shown: readonly Output[] = next.output) => {
+  const apply = (next: Step) => {
     state = next.state;
     unread = next.output.reduce(trackUnread, unread);
     for (const effect of next.effects) track(effect, 1);
-    publish(stepBody(shown), next.quit || snapshot.quit);
+    publish(stepBody(next.output), next.quit || snapshot.quit);
     for (const effect of next.effects) run(effect);
     if (next.account !== undefined) accounts.open(next.account);
   };
 
-  /** Claims the pending send an incoming message of the owner echoes, if any. */
-  const echoOf = (input: NavigatorInput): boolean => {
-    if (input.kind !== "incoming" || input.event.type !== "message") return false;
+  /** Claims the pending send an incoming message of the owner echoes, and flags it as that echo. */
+  const echoOf = (input: NavigatorInput): NavigatorInput => {
+    if (input.kind !== "incoming" || input.event.type !== "message") return input;
     const { message } = input.event;
     const echoed = [...sending].find(
       (send) =>
@@ -206,9 +201,9 @@ export function createSession(services: SessionServices, options: SessionOptions
         send.chatId === message.chatId &&
         sameText(send.text, message.text),
     );
-    if (echoed === undefined) return false;
+    if (echoed === undefined) return input;
     sending.delete(echoed);
-    return true;
+    return { ...input, ownEcho: true };
   };
 
   const known = createKnownChats(
@@ -221,10 +216,7 @@ export function createSession(services: SessionServices, options: SessionOptions
 
   const dispatch = (input: NavigatorInput) => {
     known.observe(input);
-    const next = reduce(state, input);
-    // The user block of the submitted line already shows what was sent, so its echo is dropped.
-    const echo = input.kind === "sent" || echoOf(input);
-    apply(next, echo ? next.output.filter((output) => output.kind !== "message") : undefined);
+    apply(reduce(state, echoOf(input)));
   };
 
   if (services.config !== undefined && services.loaded.adapters.size === 0) {

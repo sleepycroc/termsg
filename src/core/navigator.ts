@@ -1,3 +1,4 @@
+import { chatIncoming, chatViewOf, openingLoaded, sendFailed, sent } from "./chat-blocks.ts";
 import { AdapterError } from "./errors.ts";
 import { helpEntries, parseInput, type ParsedInput } from "./input.ts";
 import {
@@ -19,7 +20,7 @@ import type {
   Step,
 } from "./navigation.ts";
 import { problemNotice } from "./problems.ts";
-import { applyMarks, markShown } from "./read-marks.ts";
+import { applyMarks } from "./read-marks.ts";
 import {
   back,
   enter,
@@ -136,28 +137,10 @@ function onLine(state: NavigatorState, parsed: ParsedInput): Step {
   }
 }
 
-function openChatOf(state: NavigatorState): Chat | undefined {
-  return state.view.kind === "chat" ? state.view.chat : undefined;
-}
-
-function show(state: NavigatorState, messages: readonly Message[]): Step {
-  const chat = openChatOf(state);
-  const fresh = messages.filter(
-    (message) =>
-      chat !== undefined && isMessageOf(chat, message) && !state.seen.includes(message.id),
-  );
-  return step(
-    { ...state, seen: [...state.seen, ...fresh.map((message) => message.id)] },
-    [],
-    fresh.map((message) => ({ kind: "message", message })),
-  );
-}
-
-function onIncoming(state: NavigatorState, message: Message): Step {
-  const chat = openChatOf(state);
-  if (chat !== undefined && isMessageOf(chat, message)) {
-    if (state.seen.includes(message.id)) return step(state);
-    return show({ ...state, read: markShown(state.read, message) }, [message]);
+function onIncoming(state: NavigatorState, message: Message, ownEcho: boolean): Step {
+  const view = chatViewOf(state);
+  if (view !== undefined && isMessageOf(view.chat, message)) {
+    return chatIncoming(state, message, ownEcho);
   }
   const known = state.chats.find((candidate) => isMessageOf(candidate, message));
   const next = { ...state, chats: applyIncoming(state.chats, message) };
@@ -224,9 +207,9 @@ export function reduce(state: NavigatorState, input: NavigatorInput): Step {
         : pickLoaded(listed, state.pick);
     }
     case "messagesLoaded":
-      return show(state, input.messages);
+      return openingLoaded(state, input.service, input.chatId, input.messages);
     case "sent":
-      return show(state, [input.message]);
+      return sent(state, input.message);
     case "searchResults": {
       if (view.kind !== "results" || view.scope !== input.scope || view.query !== input.query) {
         return step(state);
@@ -245,11 +228,13 @@ export function reduce(state: NavigatorState, input: NavigatorInput): Step {
       return step({ ...state, hits, read: marked.marks }, [], [found, ...errors(input.failures)]);
     }
     case "effectFailed":
-      return step(state, [], errors([input.failure]));
+      return input.effect.kind === "send"
+        ? sendFailed(state, input.effect, errors([input.failure]))
+        : step(state, [], errors([input.failure]));
     case "incoming":
       switch (input.event.type) {
         case "message":
-          return onIncoming(state, input.event.message);
+          return onIncoming(state, input.event.message, input.ownEcho === true);
         case "error":
           return step(state, [], errors([failureOf(input.service, input.event.error)]));
         default:

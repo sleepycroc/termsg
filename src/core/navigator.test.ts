@@ -174,18 +174,23 @@ describe("chat", () => {
       messages: [message("kakao", mom.id, "밥 먹었니", 300)],
     });
 
-  test("shows the loaded messages", () => {
-    expect(only(inChat(), "message").map((m) => m.message.text)).toEqual(["밥 먹었니"]);
+  test("shows the loaded messages as one block under the header", () => {
+    const [block] = only(inChat(), "block");
+    expect(block?.title).toBeUndefined();
+    expect(block?.messages.map((m) => m.text)).toEqual(["밥 먹었니"]);
   });
 
-  test("plain text sends, and the echo of the sent message prints once", () => {
+  test("plain text sends, and the sent message prints once, in its block", () => {
     const sending = type(inChat(), "응 먹었어");
     expect(sending.effects).toEqual([
       { kind: "send", service: "kakao", chatId: mom.id, text: "응 먹었어" },
     ]);
     const sent = message("kakao", mom.id, "응 먹었어", 301, true);
     const shown = feed(sending, { kind: "sent", message: sent });
-    expect(only(shown, "message")).toEqual([{ kind: "message", message: sent }]);
+    expect(only(shown, "block")[0]?.messages.map((m) => m.text)).toEqual([
+      "밥 먹었니",
+      "응 먹었어",
+    ]);
     const echoed = feed(shown, {
       kind: "incoming",
       service: "kakao",

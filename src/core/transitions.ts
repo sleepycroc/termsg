@@ -1,5 +1,6 @@
 import {
   DEFAULT_PAGE_SIZE,
+  EMPTY_CACHE,
   type Effect,
   type NavigatorState,
   type Notice,
@@ -18,7 +19,7 @@ const INITIAL: NavigatorState = {
   hits: [],
   candidates: [],
   pick: undefined,
-  seen: [],
+  cache: EMPTY_CACHE,
   read: [],
   pageSize: DEFAULT_PAGE_SIZE,
 };

@@ -54,6 +54,7 @@ export function trackUnread(unread: Unread, output: Output): Unread {
       return new Map(unread).set(key, (unread.get(key) ?? 0) + 1);
     }
     case "results":
+    case "block":
     case "message":
     case "notice":
     case "error":
