@@ -1,5 +1,6 @@
 import {
   ImapFlow,
+  type AuthOptions,
   type FetchMessageObject,
   type FetchQueryObject,
   type ImapFlowOptions,
@@ -41,13 +42,8 @@ export type ClientFactory = (options: ImapFlowOptions) => ImapClient;
 
 export const imapFlowClient: ClientFactory = (options) => new ImapFlow(options);
 
-function clientOptions({ imap, address, password }: MailAccount): ImapFlowOptions {
-  const base: ImapFlowOptions = {
-    host: imap.host,
-    port: imap.port,
-    auth: { user: address, pass: password },
-    logger: false,
-  };
+function clientOptions({ imap }: MailAccount, auth: AuthOptions): ImapFlowOptions {
+  const base: ImapFlowOptions = { host: imap.host, port: imap.port, auth, logger: false };
   switch (imap.security) {
     case "tls":
       return { ...base, secure: true };
@@ -60,13 +56,12 @@ function clientOptions({ imap, address, password }: MailAccount): ImapFlowOption
   }
 }
 
-/** `onError` is attached before connecting: imapflow emits `error` while `connect()` is pending. */
-export async function connectImap(
-  account: MailAccount,
+async function connectWith(
+  options: ImapFlowOptions,
   createClient: ClientFactory,
   onError: (error: Error) => void,
 ): Promise<ImapClient> {
-  const client = createClient(clientOptions(account));
+  const client = createClient(options);
   client.on("error", onError);
   try {
     await client.connect();
@@ -74,6 +69,34 @@ export async function connectImap(
     throw connectionFailure(error);
   }
   return client;
+}
+
+/**
+ * `onError` is attached before connecting: imapflow emits `error` while `connect()` is pending.
+ * A browser-login account takes a current access token on every connect; when the server refuses
+ * it, the token is renewed and the connect tried once more.
+ */
+export async function connectImap(
+  account: MailAccount,
+  createClient: ClientFactory,
+  onError: (error: Error) => void,
+): Promise<ImapClient> {
+  const { address: user, auth } = account;
+  if (auth.kind === "password") {
+    return connectWith(
+      clientOptions(account, { user, pass: auth.password }),
+      createClient,
+      onError,
+    );
+  }
+  const accessToken = await auth.token();
+  try {
+    return await connectWith(clientOptions(account, { user, accessToken }), createClient, onError);
+  } catch (error) {
+    if (!(error instanceof AdapterError) || error.kind !== "auth") throw error;
+  }
+  const renewed = await auth.token(true);
+  return connectWith(clientOptions(account, { user, accessToken: renewed }), createClient, onError);
 }
 
 export async function logoutImap(client: ImapClient): Promise<void> {

@@ -17,7 +17,9 @@ describe("mail service verify", () => {
   test("fails as unsupported when the server has no Sent mailbox, and still logs out", async () => {
     const server = new FakeImapServer();
     server.mailboxes = [{ path: "INBOX" }];
-    const failure = await rejection(createMailService(server.createClient).verify(context));
+    const failure = await rejection(
+      createMailService({ createClient: server.createClient }).verify(context),
+    );
     expect(failure).toBeInstanceOf(AdapterError);
     expect(failure).toMatchObject({ kind: "unsupported" });
     expect(server.clients[0]?.logouts).toBe(1);
@@ -29,7 +31,7 @@ describe("mail service verify", () => {
     controller.abort();
     // An SMTP attempt would fail fast against this closed local port instead of the provider.
     const credentials = { ...context.credentials, smtpHost: "127.0.0.1", smtpPort: "1" };
-    const verify = createMailService(server.createClient).verify({
+    const verify = createMailService({ createClient: server.createClient }).verify({
       ...context,
       credentials,
       signal: controller.signal,
@@ -41,7 +43,9 @@ describe("mail service verify", () => {
   test("a failed IMAP logout becomes a typed error", async () => {
     const server = new FakeImapServer();
     server.logoutFailure = Object.assign(new Error("reset"), { code: "ECONNRESET" });
-    const failure = await rejection(createMailService(server.createClient).verify(context));
+    const failure = await rejection(
+      createMailService({ createClient: server.createClient }).verify(context),
+    );
     expect(failure).toBeInstanceOf(AdapterError);
     expect(failure).toMatchObject({ kind: "network" });
   });
