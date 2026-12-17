@@ -79,17 +79,17 @@ export async function runEffect(effect: Effect, adapters: AdapterMap): Promise<N
           chats,
         }),
       );
-    case "loadMessages":
+    case "loadMessages": {
+      const { service, chatId, limit, before } = effect;
       return single(
-        effect.service,
-        (a) => a.fetchMessages(effect.chatId, { limit: effect.limit }),
-        (messages) => ({
-          kind: "messagesLoaded",
-          service: effect.service,
-          chatId: effect.chatId,
-          messages,
-        }),
+        service,
+        (a) => a.fetchMessages(chatId, before === undefined ? { limit } : { limit, before }),
+        (messages) =>
+          before === undefined
+            ? { kind: "messagesLoaded", service, chatId, messages }
+            : { kind: "messagesLoaded", service, chatId, messages, before },
       );
+    }
     case "send":
       return single(
         effect.service,

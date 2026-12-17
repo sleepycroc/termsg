@@ -6,7 +6,7 @@ import { AdapterError } from "./errors.ts";
 import { only, rejection } from "./fixtures.test-support.ts";
 import type { Step } from "./navigation.ts";
 import { reduce, start } from "./navigator.ts";
-import { chatId, type ServiceId } from "./types.ts";
+import { chatId, messageId, type ServiceId } from "./types.ts";
 
 const demo = () => createDemoAdapters(() => new Date("2026-12-16T12:00:00+09:00"));
 
@@ -51,6 +51,28 @@ describe("runEffect", () => {
     const [block] = only(sent, "block");
     expect(block?.title?.chat.title).toBe("엄마");
     expect(block?.messages.at(-1)?.text).toBe("응");
+  });
+
+  test("an older page passes before to the adapter and echoes it back", async () => {
+    const pages: unknown[] = [];
+    const kakao = demo().get("kakao");
+    if (kakao === undefined) throw new Error("no demo kakao adapter");
+    const adapters = withAdapter("kakao", {
+      ...kakao,
+      fetchMessages: async (id, page) => {
+        pages.push(page);
+        return kakao.fetchMessages(id, page);
+      },
+    });
+    const before = messageId("kakao-1-25");
+    const input = await runEffect(
+      { kind: "loadMessages", service: "kakao", chatId: chatId("kakao-1"), limit: 2, before },
+      adapters,
+    );
+    expect(pages).toEqual([{ limit: 2, before }]);
+    expect(input).toMatchObject({ kind: "messagesLoaded", before });
+    if (input.kind !== "messagesLoaded") throw new Error("expected messages");
+    expect(input.messages.map((m) => m.text)).toEqual(["오늘 늦어요", "알겠어"]);
   });
 
   test("home keeps the services that loaded and reports the ones that failed", async () => {

@@ -1,4 +1,5 @@
-import { chatIncoming, chatViewOf, openingLoaded, sendFailed, sent } from "./chat-blocks.ts";
+import { chatIncoming, chatViewOf, sent } from "./chat-blocks.ts";
+import { chatEffectFailed, messagesLoaded, page } from "./chat-pages.ts";
 import { AdapterError } from "./errors.ts";
 import { helpEntries, parseInput, type ParsedInput } from "./input.ts";
 import {
@@ -114,7 +115,7 @@ function onLine(state: NavigatorState, parsed: ParsedInput): Step {
         }
         case "older":
         case "newer":
-          return state.view.kind === "chat" ? step(state) : notice(state, { code: "chatOnly" });
+          return page(state, command);
         case "back":
           return back(state);
         case "home":
@@ -207,7 +208,7 @@ export function reduce(state: NavigatorState, input: NavigatorInput): Step {
         : pickLoaded(listed, state.pick);
     }
     case "messagesLoaded":
-      return openingLoaded(state, input.service, input.chatId, input.messages);
+      return messagesLoaded(state, input);
     case "sent":
       return sent(state, input.message);
     case "searchResults": {
@@ -228,9 +229,7 @@ export function reduce(state: NavigatorState, input: NavigatorInput): Step {
       return step({ ...state, hits, read: marked.marks }, [], [found, ...errors(input.failures)]);
     }
     case "effectFailed":
-      return input.effect.kind === "send"
-        ? sendFailed(state, input.effect, errors([input.failure]))
-        : step(state, [], errors([input.failure]));
+      return chatEffectFailed(state, input.effect, errors([input.failure]));
     case "incoming":
       switch (input.event.type) {
         case "message":

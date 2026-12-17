@@ -37,6 +37,10 @@ export interface ChatCache {
   readonly echoed: readonly string[];
   /** Texts of sends whose echo may still come late; each drops one own message of that text. */
   readonly lateEchoes: readonly string[];
+  /** The `/이전` page being fetched: before which message, and how many it prints. */
+  readonly olderPending: { readonly before: MessageId; readonly count: number } | undefined;
+  /** A fetch of older messages added none: the service has nothing older. */
+  readonly exhausted: boolean;
 }
 
 export const EMPTY_CACHE: ChatCache = {
@@ -45,6 +49,8 @@ export const EMPTY_CACHE: ChatCache = {
   shown: undefined,
   echoed: [],
   lateEchoes: [],
+  olderPending: undefined,
+  exhausted: false,
 };
 
 export interface NavigatorState {
@@ -79,6 +85,8 @@ export type Effect =
       readonly service: ServiceId;
       readonly chatId: ChatId;
       readonly limit: number;
+      /** Only messages older than this one; absent for the opening page. */
+      readonly before?: MessageId;
     }
   | {
       readonly kind: "send";
@@ -101,6 +109,8 @@ export type NavigatorInput =
       readonly service: ServiceId;
       readonly chatId: ChatId;
       readonly messages: readonly Message[];
+      /** The `before` of the load, echoed back. */
+      readonly before?: MessageId;
     }
   | { readonly kind: "sent"; readonly message: Message }
   | {
@@ -146,6 +156,10 @@ export type Notice =
   | { readonly code: "multilineCommand" }
   | { readonly code: "badCount" }
   | { readonly code: "chatOnly" }
+  /** `kakao` adds why KakaoTalk history ends early. */
+  | { readonly code: "noOlder"; readonly kakao: boolean }
+  | { readonly code: "newest" }
+  | { readonly code: "loadingOlder" }
   | { readonly code: "noResults"; readonly query: string }
   | { readonly code: "pickByNumber" };
 

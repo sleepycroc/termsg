@@ -31,7 +31,7 @@ export const DEMO_SEED: Readonly<Record<ServiceId, readonly SeedChat[]>> = {
         { sender: "엄마", text: "아침은 먹었어?", minute: 30 },
         { sender: ME, text: "빵 먹었어요", minute: 32 },
         { sender: "엄마", text: "더 챙겨 먹지", minute: 33 },
-        { sender: "엄마", text: "주말에 할머니 댄 갈 거야", minute: 60 },
+        { sender: "엄마", text: "주말에 할머니 댁 갈 거야", minute: 60 },
         { sender: ME, text: "몇 시에요?", minute: 65 },
         { sender: "엄마", text: "토요일 10시", minute: 66 },
         { sender: ME, text: "알겠어요", minute: 70 },

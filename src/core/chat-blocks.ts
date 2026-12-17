@@ -10,12 +10,12 @@ export type ChatView = Extract<View, { readonly kind: "chat" }>;
 export const chatViewOf = (state: NavigatorState): ChatView | undefined =>
   state.view.kind === "chat" ? state.view : undefined;
 
-const withCache = (state: NavigatorState, cache: Partial<ChatCache>): NavigatorState => ({
+export const withCache = (state: NavigatorState, cache: Partial<ChatCache>): NavigatorState => ({
   ...state,
   cache: { ...state.cache, ...cache },
 });
 
-const isChat = (view: ChatView, service: ServiceId, chatId: ChatId): boolean =>
+export const isChat = (view: ChatView, service: ServiceId, chatId: ChatId): boolean =>
   view.service === service && view.chat.id === chatId;
 
 function takeText(texts: readonly string[], text: string): readonly string[] | undefined {
