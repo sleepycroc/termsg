@@ -26,6 +26,20 @@ function capturing() {
   return { def, contexts };
 }
 
+test("a hidden secret no login filled does not stop the service from loading", async () => {
+  const base = fakeService("slack");
+  const def: ServiceDefinition = {
+    ...base,
+    credentials: [
+      ...base.credentials,
+      { key: "refresh", label: "Refresh", secret: true, help: "", hidden: true },
+    ],
+  };
+  current = await harness({ services: [def], answers: ["team-a", GOOD_TOKEN, ""] });
+  expect(await runCli(["connect", "slack"], current.deps)).toBe(0);
+  expect((await loadAdapters(current.deps)).failures.size).toBe(0);
+});
+
 describe("AdapterContext.saveCredentials", () => {
   test("a running adapter's update reaches the store and the config, and load reads it", async () => {
     const { def, contexts } = capturing();
@@ -62,7 +76,8 @@ describe("AdapterContext.saveCredentials", () => {
     const rotating: ServiceDefinition = {
       ...base,
       async verify(ctx) {
-        await ctx.saveCredentials({ token: "rotated" });
+        await ctx.saveCredentials({ token: "rotated", bogus: "x" });
+        expect(ctx.credentials).toEqual({ workspace: "team-a", token: "rotated" });
         if (fail) throw new AdapterError("auth", "expired");
         return { account: "rotated-bot" };
       },

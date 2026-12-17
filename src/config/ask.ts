@@ -11,7 +11,6 @@ import type {
 } from "../core/adapter.ts";
 import { textsOf, type AccountsEnv } from "./accounts-env.ts";
 import { PROVIDERS } from "./oauth.ts";
-import { declared } from "./persist.ts";
 
 /** What a connect has in hand once every field is answered. */
 export interface Typed {
@@ -202,9 +201,10 @@ export async function askCredentials(
   return { credentials, oauth: browser?.oauth ?? setup.oauth, client: browser?.client };
 }
 
-/** `credentials` with `update` merged in, for a verify's `saveCredentials`. */
+/** A `saveCredentials` that merges the fields `def` declares into `credentials`, which connect saves. */
 export function mergeInto(def: ServiceDefinition, credentials: Record<string, string>) {
+  const keys = new Set(def.credentials.map((field) => field.key));
   return async (update: Credentials): Promise<void> => {
-    Object.assign(credentials, declared(def, update));
+    for (const [key, value] of Object.entries(update)) if (keys.has(key)) credentials[key] = value;
   };
 }
