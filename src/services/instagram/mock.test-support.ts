@@ -128,6 +128,8 @@ export async function tempContext(): Promise<AdapterContext & { cleanup(): Promi
     credentials: COOKIES,
     stateDir,
     log: () => undefined,
+    oauth: {},
+    saveCredentials: async () => {},
     cleanup: () => rm(stateDir, { recursive: true, force: true }),
   };
 }

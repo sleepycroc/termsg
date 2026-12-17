@@ -9,6 +9,8 @@ const context: AdapterContext = {
   credentials: { address: "me@gmail.com", password: "app-password" },
   stateDir: "unused",
   log: () => {},
+  oauth: {},
+  saveCredentials: async () => {},
 };
 
 describe("mail service verify", () => {

@@ -130,6 +130,8 @@ connected and then says `연결된 서비스가 없어요. /연결 로 연결하
   risky mode asks for `예` (or `yes`); anything else stops. While the login is checked the top border shows
   `로그인 확인 중…`; then `<서비스> 연결됨 (<account>)` or `<서비스> 연결 실패: <kind>: <message>`. A connected
   service joins the footer and works at once; a failed or cancelled attempt saves nothing.
+- A service with a browser login asks `로그인 방법` with `브라우저` / `직접 입력` right before the first field the login
+  fills; Enter picks `브라우저`. See [Browser login](#브라우저-로그인).
 - `/연결해제 <service>` asks `<서비스> 연결을 해제할까요? 예/아니오`; `예` closes the service and removes its config
   entry, keychain items and state, and a list or chat of that service goes back home.
 - `/취소` or Esc leaves pick mode or cancels the flow at any step, also while the login is checked. With a list
@@ -138,6 +140,55 @@ connected and then says `연결된 서비스가 없어요. /연결 로 연결하
 
 The config lives in `$XDG_CONFIG_HOME/termsg/config.json` (default `~/.config/termsg/config.json`)
 and holds only non-secret fields; secrets are keychain items named `<service>:<key>` under `termsg`.
+
+## 브라우저 로그인
+
+Where a service has a browser login, you do not paste tokens or cookies. `/연결 <service>` (and
+`termsg connect <service>`, as `Login method [browser/manual]`) asks `로그인 방법` right before the first field
+the login fills. `브라우저`, the default on Enter, opens your browser; you log in and approve, and termsg fills
+the credentials itself, then checks and saves them like typed ones. `직접 입력` asks every field as before.
+
+- While it waits, termsg prints `브라우저에서 로그인하세요. 브라우저가 안 열리면 이 주소를 여세요:` with the address on the
+  next line, and the top border shows `로그인 기다리는 중…`. `/취소` or Esc (Ctrl+C in `termsg connect`) stops it, closes
+  its local server and saves nothing; so does a login that fails or is refused in the browser.
+- The OAuth logins receive the browser's answer on a one-time server on `127.0.0.1` or `localhost`, protected
+  by PKCE (S256) and a random `state`. The tokens go to the keychain like typed secrets and are never shown
+  or written to `termsg.log`.
+- termsg opens the address with `open` (macOS), `xdg-open` (Linux) or `cmd /c start` (Windows). Set
+  `TERMSG_BROWSER` to a command to use instead; it gets the address as its last argument.
+
+| Service                        | Browser login                                                                                                                                                                                                                                                                      | What you register once                                                                                                                                                                                                                           |
+| ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Slack                          | [OAuth v2 with PKCE](https://docs.slack.dev/authentication/using-pkce), user scopes only                                                                                                                                                                                           | a new Slack app created from [`docs/services/slack-app-manifest.yml`](docs/services/slack-app-manifest.yml), which sets the redirect URL `http://localhost:47615/slack/callback` and turns PKCE on (do not reuse an existing app); its Client ID |
+| Email: Gmail                   | [Google OAuth for installed apps](https://developers.google.com/identity/protocols/oauth2/native-app), loopback redirect, PKCE                                                                                                                                                     | a Google Cloud OAuth client of type Desktop app; its Client ID and Client Secret                                                                                                                                                                 |
+| Email: Outlook / Microsoft 365 | [Microsoft identity platform](https://learn.microsoft.com/en-us/exchange/client-developer/legacy-protocols/how-to-authenticate-an-imap-pop-smtp-application-by-using-oauth), public client, IMAP and SMTP through XOAUTH2 (`IMAP.AccessAsUser.All`, `SMTP.Send`, `offline_access`) | an app registration with the mobile and desktop redirect `http://localhost`; its Client ID                                                                                                                                                       |
+| Instagram                      | a browser window on instagram.com; termsg keeps that session's cookies (`sessionid`, `csrftoken`, `ds_user_id`) instead of you copying them                                                                                                                                        | nothing                                                                                                                                                                                                                                          |
+
+The first browser login of a provider asks `<provider> 앱 Client ID` once (Google also an optional
+`Client Secret`), with a line saying where it comes from, and saves it in the config with the successful
+connect; a cancelled or failed login saves nothing. These values identify your app and are not secrets
+(Google calls Desktop apps public clients that cannot keep secrets confidential). You can also write them yourself:
+
+```json
+{
+  "oauth": {
+    "slack": { "clientId": "..." },
+    "google": { "clientId": "...", "clientSecret": "..." },
+    "microsoft": { "clientId": "..." }
+  },
+  "browserPath": "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+}
+```
+
+`browserPath` picks the browser the Instagram login opens. termsg keeps `oauth` and `browserPath` as written
+when it saves the config, and a refreshed token is saved back to the keychain as the service rotates it.
+
+No browser login:
+
+- Discord: a bot token comes from the developer portal, and Discord OAuth cannot grant access to your DMs
+  (`messages.read` is RPC-only for approved partners).
+- KakaoTalk: there is no login; termsg drives the KakaoTalk for Mac app you are signed in to.
+- SMS / iMessage: there is no login; termsg reads the Messages database on this Mac.
 
 ## Editor keys
 
@@ -250,6 +301,11 @@ answers the kitty keyboard protocol query like a supporting terminal and writes 
 protocol was pushed and popped.
 `bun scripts/qa/keychain-connect.ts` runs connect, status and disconnect against the real keychain
 with a test-only service and the `termsg-qa` keychain service, then removes what it created.
+`--until <text>` waits until the output shows `text` and captures right away, for a screen that keeps
+redrawing such as a spinner; the step before it is not captured on its own.
+`TERMSG_BROWSER="bun scripts/qa/browser-login-open.ts" bun scripts/qa/browser-login.ts` runs the TUI with a
+test-only Slack definition whose browser login goes to a mock OAuth server on `127.0.0.1`, a memory store and
+a temporary config, and prints what was saved (keys only) after it exits.
 `bun scripts/qa/imessage-fixture.ts <dir>` writes a small iMessage `chat.db` into `<dir>` and prints its path, to
 type into `/연결 문자` instead of the real `~/Library/Messages/chat.db` (never leave that field empty in evidence).
 

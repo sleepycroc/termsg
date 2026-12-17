@@ -1,14 +1,8 @@
 #!/usr/bin/env bun
 import { homedir } from "node:os";
 import pkg from "../package.json" with { type: "json" };
-import {
-  connect,
-  disconnect,
-  findService,
-  listServices,
-  status,
-  type AccountsEnv,
-} from "./config/accounts.ts";
+import { textsOf, type AccountsEnv } from "./config/accounts-env.ts";
+import { connect, disconnect, findService, listServices, status } from "./config/accounts.ts";
 import { ConfigError, defaultConfigDir, logFile, readConfig } from "./config/file.ts";
 import { loadAdapters, type LoadEnv } from "./config/load.ts";
 import { InputClosedError, terminalPrompter } from "./config/prompt.ts";
@@ -21,6 +15,8 @@ import { demoServices, type SessionServices } from "./tui/session.ts";
 export interface CliDeps extends AccountsEnv, LoadEnv {
   /** Resolves to the exit status: 0 after the user quits, 128 + n after closing signal n. */
   startTui(services: SessionServices, options: StartOptions): Promise<number>;
+  /** Calls `listener` on Ctrl+C (SIGINT) until the returned function removes it. */
+  onInterrupt?(listener: () => void): () => void;
 }
 
 export interface StartOptions {
@@ -45,6 +41,33 @@ Usage:
                                  start in that mode (default: the config's tuiMode, else ${DEFAULT_TUI_MODE})
   termsg --version               print the version
   termsg --help                  show this help`;
+
+/** The real `CliDeps.onInterrupt`: a SIGINT listener on this process until the returned call. */
+export function onSigint(listener: () => void): () => void {
+  process.on("SIGINT", listener);
+  return () => process.off("SIGINT", listener);
+}
+
+/**
+ * `termsg connect`: while a browser login runs it says how to cancel, and Ctrl+C then cancels it
+ * like Ctrl+C at a prompt; the handler is removed as soon as the login settles.
+ */
+function connectFromShell(def: CliDeps["services"][number], deps: CliDeps): Promise<number> {
+  const controller = new AbortController();
+  const interrupt = () => controller.abort(new InputClosedError("cancelled"));
+  let release: (() => void) | undefined;
+  return connect(def, {
+    ...deps,
+    signal: controller.signal,
+    working(work) {
+      release?.();
+      release = undefined;
+      if (work !== "login") return;
+      deps.out(textsOf(deps).loginWorking);
+      release = deps.onInterrupt?.(interrupt);
+    },
+  }).finally(() => release?.());
+}
 
 async function withService(
   word: string,
@@ -132,7 +155,7 @@ async function dispatch(argv: readonly string[], deps: CliDeps): Promise<number>
   }
   if (first === "status" && rest.length === 0) return status(deps);
   if (first === "connect" && service !== undefined && rest.length === 1) {
-    return withService(service, deps, (def) => connect(def, deps));
+    return withService(service, deps, (def) => connectFromShell(def, deps));
   }
   if (first === "disconnect" && service !== undefined && rest.length === 1) {
     return withService(service, deps, (def) => disconnect(def, deps));
@@ -168,6 +191,7 @@ if (import.meta.main) {
     out: (text) => console.log(text),
     err: (text) => console.error(text),
     log: logFile(configDir),
+    onInterrupt: onSigint,
     startTui: async (services, options) => {
       const { startTui } = await import("./tui/start.tsx");
       // An adapter still holding a socket must not keep termsg alive once its screen is gone.

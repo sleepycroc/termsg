@@ -1,13 +1,14 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Adapter, Credentials, ServiceDefinition } from "../core/adapter.ts";
+import type { Adapter, BrowserLogin, Credentials, ServiceDefinition } from "../core/adapter.ts";
 import { AdapterError } from "../core/errors.ts";
 import type { ServiceId } from "../core/types.ts";
 import type { CliDeps, StartOptions } from "../main.ts";
 import { createDemoAdapter } from "../services/demo/adapter.ts";
 import { DEMO_SEED } from "../services/demo/data.ts";
 import type { SessionServices } from "../tui/session.ts";
+import { configPath } from "./file.ts";
 import type { AskOptions, Prompter } from "./prompt.ts";
 import { InputClosedError } from "./prompt.ts";
 import { memoryStore, type MemoryStore } from "./store.ts";
@@ -37,6 +38,34 @@ export function fakeService(id: ServiceId, options: FakeServiceOptions = {}): Se
       return { account: `${credentials["workspace"] ?? "?"}-bot` };
     },
   };
+}
+
+/**
+ * `fakeService` whose browser login fills the token through the Slack OAuth app; `overrides`
+ * replace parts of the login, and `GOOD_TOKEN` is what `run` returns unless replaced.
+ */
+export function loginService(
+  id: ServiceId,
+  overrides: Partial<BrowserLogin> = {},
+  options: FakeServiceOptions = {},
+): ServiceDefinition {
+  return {
+    ...fakeService(id, options),
+    login: {
+      fills: ["token"],
+      skips: [],
+      provider: () => "slack",
+      available: () => true,
+      run: async () => ({ token: GOOD_TOKEN }),
+      ...overrides,
+    },
+  };
+}
+
+/** Writes `body` as the config file, as an owner editing it by hand would. */
+export async function writeRawConfig(configDir: string, body: unknown): Promise<void> {
+  await mkdir(configDir, { recursive: true });
+  await writeFile(configPath(configDir), JSON.stringify(body));
 }
 
 export async function rejectionOf(promise: Promise<unknown> | undefined): Promise<unknown> {

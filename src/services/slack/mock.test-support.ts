@@ -106,7 +106,13 @@ export function startSlackMock(): SlackMock {
 }
 
 export function context(credentials: Readonly<Record<string, string>>): AdapterContext {
-  return { credentials, stateDir: "/nonexistent", log: () => undefined };
+  return {
+    credentials,
+    stateDir: "/nonexistent",
+    log: () => undefined,
+    oauth: {},
+    saveCredentials: async () => {},
+  };
 }
 
 export function events(): {

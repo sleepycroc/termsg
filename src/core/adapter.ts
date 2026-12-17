@@ -28,15 +28,33 @@ export interface CredentialField {
   readonly help: string;
   readonly optional?: boolean;
   readonly choices?: readonly string[];
+  /** Filled only by a browser login (`BrowserLogin.fills`); never asked by hand. */
+  readonly hidden?: true;
 }
 
 export type Credentials = Readonly<Record<string, string>>;
+
+/** An OAuth app the owner registered once; `config.json` keeps it under `oauth.<provider>`. */
+export interface OAuthClient {
+  readonly clientId?: string;
+  readonly clientSecret?: string;
+}
+
+export type OAuthConfig = Readonly<Partial<Record<OAuthProvider, OAuthClient>>>;
 
 export interface AdapterContext {
   readonly credentials: Credentials;
   /** A writable directory owned by this service. */
   readonly stateDir: string;
+  /** The owner's OAuth apps (`config.oauth`); services that log in through OAuth refresh with it. */
+  readonly oauth: OAuthConfig;
   log(message: string): void;
+  /**
+   * Persists changed credentials (a rotated refresh token) where connect saved them: secrets to the
+   * credential store, the rest to the config file. Keys the definition does not declare are ignored.
+   * While verifying, it only updates what the connect saves after a successful verify.
+   */
+  saveCredentials(update: Credentials): Promise<void>;
 }
 
 export interface VerifyContext extends AdapterContext {
@@ -48,10 +66,43 @@ export interface VerifiedAccount {
   readonly account: string;
 }
 
+export const OAUTH_PROVIDERS = ["slack", "google", "microsoft"] as const;
+export type OAuthProvider = (typeof OAUTH_PROVIDERS)[number];
+
+/**
+ * What a browser login needs from the connect flow. Its OAuth app is the inherited `oauth`,
+ * already holding a Client ID typed in this connect.
+ */
+export interface LoginContext extends VerifyContext {
+  /** Aborts when the owner cancels; the login must close its server and stop. */
+  readonly signal: AbortSignal;
+  /** `config.browserPath` as written, for a login that drives its own browser. */
+  readonly browserPath: unknown;
+  /** Opens `url` in the browser; never rejects (a failure is reported and the URL stays printed). */
+  openUrl(url: string): Promise<void>;
+  /** Shows that the login waits for the owner, with the URL to open by hand when there is one. */
+  waiting(url?: string): void;
+}
+
+export interface BrowserLogin {
+  /** Fields `run` fills; it may return no other key. */
+  readonly fills: readonly string[];
+  /** Fields no longer asked after a browser login (mail: the password). */
+  readonly skips: readonly string[];
+  /** Whose OAuth app the login uses; `undefined` when it needs none. */
+  provider(answers: Credentials): OAuthProvider | undefined;
+  /** Whether the answers typed so far allow a browser login (e.g. a mail provider). */
+  available(answers: Credentials): boolean;
+  /** Rejects with an `AdapterError` when the login fails, or with the signal's reason. */
+  run(ctx: LoginContext): Promise<Credentials>;
+}
+
 export interface ServiceDefinition {
   /** Names and commands come from the core service table (`services.ts`). */
   readonly id: ServiceId;
   readonly credentials: readonly CredentialField[];
+  /** Offered as `로그인 방법: 브라우저` before the first field it fills or skips. */
+  readonly login?: BrowserLogin;
   /** Risk text the connect flow must show and have confirmed before saving. */
   notice?(credentials: Credentials): string | undefined;
   create(ctx: AdapterContext): Adapter;

@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "reac
 import pkg from "../../package.json" with { type: "json" };
 import { isCancel } from "../core/input.ts";
 import { assertNever } from "../core/types.ts";
+import { TUI_TEXTS } from "./account-texts.ts";
 import { Entry } from "./Entry.tsx";
 import { TooSmall, tooSmall, useViewport, viewportHeight, ViewportRows } from "./Fullscreen.tsx";
 import { footerLines, inputLayout, lineWidth } from "./layout.ts";
@@ -28,6 +29,8 @@ const SPINNER_MS = 80;
 
 function busyText(busy: Busy): string | undefined {
   switch (busy) {
+    case "login":
+      return TUI_TEXTS.loginWorking;
     case "verifying":
       return "로그인 확인 중…";
     case "disconnecting":

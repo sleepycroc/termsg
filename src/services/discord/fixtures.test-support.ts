@@ -17,7 +17,13 @@ export function discordMessage(id: string, channel: string, author: object, cont
 }
 
 export function context(token: string, tokenType: string): AdapterContext {
-  return { credentials: { token, tokenType }, stateDir: "/nonexistent", log: () => undefined };
+  return {
+    credentials: { token, tokenType },
+    stateDir: "/nonexistent",
+    log: () => undefined,
+    oauth: {},
+    saveCredentials: async () => {},
+  };
 }
 
 export function listen(adapter: Adapter) {

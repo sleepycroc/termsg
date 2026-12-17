@@ -33,7 +33,7 @@ import {
 } from "./transcript.ts";
 
 /** What the session is waiting for; a running flow outranks a send, and a send a load. */
-export type Busy = "verifying" | "disconnecting" | "sending" | "loading" | "idle";
+export type Busy = "login" | "verifying" | "disconnecting" | "sending" | "loading" | "idle";
 
 export interface Snapshot {
   readonly entries: readonly TranscriptEntry[];

@@ -11,7 +11,8 @@ export type Step =
   | { readonly kind: "type"; readonly text: string }
   | { readonly kind: "key"; readonly name: string }
   | { readonly kind: "paste"; readonly text: string }
-  | { readonly kind: "resize"; readonly size: Size };
+  | { readonly kind: "resize"; readonly size: Size }
+  | { readonly kind: "until"; readonly text: string };
 
 export interface Options {
   readonly out: string;
@@ -29,7 +30,7 @@ export type Parsed =
   | { readonly kind: "invalid"; readonly problem: string };
 
 export const USAGE = `usage: bun scripts/qa/terminal-capture.ts --out <dir> [--cols 100] [--rows 32] [--kitty]
-  [--line <text> | --type <text> | --key <name> | --paste <text> | --resize <cols>x<rows>]...
+  [--line <text> | --type <text> | --key <name> | --paste <text> | --resize <cols>x<rows> | --until <text>]...
   [--quit <text>] [--after-quit <text>]... -- <command> [args...]
   keys: pageup, pagedown, enter, shift-enter, up, down, tab, esc`;
 
@@ -73,6 +74,7 @@ function readArgs(argv: readonly string[]) {
       key: { type: "string", multiple: true, default: [] },
       paste: { type: "string", multiple: true, default: [] },
       resize: { type: "string", multiple: true, default: [] },
+      until: { type: "string", multiple: true, default: [] },
       quit: { type: "string" },
       "after-quit": { type: "string", multiple: true, default: [] },
     },
@@ -90,6 +92,7 @@ function toStep(token: Token): Step | string | undefined {
     case "line":
     case "type":
     case "paste":
+    case "until":
       return { kind: token.name, text };
     case "key":
       return KEYS[text] === undefined

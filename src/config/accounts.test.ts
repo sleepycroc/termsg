@@ -2,7 +2,8 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdir, readFile, stat } from "node:fs/promises";
 import type { VerifyContext } from "../core/adapter.ts";
 import { runCli } from "../main.ts";
-import { CLI_TEXTS, connect } from "./accounts.ts";
+import { CLI_TEXTS } from "./accounts-env.ts";
+import { connect } from "./accounts.ts";
 import { configPath, readConfig, stateDirOf } from "./file.ts";
 import {
   fakeService,
