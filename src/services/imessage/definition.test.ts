@@ -15,7 +15,13 @@ afterEach(() => {
 });
 
 function context(dbPath: string): AdapterContext {
-  return { credentials: { dbPath }, stateDir: dbPath, log: () => undefined };
+  return {
+    credentials: { dbPath },
+    stateDir: dbPath,
+    log: () => undefined,
+    oauth: {},
+    saveCredentials: async () => {},
+  };
 }
 
 describe("imessage service definition", () => {

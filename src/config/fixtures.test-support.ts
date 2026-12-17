@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Adapter, Credentials, ServiceDefinition } from "../core/adapter.ts";
+import type { Adapter, BrowserLogin, Credentials, ServiceDefinition } from "../core/adapter.ts";
 import { AdapterError } from "../core/errors.ts";
 import type { ServiceId } from "../core/types.ts";
 import type { CliDeps, StartOptions } from "../main.ts";
@@ -35,6 +35,28 @@ export function fakeService(id: ServiceId, options: FakeServiceOptions = {}): Se
     async verify({ credentials }) {
       if (credentials["token"] !== GOOD_TOKEN) throw new AdapterError("auth", "token rejected");
       return { account: `${credentials["workspace"] ?? "?"}-bot` };
+    },
+  };
+}
+
+/**
+ * `fakeService` whose browser login fills the token through the Slack OAuth app; `overrides`
+ * replace parts of the login, and `GOOD_TOKEN` is what `run` returns unless replaced.
+ */
+export function loginService(
+  id: ServiceId,
+  overrides: Partial<BrowserLogin> = {},
+  options: FakeServiceOptions = {},
+): ServiceDefinition {
+  return {
+    ...fakeService(id, options),
+    login: {
+      fills: ["token"],
+      skips: [],
+      provider: () => "slack",
+      available: () => true,
+      run: async () => ({ token: GOOD_TOKEN }),
+      ...overrides,
     },
   };
 }

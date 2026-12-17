@@ -4,6 +4,8 @@ import { AdapterError, type AdapterErrorKind } from "../core/errors.ts";
 import { serviceNames } from "../core/services.ts";
 import type { ServiceId } from "../core/types.ts";
 import { ensureStateDir, readConfig, type ServiceEntry } from "./file.ts";
+import { parseOAuth } from "./oauth.ts";
+import { saveCredentials } from "./persist.ts";
 import type { CredentialStore } from "./store.ts";
 
 export interface LoadEnv {
@@ -23,7 +25,7 @@ async function loadCredentials(
     const value = await store.get(def.id, field.key);
     if (value !== null) {
       credentials[field.key] = value;
-    } else if (field.optional !== true) {
+    } else if (field.optional !== true && field.hidden !== true) {
       throw new AdapterError(
         "auth",
         `${field.label} is missing from the keychain; run termsg connect ${serviceNames(def.id).en}`,
@@ -57,14 +59,21 @@ export interface LoadedService {
 async function build(
   def: ServiceDefinition,
   entry: ServiceEntry,
+  oauth: unknown,
   env: LoadEnv,
 ): Promise<LoadedService> {
   const { account } = entry;
   try {
     const credentials = await loadCredentials(def, entry, env.store);
     const stateDir = await ensureStateDir(env.configDir, def.id);
-    const ctx = { credentials, stateDir, log: (message: string) => env.log(def.id, message) };
-    return { account, adapter: def.create(ctx), failure: undefined };
+    const adapter = def.create({
+      credentials,
+      stateDir,
+      oauth: parseOAuth(oauth),
+      log: (message) => env.log(def.id, message),
+      saveCredentials: (update) => saveCredentials(def, update, env),
+    });
+    return { account, adapter, failure: undefined };
   } catch (error) {
     const failure = error instanceof AdapterError ? error.kind : "unavailable";
     return { account, adapter: failedAdapter(def.id, error), failure };
@@ -76,8 +85,9 @@ export async function loadService(
   def: ServiceDefinition,
   env: LoadEnv,
 ): Promise<LoadedService | undefined> {
-  const entry = (await readConfig(env.configDir)).services.get(def.id);
-  return entry === undefined ? undefined : build(def, entry, env);
+  const config = await readConfig(env.configDir);
+  const entry = config.services.get(def.id);
+  return entry === undefined ? undefined : build(def, entry, config.oauth, env);
 }
 
 export interface LoadedServices {
@@ -100,7 +110,9 @@ export async function loadAdapters(env: LoadEnv): Promise<LoadedServices> {
     return entry === undefined ? [] : [{ def, entry }];
   });
   const built = await Promise.all(
-    connected.map(async ({ def, entry }) => [def.id, await build(def, entry, env)] as const),
+    connected.map(
+      async ({ def, entry }) => [def.id, await build(def, entry, config.oauth, env)] as const,
+    ),
   );
   return {
     adapters: new Map(built.map(([id, loaded]) => [id, loaded.adapter])),

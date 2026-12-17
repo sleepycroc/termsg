@@ -14,6 +14,10 @@ export interface Config {
   readonly tuiMode?: unknown;
   /** `chatPageSize` as written, kept the same way as `tuiMode`. */
   readonly chatPageSize?: unknown;
+  /** `oauth` as written (the owner's OAuth apps per provider); `parseOAuth` reads it. */
+  readonly oauth?: unknown;
+  /** `browserPath` as written, for a browser login that drives its own browser. */
+  readonly browserPath?: unknown;
 }
 
 export class ConfigError extends Error {
@@ -86,6 +90,8 @@ export function parseConfig(text: string): Config {
     services,
     ...("tuiMode" in raw ? { tuiMode: raw["tuiMode"] } : {}),
     ...("chatPageSize" in raw ? { chatPageSize: raw["chatPageSize"] } : {}),
+    ...("oauth" in raw ? { oauth: raw["oauth"] } : {}),
+    ...("browserPath" in raw ? { browserPath: raw["browserPath"] } : {}),
   };
 }
 
@@ -118,6 +124,8 @@ export async function writeConfig(configDir: string, config: Config): Promise<vo
     services: Object.fromEntries(config.services),
     ...(config.tuiMode === undefined ? {} : { tuiMode: config.tuiMode }),
     ...(config.chatPageSize === undefined ? {} : { chatPageSize: config.chatPageSize }),
+    ...(config.oauth === undefined ? {} : { oauth: config.oauth }),
+    ...(config.browserPath === undefined ? {} : { browserPath: config.browserPath }),
   };
   const path = configPath(configDir);
   const temp = `${path}.${process.pid}.tmp`;

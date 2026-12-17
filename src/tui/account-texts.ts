@@ -1,4 +1,4 @@
-import type { AccountTexts } from "../config/accounts.ts";
+import type { AccountTexts } from "../config/accounts-env.ts";
 import { DEFAULT_PAGE_SIZE } from "../core/navigation.ts";
 import { serviceNames } from "../core/services.ts";
 import { assertNever } from "../core/types.ts";
@@ -37,6 +37,17 @@ export const TUI_TEXTS: AccountTexts = {
   connected: (name, account) => `${name} 연결됨 (${account})`,
   notConnected: (name) => `${name} 연결이 없어요`,
   disconnected: (name) => `${name} 연결을 해제했어요`,
+  loginNotice: "로그인 방법 [브라우저/직접 입력] — Enter 는 브라우저",
+  loginQuestion: "로그인 방법",
+  loginChoices: ["브라우저", "직접 입력"],
+  loginWaiting: "브라우저에서 로그인하세요.",
+  loginUrlHint: "브라우저가 안 열리면 이 주소를 여세요:",
+  loginWorking: "로그인 기다리는 중…",
+  browserNotOpened: (reason) => `브라우저를 열지 못했어요 (${reason}). 위 주소를 직접 여세요`,
+  clientIdLabel: (provider) => `${provider} 앱 Client ID`,
+  clientIdHelp: (provider, doc) =>
+    `${provider} 에 한 번 등록한 앱의 Client ID 예요. 등록 방법: ${doc}`,
+  clientSecretLabel: (provider) => `${provider} 앱 Client Secret`,
 };
 
 /** The `연결` entry: one numbered row per service, names padded, then what to do next. */

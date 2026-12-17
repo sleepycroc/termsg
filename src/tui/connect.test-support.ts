@@ -5,7 +5,12 @@ import { connect } from "../config/accounts.ts";
 import { FIXED_NOW, scriptedPrompter } from "../config/fixtures.test-support.ts";
 import { loadAdapters, type LoadEnv } from "../config/load.ts";
 import { memoryStore } from "../config/store.ts";
-import type { ServiceDefinition } from "../core/adapter.ts";
+import type {
+  BrowserLogin,
+  Credentials,
+  LoginContext,
+  ServiceDefinition,
+} from "../core/adapter.ts";
 import { AdapterError } from "../core/errors.ts";
 import type { ServiceId } from "../core/types.ts";
 import { createDemoAdapter } from "../services/demo/adapter.ts";
@@ -39,6 +44,30 @@ export function fakeDefinition(
     },
     ...overrides,
   };
+}
+
+export const LOGIN_URL = "http://127.0.0.1:9/authorize?state=fake";
+
+/**
+ * A browser login filling `token` that shows `LOGIN_URL` and waits until the test calls `finish`
+ * or `fail`; `started` resolves with its context once it waits.
+ */
+export function gatedLogin(overrides: Partial<BrowserLogin> = {}) {
+  const started = Promise.withResolvers<LoginContext>();
+  const result = Promise.withResolvers<Credentials>();
+  const login: BrowserLogin = {
+    fills: ["token"],
+    skips: [],
+    provider: () => undefined,
+    available: () => true,
+    run(ctx) {
+      ctx.waiting(LOGIN_URL);
+      started.resolve(ctx);
+      return result.promise;
+    },
+    ...overrides,
+  };
+  return { login, started: started.promise, finish: result.resolve, fail: result.reject };
 }
 
 /** The real app on `definitions` with a temporary config dir and a memory store. */

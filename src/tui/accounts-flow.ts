@@ -1,4 +1,5 @@
-import { connect, disconnect, findService, type AccountsEnv } from "../config/accounts.ts";
+import type { AccountsEnv } from "../config/accounts-env.ts";
+import { connect, disconnect, findService } from "../config/accounts.ts";
 import { loadService, type LoadedServices, type LoadEnv } from "../config/load.ts";
 import { InputClosedError } from "../config/prompt.ts";
 import type { Adapter, ServiceDefinition } from "../core/adapter.ts";
@@ -20,7 +21,7 @@ import { tuiPrompter, type TuiPrompter } from "./prompter.ts";
 import type { ServiceStatus } from "./suggest.ts";
 
 /** What a running flow waits for when no question is waiting. */
-export type FlowWork = "verifying" | "disconnecting";
+export type FlowWork = "login" | "verifying" | "disconnecting";
 
 /** How the editor looks while `/연결` or `/연결해제` runs, or `/연결` waits for a pick. */
 export interface FlowView {
@@ -60,7 +61,8 @@ export interface Accounts {
 interface AskFlow {
   readonly kind: "ask";
   readonly title: string;
-  readonly work: FlowWork;
+  /** A connect switches to `login` while a browser login runs. */
+  work: FlowWork;
   readonly prompter: TuiPrompter;
   /** Every secret typed in this flow; each is masked in whatever the flow prints. */
   readonly secrets: string[];
@@ -107,6 +109,11 @@ export function createAccounts(setup: AccountsSetup, host: AccountsHost): Accoun
     err: (text) => say(current, text, "error"),
     texts: TUI_TEXTS,
     signal: current.prompter.signal,
+    secret: (value) => current.secrets.push(value),
+    working(work) {
+      current.work = work ?? "verifying";
+      host.changed();
+    },
   });
 
   const run = (
