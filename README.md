@@ -8,7 +8,7 @@ selection work as usual. Only the editor and a two-line footer at the bottom are
 
 ```text
 termsg 0.1.0
-/ 명령 · /도움 도움말 · //text 슬래시로 시작하는 메시지 · Ctrl+C 종료
+/ 명령 · /도움 도움말 · //text 슬래시로 시작하는 메시지 · Shift+Enter 줄바꿈 · Ctrl+C 종료
 
 전체 대화
 
@@ -35,8 +35,9 @@ termsg 0.1.0
 The prompt label in the editor says where a plain line goes (`>` at home, `[카톡] >` in a list,
 `[카톡 → 엄마] >` in a chat). Messages from other people in the open chat are printed as they arrive;
 messages in other chats print a one-line notification such as `[슬랙 #dev] 김팀장: 리뷰 부탁해요`.
-While something loads or sends, the editor's top border shows `─── ⠋ 불러오는 중…`. A long line grows the editor
-up to five rows and then scrolls inside it. ↑/↓ recall the lines you submitted earlier. The footer shows
+While something loads or sends, the editor's top border shows `─── ⠋ 불러오는 중…`. A long or multi-line input grows
+the editor up to five rows and then scrolls inside it. ↑/↓ move between the rows of the editor and, from its
+first or last row, recall the inputs you submitted earlier. The footer shows
 where you are, the connected services, the unread total and the version. When the terminal changes width,
 termsg clears it and prints the whole transcript again at the new width. When you quit, the transcript stays
 in the terminal and the editor and footer are gone.
@@ -88,6 +89,22 @@ termsg disconnect <service>   # unlink a service and delete its keychain items a
 The config lives in `$XDG_CONFIG_HOME/termsg/config.json` (default `~/.config/termsg/config.json`)
 and holds only non-secret fields; secrets are keychain items named `<service>:<key>` under `termsg`.
 
+## Editor keys
+
+Like omo, Enter sends and Shift+Enter starts a new line; the lines go out as one message.
+
+| Key                                   | Does                                        |
+| ------------------------------------- | ------------------------------------------- |
+| Enter, Ctrl+Enter                     | send the whole input                        |
+| Shift+Enter, Alt/Option+Enter, Ctrl+J | new line                                    |
+| `\` then Enter                        | new line, for terminals without Shift+Enter |
+| Backspace at the start of a line      | join it with the line above                 |
+| Home / End, Ctrl+A / Ctrl+E           | start / end of the current line             |
+
+termsg turns on the kitty keyboard protocol in terminals that support it (kitty, Ghostty, WezTerm, iTerm2,
+foot, ...), which is what lets them report Shift+Enter, and turns it off again on every way out. A paste goes
+into the editor with its line breaks and is sent only when you press Enter.
+
 ## Input rules
 
 | You type     | Meaning                                                           |
@@ -95,6 +112,9 @@ and holds only non-secret fields; secrets are keychain items named `<service>:<k
 | plain text   | in a chat: send it; in a list: pick the chat by number or name    |
 | `/<command>` | run a command (case-insensitive; Korean and English are the same) |
 | `//text`     | send the text `/text`                                             |
+
+Text and `//text` may span several lines. A command must fit on one line; a command with a line break
+only shows `명령은 한 줄로 입력하세요`.
 
 | Command (Korean / English)          | Does                 |
 | ----------------------------------- | -------------------- |
@@ -144,9 +164,12 @@ bun run fmt            # format the code
 
 PR evidence for the terminal UI:
 `bun scripts/qa/terminal-capture.ts --out <dir> --cols 100 --rows 30 --line /카톡 --resize 60x30 --resize 100x30 --quit /종료 -- bun src/main.ts --demo`
-runs the command in a real PTY of that size, types each `--line`, presses each `--key` (`pageup`, `pagedown`),
-applies each `--resize`, quits, and writes one
-`NN-<step>.png` and `.txt` per step, plus `exit-scrollback` with the whole buffer after the exit.
+runs the command in a real PTY of that size and plays the steps in the order given: `--line` (typed, then
+Enter), `--type` (typed only), `--key` (`pageup`, `pagedown`, `enter`, `shift-enter`), `--paste` (a bracketed
+paste) and `--resize`. Then it types `--quit` and each `--after-quit` with Enter, and writes one
+`NN-<step>.png` and `.txt` per step, plus `exit-scrollback` with the whole buffer after the exit. `--kitty`
+answers the kitty keyboard protocol query like a supporting terminal and writes `kitty.txt` with how often the
+protocol was pushed and popped.
 `bun scripts/qa/keychain-connect.ts` runs connect, status and disconnect against the real keychain
 with a test-only service and the `termsg-qa` keychain service, then removes what it created.
 
