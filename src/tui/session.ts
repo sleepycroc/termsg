@@ -14,6 +14,7 @@ import { liveAdapters } from "./live-adapters.ts";
 import type { ChatsView, ServiceStatus } from "./suggest.ts";
 import {
   appendEntry,
+  forgetUnread,
   introEntry,
   stepBody,
   trackUnread,
@@ -116,6 +117,7 @@ export function createSession(services: SessionServices): Session {
     },
     disconnected: (service) => {
       known.forget(service);
+      unread = forgetUnread(unread, service);
       if (belongsTo(state.view, service)) apply(goHome(state));
       else publish(undefined);
     },

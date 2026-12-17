@@ -33,7 +33,8 @@ export function stepBody(outputs: readonly Output[]): EntryBody | undefined {
 /** Unread counts per chat as last shown; opening a chat reads it, a notification adds one. */
 export type Unread = ReadonlyMap<string, number>;
 
-const chatKey = (service: ServiceId, id: ChatId): string => `${service}\u0000${id}`;
+const serviceKey = (service: ServiceId): string => `${service}\u0000`;
+const chatKey = (service: ServiceId, id: ChatId): string => `${serviceKey(service)}${id}`;
 
 export function trackUnread(unread: Unread, output: Output): Unread {
   switch (output.kind) {
@@ -61,6 +62,11 @@ export function trackUnread(unread: Unread, output: Output): Unread {
     default:
       return assertNever(output);
   }
+}
+
+/** Without the counts of `service`, whose chats left with its disconnect. */
+export function forgetUnread(unread: Unread, service: ServiceId): Unread {
+  return new Map([...unread].filter(([key]) => !key.startsWith(serviceKey(service))));
 }
 
 export const unreadTotal = (unread: Unread): number =>

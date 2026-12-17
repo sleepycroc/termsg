@@ -148,6 +148,8 @@ describe("/연결해제", () => {
     await tui.waitFor((t) => t.includes("슬랙 연결을 해제했어요"), "the disconnected notice");
     await waitPrompt(tui, ">");
     expect(footer(tui)).not.toContain("슬랙");
+    // Only slack was connected, so its unread chats leave the total with it.
+    expect(tui.live().footer[1]).toStartWith("안 읽음 0");
     expect(store.entries().size).toBe(0);
     expect((await readConfig(configDir)).services.size).toBe(0);
     // The chats known of the service went with it.
