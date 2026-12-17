@@ -22,7 +22,7 @@ const SERVICE_ALIASES: readonly (readonly [string, ServiceId])[] = [
 ];
 
 describe("commandCatalogue", () => {
-  test("lists the service words first, then search, back, home, help and quit", () => {
+  test("lists the service words first, then the fixed commands", () => {
     expect(commandCatalogue().map(({ ko, takesArg }) => `${ko}:${takesArg}`)).toEqual([
       "문자:none",
       "슬랙:none",
@@ -33,6 +33,9 @@ describe("commandCatalogue", () => {
       "검색:required",
       "뒤로:none",
       "홈:none",
+      "연결:optional",
+      "연결해제:required",
+      "취소:none",
       "도움:none",
       "종료:none",
     ]);
@@ -40,7 +43,7 @@ describe("commandCatalogue", () => {
 
   test("every word of an entry parses as its command", () => {
     for (const { ko, aliases } of commandCatalogue()) {
-      const parsed = [ko, ...aliases].map((word) => parseInput(`/${word} x`));
+      const parsed = [ko, ...aliases].map((word) => parseInput(`/${word} 슬랙`));
       expect(parsed.every((input) => input.kind === "command")).toBe(true);
       expect(new Set(parsed.map((input) => JSON.stringify(input))).size).toBe(1);
     }

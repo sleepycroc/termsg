@@ -45,6 +45,12 @@ export function noticeText(notice: Notice): string {
       return `모르는 명령이에요: /${notice.command} (/도움 으로 목록 보기)`;
     case "missingQuery":
       return "검색어를 함께 입력해 주세요: /검색 <검색어>";
+    case "missingService":
+      return "어떤 서비스를 해제할지 적어 주세요 (예: /연결해제 슬랙)";
+    case "unknownService":
+      return `모르는 서비스예요: ${notice.word} (/연결 로 목록 보기)`;
+    case "nothingToCancel":
+      return "취소할 연결이 없어요.";
     case "multilineCommand":
       return "명령은 한 줄로 입력하세요";
     case "noResults":

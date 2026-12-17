@@ -29,6 +29,9 @@ describe("the command provider", () => {
       "/검색",
       "/뒤로",
       "/홈",
+      "/연결",
+      "/연결해제",
+      "/취소",
       "/도움",
       "/종료",
     ]);
@@ -53,8 +56,8 @@ describe("the command provider", () => {
   });
 
   test("prefix matches come before substring matches", () => {
-    // `s` starts sms, slack and search, and is inside discord and instagram.
-    expect(firstWords("s")).toEqual(["문자", "슬랙", "검색", "디코", "인스타"]);
+    // `s` starts sms, slack and search, and is inside discord, instagram and disconnect.
+    expect(firstWords("s")).toEqual(["문자", "슬랙", "검색", "디코", "인스타", "연결해제"]);
   });
 
   test("no match is an empty view with the no-match row", () => {

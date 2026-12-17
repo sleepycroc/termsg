@@ -1,5 +1,5 @@
 import { AdapterError } from "./errors.ts";
-import { helpEntries, parseInput, type ParsedInput } from "./input.ts";
+import { helpEntries, parseInput, type InputProblem, type ParsedInput } from "./input.ts";
 import {
   applyIncoming,
   hintOr,
@@ -13,6 +13,7 @@ import {
 import type {
   NavigatorInput,
   NavigatorState,
+  Notice,
   Output,
   SearchHit,
   ServiceFailure,
@@ -76,6 +77,21 @@ function onText(state: NavigatorState, text: string): Step {
   }
 }
 
+function problemNotice(problem: InputProblem): Notice {
+  switch (problem.kind) {
+    case "unknownCommand":
+      return { code: "unknownCommand", command: problem.command };
+    case "unknownService":
+      return { code: "unknownService", word: problem.word };
+    case "missingQuery":
+    case "missingService":
+    case "multilineCommand":
+      return { code: problem.kind };
+    default:
+      return assertNever(problem);
+  }
+}
+
 function onLine(state: NavigatorState, parsed: ParsedInput): Step {
   switch (parsed.kind) {
     case "empty":
@@ -83,12 +99,7 @@ function onLine(state: NavigatorState, parsed: ParsedInput): Step {
     case "text":
       return onText(state, parsed.text);
     case "invalid":
-      return notice(
-        state,
-        parsed.problem.kind === "unknownCommand"
-          ? { code: "unknownCommand", command: parsed.problem.command }
-          : { code: parsed.problem.kind },
-      );
+      return notice(state, problemNotice(parsed.problem));
     case "command": {
       const { command } = parsed;
       switch (command.name) {
@@ -106,6 +117,11 @@ function onLine(state: NavigatorState, parsed: ParsedInput): Step {
           return back(state);
         case "home":
           return goHome(state);
+        case "connect":
+        case "disconnect":
+          return { ...step(state), account: command };
+        case "cancel":
+          return notice(state, { code: "nothingToCancel" });
         case "help":
           return step(state, [], [{ kind: "help", entries: helpEntries() }]);
         case "quit":

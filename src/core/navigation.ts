@@ -1,5 +1,5 @@
 import type { AdapterErrorKind } from "./errors.ts";
-import type { HelpEntry } from "./input.ts";
+import type { AccountCommand, HelpEntry } from "./input.ts";
 import type { ReadMarks } from "./read-marks.ts";
 import type { AdapterEvent, Chat, ChatId, Message, MessageId, ServiceId } from "./types.ts";
 
@@ -101,6 +101,9 @@ export type Notice =
   | { readonly code: "alreadyHome" }
   | { readonly code: "unknownCommand"; readonly command: string }
   | { readonly code: "missingQuery" }
+  | { readonly code: "missingService" }
+  | { readonly code: "unknownService"; readonly word: string }
+  | { readonly code: "nothingToCancel" }
   | { readonly code: "multilineCommand" }
   | { readonly code: "noResults"; readonly query: string }
   | { readonly code: "pickByNumber" };
@@ -134,4 +137,6 @@ export interface Step {
   readonly effects: readonly Effect[];
   readonly output: readonly Output[];
   readonly quit: boolean;
+  /** `/연결` or `/연결해제`, which the front end runs outside the navigator. */
+  readonly account: AccountCommand | undefined;
 }
