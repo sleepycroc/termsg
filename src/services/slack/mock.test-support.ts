@@ -6,11 +6,15 @@ import type { SlackOptions } from "./config.ts";
 export interface RecordedCall {
   readonly method: string;
   readonly authorization: string | null;
+  readonly cookie: string | null;
+  readonly userAgent: string | null;
   readonly params: Readonly<Record<string, string>>;
 }
 
 type Reply = Response | Readonly<Record<string, unknown>>;
 type Handler = (params: Readonly<Record<string, string>>) => Reply;
+/** Answers a path outside `/api/` (a magic link, a sign-in page). */
+type Route = (request: Request) => Response;
 
 class Signal<T> {
   private readonly queued: T[] = [];
@@ -32,16 +36,25 @@ class Signal<T> {
 export interface SlackMock {
   readonly calls: RecordedCall[];
   readonly socketUrl: string;
+  /** The mock's root, `http://127.0.0.1:<port>/`. */
+  readonly root: string;
   readonly connections: Signal<ServerWebSocket>;
+  /** The headers of every WebSocket upgrade, in order. */
+  readonly upgrades: Headers[];
+  /** Every frame a client sent on a socket, parsed. */
+  readonly frames: Signal<Readonly<Record<string, unknown>>>;
   readonly acks: Signal<string>;
   readonly sleeps: number[];
   /** Every authorize URL a browser opened; each redirects back with `MOCK_CODE`. */
   readonly authorizes: URL[];
   handle(method: string, handler: Handler): void;
+  route(path: string, route: Route): void;
   callsTo(method: string): RecordedCall[];
   options(): SlackOptions;
   /** Runs one poll tick of a subscribed adapter and waits for it. */
   poll(): Promise<void>;
+  /** Runs one RTM ping tick and waits for it. */
+  ping(): Promise<void>;
   stop(): Promise<void>;
 }
 
@@ -75,14 +88,39 @@ function approve(url: URL): Response {
   return Response.redirect(back.href, 302);
 }
 
+/** The query and the form (urlencoded or multipart) of `request`, as strings. */
+async function paramsOf(request: Request, url: URL): Promise<Record<string, string>> {
+  const params: Record<string, string> = Object.fromEntries(url.searchParams);
+  if (request.method !== "POST") return params;
+  if ((request.headers.get("content-type") ?? "").startsWith("multipart/form-data")) {
+    for (const [key, value] of await request.formData())
+      params[key] = typeof value === "string" ? value : value.name;
+    return params;
+  }
+  return { ...params, ...Object.fromEntries(new URLSearchParams(await request.text())) };
+}
+
+function ticker(
+  set: (tick: (() => Promise<void>) | undefined) => void,
+): SlackOptions["pollTicker"] {
+  return (tick) => {
+    set(tick);
+    return () => set(undefined);
+  };
+}
+
 export function startSlackMock(): SlackMock {
   const handlers = new Map<string, Handler>();
+  const routes = new Map<string, Route>();
   const calls: RecordedCall[] = [];
   const connections = new Signal<ServerWebSocket>();
+  const upgrades: Headers[] = [];
+  const frames = new Signal<Readonly<Record<string, unknown>>>();
   const acks = new Signal<string>();
   const sleeps: number[] = [];
   const authorizes: URL[] = [];
   let pollTick: (() => Promise<void>) | undefined;
+  let pingTick: (() => Promise<void>) | undefined;
 
   const server: Server<undefined> = Bun.serve({
     hostname: "127.0.0.1",
@@ -95,11 +133,20 @@ export function startSlackMock(): SlackMock {
         return approve(url);
       }
       if (path === "/socket") {
+        upgrades.push(request.headers);
         return srv.upgrade(request) ? undefined : new Response("upgrade failed", { status: 400 });
       }
+      const route = routes.get(path);
+      if (route !== undefined) return route(request);
       const method = path.replace(/^\/api\//, "");
-      const params = Object.fromEntries(new URLSearchParams(await request.text()));
-      calls.push({ method, authorization: request.headers.get("authorization"), params });
+      const params = await paramsOf(request, url);
+      calls.push({
+        method,
+        authorization: request.headers.get("authorization"),
+        cookie: request.headers.get("cookie"),
+        userAgent: request.headers.get("user-agent"),
+        params,
+      });
       const reply = handlers.get(method)?.(params) ?? { ok: false, error: "unknown_method" };
       return reply instanceof Response ? reply : Response.json(reply);
     },
@@ -109,9 +156,9 @@ export function startSlackMock(): SlackMock {
       },
       message(_ws, data) {
         const frame: unknown = JSON.parse(String(data));
-        if (typeof frame === "object" && frame !== null && "envelope_id" in frame) {
-          acks.push(String(frame.envelope_id));
-        }
+        if (typeof frame !== "object" || frame === null) return;
+        frames.push({ ...frame });
+        if ("envelope_id" in frame) acks.push(String(frame.envelope_id));
       },
     },
   });
@@ -119,28 +166,38 @@ export function startSlackMock(): SlackMock {
   return {
     calls,
     socketUrl: `ws://${server.hostname}:${server.port}/socket`,
+    root: server.url.href,
     connections,
+    upgrades,
+    frames,
     acks,
     sleeps,
     authorizes,
     handle: (method, handler) => handlers.set(method, handler),
+    route: (path, route) => routes.set(path, route),
     callsTo: (method) => calls.filter((c) => c.method === method),
     options: () => ({
       baseUrl: new URL("/api/", server.url).href,
       sleep: async (ms) => {
         sleeps.push(ms);
       },
-      pollTicker: (tick) => {
+      pollTicker: ticker((tick) => {
         pollTick = tick;
-        return () => {
-          pollTick = undefined;
-        };
-      },
+      }),
+      pingTicker: ticker((tick) => {
+        pingTick = tick;
+      }),
       loginPort: 0,
+      appBaseUrl: server.url.href,
+      signinUrl: new URL("/signin", server.url).href,
     }),
     poll: () => {
       if (pollTick === undefined) throw new Error("polling is not running");
       return pollTick();
+    },
+    ping: () => {
+      if (pingTick === undefined) throw new Error("RTM pings are not running");
+      return pingTick();
     },
     stop: () => server.stop(true),
   };

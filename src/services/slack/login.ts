@@ -54,7 +54,7 @@ export function userTokenOf(answer: Readonly<Record<string, unknown>>): string {
 export function slackLogin(options: SlackOptions): BrowserLogin {
   return {
     fills: ["userToken"],
-    skips: [],
+    skips: ["sessionToken", "sessionCookie"],
     provider: () => "slack",
     available: () => true,
     async run(ctx) {
