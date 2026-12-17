@@ -1,3 +1,6 @@
+import { join } from "node:path";
+import { findBrowser } from "../../auth/cookie-login-browser.ts";
+import { cookieLogin, type CookieLoginOptions } from "../../auth/cookie-login.ts";
 import type { ServiceDefinition } from "../../core/adapter.ts";
 import { AdapterError } from "../../core/errors.ts";
 import {
@@ -16,8 +19,20 @@ const NOTICE =
   "browser session cookies. Instagram does not support this: it may ask you to log in again, " +
   "show a security challenge, or restrict the account. termsg polls slowly and never resends.";
 
+/** Where the browser login goes; tests point it at a page on 127.0.0.1 and a fake browser. */
+export type InstagramLogin = Pick<CookieLoginOptions, "url" | "domain"> &
+  Partial<Pick<CookieLoginOptions, "launch" | "tick">>;
+
+export const INSTAGRAM_LOGIN: InstagramLogin = {
+  url: "https://www.instagram.com/accounts/login/",
+  domain: "instagram.com",
+};
+
+const COOKIES = ["sessionid", "csrftoken", "ds_user_id"];
+
 export function createInstagramService(
   options: InstagramOptions = DEFAULT_INSTAGRAM_OPTIONS,
+  login: InstagramLogin = INSTAGRAM_LOGIN,
 ): ServiceDefinition {
   return {
     id: "instagram",
@@ -41,6 +56,21 @@ export function createInstagramService(
         help: "the ds_user_id cookie of instagram.com (your numeric account id)",
       },
     ],
+    login: {
+      fills: COOKIES,
+      skips: [],
+      provider: () => undefined,
+      available: () => true,
+      run: async (ctx) =>
+        cookieLogin({
+          ...login,
+          browser: findBrowser(ctx.browserPath),
+          profiles: join(ctx.stateDir, "login-profiles"),
+          names: COOKIES,
+          signal: ctx.signal,
+          waiting: () => ctx.waiting(),
+        }),
+    },
     notice: () => NOTICE,
     create: (ctx) => createInstagramAdapter(ctx, options),
     async verify(ctx) {
