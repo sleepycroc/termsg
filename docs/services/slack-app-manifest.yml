@@ -1,0 +1,35 @@
+# termsg's Slack app. Create a NEW app from this manifest (Create New App > From a manifest);
+# PKCE makes the app a public client for good, so never paste it over an existing app.
+# See docs/services/slack.md.
+display_information:
+  name: termsg
+  description: Personal terminal client
+oauth_config:
+  redirect_urls:
+    - http://localhost:47615/slack/callback
+  scopes:
+    user:
+      - channels:read
+      - channels:history
+      - groups:read
+      - groups:history
+      - im:read
+      - im:history
+      - mpim:read
+      - mpim:history
+      - chat:write
+      - search:read
+      - users:read
+  pkce_enabled: true
+settings:
+  event_subscriptions:
+    user_events:
+      - message.channels
+      - message.groups
+      - message.im
+      - message.mpim
+  interactivity:
+    is_enabled: false
+  org_deploy_enabled: false
+  socket_mode_enabled: true
+  token_rotation_enabled: false

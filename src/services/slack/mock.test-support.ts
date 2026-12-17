@@ -35,6 +35,8 @@ export interface SlackMock {
   readonly connections: Signal<ServerWebSocket>;
   readonly acks: Signal<string>;
   readonly sleeps: number[];
+  /** Every authorize URL a browser opened; each redirects back with `MOCK_CODE`. */
+  readonly authorizes: URL[];
   handle(method: string, handler: Handler): void;
   callsTo(method: string): RecordedCall[];
   options(): SlackOptions;
@@ -43,18 +45,55 @@ export interface SlackMock {
   stop(): Promise<void>;
 }
 
+export const MOCK_CODE = "mock-code";
+
+/** Stands in for the owner's browser: opens `url` and follows the redirects, as after approving. */
+export async function browse(url: string): Promise<void> {
+  await (await fetch(url)).text();
+}
+
+/**
+ * Holds one port on both loopback addresses, as `localhost` binds whichever of `::1` and
+ * `127.0.0.1` is free. `release` frees it.
+ */
+export function occupyLoopbackPort(): { readonly port: number; release(): Promise<void> } {
+  const ipv4 = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() });
+  const port = ipv4.port ?? 0;
+  const ipv6 = Bun.serve({ hostname: "::1", port, fetch: () => new Response() });
+  return {
+    port,
+    release: async () => {
+      await Promise.all([ipv4.stop(true), ipv6.stop(true)]);
+    },
+  };
+}
+
+function approve(url: URL): Response {
+  const back = new URL(url.searchParams.get("redirect_uri") ?? "");
+  back.searchParams.set("code", MOCK_CODE);
+  back.searchParams.set("state", url.searchParams.get("state") ?? "");
+  return Response.redirect(back.href, 302);
+}
+
 export function startSlackMock(): SlackMock {
   const handlers = new Map<string, Handler>();
   const calls: RecordedCall[] = [];
   const connections = new Signal<ServerWebSocket>();
   const acks = new Signal<string>();
   const sleeps: number[] = [];
+  const authorizes: URL[] = [];
   let pollTick: (() => Promise<void>) | undefined;
 
   const server: Server<undefined> = Bun.serve({
+    hostname: "127.0.0.1",
     port: 0,
     async fetch(request, srv) {
-      const path = new URL(request.url).pathname;
+      const url = new URL(request.url);
+      const path = url.pathname;
+      if (path === "/oauth/v2/authorize") {
+        authorizes.push(url);
+        return approve(url);
+      }
       if (path === "/socket") {
         return srv.upgrade(request) ? undefined : new Response("upgrade failed", { status: 400 });
       }
@@ -83,6 +122,7 @@ export function startSlackMock(): SlackMock {
     connections,
     acks,
     sleeps,
+    authorizes,
     handle: (method, handler) => handlers.set(method, handler),
     callsTo: (method) => calls.filter((c) => c.method === method),
     options: () => ({
@@ -96,6 +136,7 @@ export function startSlackMock(): SlackMock {
           pollTick = undefined;
         };
       },
+      loginPort: 0,
     }),
     poll: () => {
       if (pollTick === undefined) throw new Error("polling is not running");
