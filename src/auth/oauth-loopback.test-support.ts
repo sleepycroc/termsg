@@ -25,16 +25,6 @@ export function portOf(server: { readonly port: number | undefined }): number {
   return server.port;
 }
 
-export const serveOn = (hostname: string, port: number) =>
-  track(Bun.serve({ hostname, port, fetch: () => new Response() }));
-
-/** Throws, failing the test, unless `port` binds on both 127.0.0.1 and ::1 again. */
-export async function bindBoth(port: number): Promise<void> {
-  const held = [serveOn("127.0.0.1", port), serveOn("::1", port)];
-  await Promise.all(held.map((server) => server.stop(true)));
-  if (held.some((server) => server.port !== port)) throw new Error(`${port} did not bind twice`);
-}
-
 export const redirectPort = (url: string) =>
   Number(new URL(new URL(url).searchParams.get("redirect_uri") ?? "").port);
 
@@ -52,21 +42,58 @@ const bunListenError = (port: number) =>
     syscall: "listen",
   });
 
-/** `Bun.serve` except where `fails` says to throw; records every bind and which stay open. */
-export function injectedListen(fails: (hostname: string, port: number) => boolean) {
+/** A server the login started, with the force flag of every stop it received. */
+export interface RecordedServer {
+  readonly hostname: string;
+  readonly port: number;
+  readonly stops: boolean[];
+}
+
+/** A server on `hostname:port` that was stopped exactly once, with `force`. */
+export const stopped = (hostname: string, port: number, force: boolean): RecordedServer => ({
+  hostname,
+  port,
+  stops: [force],
+});
+
+/** Settles on a later macrotask, so a stop the login forgets to await is still open when it settles. */
+const macrotask = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+/** The first port a fake invents for a port 0 bind; each later one adds 1. */
+const INVENTED_PORT = 50_000;
+
+/**
+ * Records every bind the login attempts and every server it starts. Where `fails` says so the bind
+ * throws Bun's listen error. By default no socket opens and port 0 gets an invented port; `real`
+ * wraps `Bun.serve` for tests whose browser must connect, which always bind port 0. A server leaves
+ * `open` only once its stop has resolved.
+ */
+export function recordingListen(
+  fails: (hostname: string, port: number) => boolean = () => false,
+  { real = false } = {},
+) {
   const calls: [string, number][] = [];
-  const open = new Set<unknown>();
+  const servers: RecordedServer[] = [];
+  const open = new Set<RecordedServer>();
+  let invented = INVENTED_PORT;
   const listen: Listen = (hostname, port, fetch) => {
     calls.push([hostname, port]);
     if (fails(hostname, port)) throw bunListenError(port);
-    const server = track(Bun.serve({ hostname, port, fetch }));
-    open.add(server);
+    const server = real ? track(Bun.serve({ hostname, port, fetch })) : undefined;
+    const given = server === undefined ? (port === 0 ? invented++ : port) : portOf(server);
+    const recorded: RecordedServer = { hostname, port: given, stops: [] };
+    servers.push(recorded);
+    open.add(recorded);
     return {
-      port: server.port,
-      stop: (force) => (open.delete(server), server.stop(force)),
+      port: given,
+      stop: async (force) => {
+        recorded.stops.push(force);
+        await (server === undefined ? macrotask() : server.stop(force));
+        open.delete(recorded);
+      },
     };
   };
-  return { listen, calls, open };
+  return { listen, calls, servers, open };
 }
 
 /** An authorization server on 127.0.0.1 that redirects back at once and issues a token. */
@@ -94,14 +121,6 @@ export function mockAuth(answer: Answer) {
     }),
   );
   return { authorized, exchanged, url: (path: string) => new URL(path, server.url).href };
-}
-
-/** A port that was free a moment ago. */
-export async function freePort(): Promise<number> {
-  const probe = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() });
-  const port = portOf(probe);
-  await probe.stop(true);
-  return port;
 }
 
 export function options(
