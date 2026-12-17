@@ -28,7 +28,7 @@ export function createSlackService(
         help: `Basic Information > App-Level Tokens (connections:write) for realtime; without it termsg polls every 5 s`,
       },
     ],
-    login: slackLogin(options),
+    logins: [{ id: "browser", label: "브라우저", ...slackLogin(options) }],
     create: (ctx) => createSlackAdapter(ctx, options),
     async verify(ctx) {
       const tokens = slackTokens(ctx.credentials);

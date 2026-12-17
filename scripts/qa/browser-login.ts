@@ -53,26 +53,30 @@ const qaSlack: ServiceDefinition = {
     { key: "workspace", label: "Workspace", secret: false, help: "QA 워크스페이스 이름" },
     { key: "token", label: "Token", secret: true, help: "" },
   ],
-  login: {
-    fills: ["token"],
-    skips: [],
-    provider: () => "slack",
-    available: () => true,
-    async run(ctx) {
-      const json = await oauthLoopback({
-        authorizeUrl: new URL("/authorize", auth.url).href,
-        tokenUrl: new URL("/token", auth.url).href,
-        clientId: ctx.oauth.slack?.clientId ?? "",
-        params: { user_scope: "im:history" },
-        redirect: { host: "127.0.0.1", port: callbackPort, path: "/callback" },
-        signal: ctx.signal,
-        waiting: (url) => ctx.waiting(url),
-        openUrl: (url) => ctx.openUrl(url),
-        fetch: (input, init) => fetch(input, init),
-      });
-      return { token: String(json["access_token"]) };
+  logins: [
+    {
+      id: "browser",
+      label: "브라우저",
+      fills: ["token"],
+      skips: [],
+      provider: () => "slack",
+      available: () => true,
+      async run(ctx) {
+        const json = await oauthLoopback({
+          authorizeUrl: new URL("/authorize", auth.url).href,
+          tokenUrl: new URL("/token", auth.url).href,
+          clientId: ctx.oauth.slack?.clientId ?? "",
+          params: { user_scope: "im:history" },
+          redirect: { host: "127.0.0.1", port: callbackPort, path: "/callback" },
+          signal: ctx.signal,
+          waiting: (url) => ctx.waiting(url),
+          openUrl: (url) => ctx.openUrl(url),
+          fetch: (input, init) => fetch(input, init),
+        });
+        return { token: String(json["access_token"]) };
+      },
     },
-  },
+  ],
   create: () => createDemoAdapter("slack", DEMO_SEED.slack, () => new Date()),
   async verify({ credentials }) {
     if (!(credentials["token"] ?? "").startsWith("xoxp-qa-")) {

@@ -26,7 +26,7 @@ afterEach(async () => {
 const WAITING = `${TUI_TEXTS.loginWaiting} ${TUI_TEXTS.loginUrlHint}`;
 
 async function toMethod(gate: ReturnType<typeof gatedLogin>) {
-  current = await launchConnect([fakeDefinition("slack", { login: gate.login })]);
+  current = await launchConnect([fakeDefinition("slack", { logins: [gate.login] })]);
   const { tui } = current;
   await waitPrompt(tui, ">");
   tui.submit("/연결 슬랙");
@@ -83,7 +83,7 @@ describe("/연결 with a browser login", () => {
 
   test("an unavailable login asks no method", async () => {
     current = await launchConnect([
-      fakeDefinition("slack", { login: gatedLogin({ available: () => false }).login }),
+      fakeDefinition("slack", { logins: [gatedLogin({ available: () => false }).login] }),
     ]);
     const { tui } = current;
     await waitPrompt(tui, ">");

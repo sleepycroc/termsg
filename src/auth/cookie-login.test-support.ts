@@ -30,6 +30,8 @@ export interface FakeBrowserScript {
 }
 
 const ONBOARDING_PAGE = "chrome-extension://aside/main.html#/onboarding/splash";
+export const FAKE_USER_AGENT = "Mozilla/5.0 (Fake) FakeBrowser/1.0";
+const SESSION = "session-1";
 
 const created = (targetId: string, type: string, url: string) =>
   JSON.stringify({
@@ -38,6 +40,11 @@ const created = (targetId: string, type: string, url: string) =>
   });
 const destroyed = (targetId: string) =>
   JSON.stringify({ method: "Target.targetDestroyed", params: { targetId } });
+const changed = (targetId: string, url: string) =>
+  JSON.stringify({
+    method: "Target.targetInfoChanged",
+    params: { targetInfo: { targetId, type: "page", url } },
+  });
 
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -45,12 +52,17 @@ const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
 /**
  * A stand-in for a Chromium browser: `launch` writes `DevToolsActivePort` into the profile the
  * command names, and a CDP websocket on 127.0.0.1 answers the browser-target methods the login
- * uses. It starts on one page of its own; `Target.createTarget` opens `page-1` on the given URL.
+ * uses. It starts on one page of its own; `Target.createTarget` opens `page-1`, which
+ * `Target.attachToTarget` attaches as `session-1` (only as a flat session, like the session routing
+ * expects), and its `Page.navigate` opens the login URL.
  */
 export function fakeBrowser(script: FakeBrowserScript = {}) {
   const methods: string[] = [];
   const commands: (readonly string[])[] = [];
   const opened: string[] = [];
+  const scripts: string[] = [];
+  const preloaded: unknown[] = [];
+  const attached: unknown[] = [];
   let onboarding = script.onboarding === true;
   let openedDuringOnboarding = false;
   let ownPage = onboarding ? "onboarding-1" : "blank-1";
@@ -72,11 +84,32 @@ export function fakeBrowser(script: FakeBrowserScript = {}) {
       message(ws, data) {
         const message: unknown = JSON.parse(String(data));
         if (!isRecord(message)) return;
-        const { id, method } = message;
+        const { id, method, sessionId } = message;
         methods.push(String(method));
+        const params = isRecord(message["params"]) ? message["params"] : {};
         const reply = (result: Readonly<Record<string, unknown>>) =>
-          ws.send(JSON.stringify({ id, result }));
-        if (method === "Target.setDiscoverTargets") {
+          ws.send(
+            JSON.stringify({ id, result, ...(sessionId === undefined ? {} : { sessionId }) }),
+          );
+        if (sessionId === SESSION) {
+          if (method === "Page.addScriptToEvaluateOnNewDocument")
+            scripts.push(String(params["source"]));
+          if (method === "Page.navigate") {
+            opened.push(String(params["url"]));
+            ws.send(changed("page-1", String(params["url"])));
+          }
+          reply({});
+        } else if (method === "Browser.getVersion") {
+          reply({ product: "Fake/1.0", userAgent: FAKE_USER_AGENT });
+        } else if (method === "Storage.setCookies") {
+          preloaded.push(...(Array.isArray(params["cookies"]) ? params["cookies"] : []));
+          reply({});
+        } else if (method === "Target.attachToTarget") {
+          attached.push(params);
+          if (params["flatten"] === true) reply({ sessionId: SESSION });
+          else
+            ws.send(JSON.stringify({ id, error: { code: -32602, message: "flatten required" } }));
+        } else if (method === "Target.setDiscoverTargets") {
           ws.send(created("worker-1", "service_worker", "chrome-extension://aside/bg.js"));
           ws.send(
             onboarding
@@ -85,8 +118,7 @@ export function fakeBrowser(script: FakeBrowserScript = {}) {
           );
           reply({});
         } else if (method === "Target.createTarget") {
-          const url = isRecord(message["params"]) ? String(message["params"]["url"]) : "";
-          opened.push(url);
+          const url = String(params["url"]);
           openedDuringOnboarding = onboarding;
           reply({ targetId: "page-1" });
           ws.send(created("page-1", "page", url));
@@ -128,7 +160,13 @@ export function fakeBrowser(script: FakeBrowserScript = {}) {
     methods,
     commands,
     opened,
+    scripts,
+    preloaded,
+    attached,
     kills,
+    /** Sends an event of the login page's session (or of another `sessionId`), as a page would. */
+    pageEvent: (method: string, params: Readonly<Record<string, unknown>>, sessionId = SESSION) =>
+      socket?.send(JSON.stringify({ method, params, sessionId })),
     profile: () => profile,
     cookieCalls: () => cookieCalls,
     closePage: () => socket?.send(destroyed("page-1")),

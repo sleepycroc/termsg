@@ -5,16 +5,13 @@ import { connect } from "../config/accounts.ts";
 import { FIXED_NOW, scriptedPrompter } from "../config/fixtures.test-support.ts";
 import { loadAdapters, type LoadEnv } from "../config/load.ts";
 import { memoryStore } from "../config/store.ts";
-import type {
-  BrowserLogin,
-  Credentials,
-  LoginContext,
-  ServiceDefinition,
-} from "../core/adapter.ts";
+import type { Credentials, LoginContext, LoginMethod, ServiceDefinition } from "../core/adapter.ts";
 import { AdapterError } from "../core/errors.ts";
 import type { ServiceId } from "../core/types.ts";
 import { createDemoAdapter } from "../services/demo/adapter.ts";
 import { DEMO_SEED } from "../services/demo/data.ts";
+import type { Clock } from "./clock.ts";
+import type { TerminalSize } from "./layout.ts";
 import { KEYS, runTui } from "./terminal.test-support.ts";
 
 /** The only token the fake services accept; every test asserts it never shows. */
@@ -52,10 +49,12 @@ export const LOGIN_URL = "http://127.0.0.1:9/authorize?state=fake";
  * A browser login filling `token` that shows `LOGIN_URL` and waits until the test calls `finish`
  * or `fail`; `started` resolves with its context once it waits.
  */
-export function gatedLogin(overrides: Partial<BrowserLogin> = {}) {
+export function gatedLogin(overrides: Partial<LoginMethod> = {}) {
   const started = Promise.withResolvers<LoginContext>();
   const result = Promise.withResolvers<Credentials>();
-  const login: BrowserLogin = {
+  const login: LoginMethod = {
+    id: "browser",
+    label: "브라우저",
     fills: ["token"],
     skips: [],
     provider: () => undefined,
@@ -74,6 +73,7 @@ export function gatedLogin(overrides: Partial<BrowserLogin> = {}) {
 export async function launchConnect(
   definitions: readonly ServiceDefinition[],
   preconnected: readonly ServiceId[] = [],
+  { size = SIZE, clock }: { readonly size?: TerminalSize; readonly clock?: Clock } = {},
 ) {
   const root = await mkdtemp(join(tmpdir(), "termsg-connect-"));
   const store = memoryStore();
@@ -88,7 +88,12 @@ export async function launchConnect(
     await connect(def, { ...config, prompter, out: () => {}, err: () => {} });
   }
   const loaded = await loadAdapters(config);
-  const tui = runTui({ loaded, config }, SIZE, { demo: false, mode: "regular" }, true);
+  const options = {
+    demo: false,
+    mode: "regular" as const,
+    ...(clock === undefined ? {} : { clock }),
+  };
+  const tui = runTui({ loaded, config }, size, options, true);
   return {
     tui,
     store,

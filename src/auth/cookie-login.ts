@@ -1,20 +1,53 @@
-import { mkdir, mkdtemp, readdir, readFile, readlink, rm, stat } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { AdapterError } from "../core/errors.ts";
+import { Cdp, isRecord, openSocket, type CdpParams, type CdpSession } from "./cdp.ts";
 import { browserName } from "./cookie-login-browser.ts";
+import {
+  endLeftovers,
+  endpoint,
+  LAUNCH_TIMEOUT_MS,
+  removeStaleProfiles,
+} from "./cookie-login-profile.ts";
 
 /**
  * A cookie login: a Chromium-family browser on a fresh temporary profile opens the login page, and
- * termsg reads the session cookies over the Chrome DevTools Protocol once the owner has logged in.
- * The owner's own profile is never used, and the browser and its profile are gone before this
- * settles.
+ * termsg reads the session over the Chrome DevTools Protocol once the owner has logged in. The
+ * owner's own profile is never used, and the browser and its profile are gone before this settles.
  */
 export interface BrowserProcess {
   readonly exited: Promise<unknown>;
   kill(signal: "SIGTERM" | "SIGKILL"): void;
 }
 
-export interface CookieLoginOptions {
+/** A cookie as `Storage.getCookies` reports it. */
+export interface Cookie {
+  readonly name: string;
+  readonly value: string;
+  readonly domain: string;
+  readonly path?: string;
+}
+
+/** A cookie for `Storage.setCookies` (`Network.CookieParam`: a `url` or a `domain`). */
+export interface CookieParam {
+  readonly name: string;
+  readonly value: string;
+  readonly url?: string;
+  readonly domain?: string;
+  readonly path?: string;
+  readonly secure?: boolean;
+  readonly httpOnly?: boolean;
+  /** Seconds since the epoch; a session cookie without it. */
+  readonly expires?: number;
+}
+
+/** What `done` sees on every tick: the login page's URL and every cookie of the browser. */
+export interface LoginState {
+  readonly url: string;
+  readonly cookies: readonly Cookie[];
+}
+
+export interface CookieLoginOptions<T> {
   /** The browser executable, from `findBrowser`. */
   readonly browser: string;
   readonly url: string;
@@ -23,21 +56,31 @@ export interface CookieLoginOptions {
    * login first removes the profiles in it that no browser uses any more (termsg killed mid-login).
    */
   readonly profiles: string;
-  /** Cookies of this domain or its subdomains count. */
-  readonly domain: string;
-  readonly names: readonly string[];
   readonly signal: AbortSignal;
   /** Told once the browser was started. */
   waiting(): void;
-  /** Resolves when the next cookie check is due (default every second) or the signal aborts. */
+  /** Run in the login page before any of its documents (`Page.addScriptToEvaluateOnNewDocument`). */
+  readonly initScripts?: readonly string[];
+  /** Set in the fresh profile before the login page opens. */
+  readonly preloadCookies?: readonly CookieParam[];
+  /** Called with the login page's session before it loads the URL (enable domains, listen). */
+  onPage?(session: CdpSession): Promise<void> | void;
+  /** Checked every tick; the login ends with the first value that is not `undefined`. */
+  done(state: LoginState, session: CdpSession): Promise<T | undefined>;
+  /** Resolves when the next check is due (default every second) or the signal aborts. */
   readonly tick?: (signal: AbortSignal) => Promise<void>;
   readonly launch?: (command: readonly string[]) => BrowserProcess;
   readonly launchTimeoutMs?: number;
   readonly closeTimeoutMs?: number;
 }
 
+export interface CookieLoginResult<T> {
+  readonly value: T;
+  /** The browser's own User-Agent (`Browser.getVersion`). */
+  readonly userAgent: string;
+}
+
 export const CANCELLED_TEXT = "로그인을 취소했어요";
-const LAUNCH_TIMEOUT_MS = 10_000;
 const CLOSE_TIMEOUT_MS = 5_000;
 const PORT_POLL_MS = 100;
 const TICK_MS = 1_000;
@@ -48,6 +91,10 @@ function spawnBrowser(command: readonly string[]): BrowserProcess {
   const proc = Bun.spawn([...command], { stdio: ["ignore", "ignore", "ignore"] });
   return { exited: proc.exited, kill: (signal) => proc.kill(signal) };
 }
+
+/** For tests and QA only: the real browser with `--headless=new`, so no window opens or takes focus. */
+export const headlessLaunch = (command: readonly string[]): BrowserProcess =>
+  spawnBrowser([...command, "--headless=new"]);
 
 const isWeb = (url: string) => /^https?:/.test(url);
 
@@ -61,7 +108,8 @@ function pageTracker(closed: () => void) {
   return {
     /** A page of the browser's own window is open, not only an extension's first-run page. */
     ready: () => [...pages.values()].some((url) => !url.startsWith("chrome-extension:")),
-    onEvent(method: string, params: Readonly<Record<string, unknown>>) {
+    url: (targetId: string) => pages.get(targetId) ?? "",
+    onEvent(method: string, params: CdpParams) {
       const info = isRecord(params["targetInfo"]) ? params["targetInfo"] : {};
       if (
         (method === "Target.targetCreated" || method === "Target.targetInfoChanged") &&
@@ -87,98 +135,26 @@ const defaultTick = (signal: AbortSignal) =>
     signal.addEventListener("abort", stop, { once: true });
   });
 
-const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-
-function isRunning(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return error instanceof Error && "code" in error && error.code === "EPERM";
-  }
-}
-
-/**
- * Whether a browser may still use `profile`: Chromium's `SingletonLock` links to `<host>-<pid>` of
- * the browser holding it; a profile without one counts while a launch could still be starting.
- */
-async function inUse(profile: string): Promise<boolean> {
-  const lock = await readlink(join(profile, "SingletonLock")).catch(() => undefined);
-  if (lock !== undefined) return isRunning(Number(/-(\d+)$/.exec(lock)?.[1] ?? "0"));
-  const made = await stat(profile).catch(() => undefined);
-  return made !== undefined && Date.now() - made.mtimeMs < LAUNCH_TIMEOUT_MS;
-}
-
-async function removeStaleProfiles(parent: string): Promise<void> {
-  for (const name of await readdir(parent)) {
-    const profile = join(parent, name);
-    if (await inUse(profile)) continue;
-    await endLeftovers(profile);
-    await rm(profile, { recursive: true, force: true });
-  }
-}
-
-/** The browser websocket from `DevToolsActivePort` (port, then path), once it is complete. */
-async function endpoint(profile: string): Promise<string | undefined> {
-  const text = await readFile(join(profile, "DevToolsActivePort"), "utf8").catch(() => "");
-  const [port = "", path = ""] = text.split("\n");
-  return /^\d+$/.test(port) && path.startsWith("/") ? `ws://127.0.0.1:${port}${path}` : undefined;
-}
-
-class Cdp {
-  private nextId = 1;
-  private readonly pending = new Map<number, PromiseWithResolvers<unknown>>();
-
-  constructor(
-    private readonly ws: WebSocket,
-    onEvent: (method: string, params: Readonly<Record<string, unknown>>) => void,
-  ) {
-    ws.addEventListener("message", (event) => {
-      const message: unknown = JSON.parse(String(event.data));
-      if (!isRecord(message)) return;
-      const { id, method, params, result, error } = message;
-      const call = typeof id === "number" ? this.pending.get(id) : undefined;
-      if (call !== undefined && typeof id === "number") {
-        this.pending.delete(id);
-        if (error === undefined) call.resolve(result);
-        else call.reject(new Error(`CDP ${JSON.stringify(error)}`));
-      } else if (typeof method === "string") {
-        onEvent(method, isRecord(params) ? params : {});
-      }
-    });
-  }
-
-  call(method: string, params: Readonly<Record<string, unknown>> = {}): Promise<unknown> {
-    const id = this.nextId++;
-    const call = Promise.withResolvers<unknown>();
-    this.pending.set(id, call);
-    this.ws.send(JSON.stringify({ id, method, params }));
-    return call.promise;
-  }
-
-  close(): void {
-    this.ws.close();
-  }
-}
-
-function openSocket(url: string): Promise<WebSocket> {
-  const ws = new WebSocket(url);
-  return new Promise((resolve, reject) => {
-    ws.addEventListener("open", () => resolve(ws), { once: true });
-    ws.addEventListener("error", () => reject(new Error("the DevTools socket failed")), {
-      once: true,
-    });
+function cookiesOf(result: unknown): readonly Cookie[] {
+  const cookies = isRecord(result) && Array.isArray(result["cookies"]) ? result["cookies"] : [];
+  return cookies.flatMap((cookie: unknown): Cookie[] => {
+    if (!isRecord(cookie)) return [];
+    const { name, value, domain, path } = cookie;
+    if (typeof name !== "string" || typeof value !== "string" || typeof domain !== "string") {
+      return [];
+    }
+    return [{ name, value, domain, ...(typeof path === "string" ? { path } : {}) }];
   });
 }
 
-function pick(result: unknown, domain: string, names: readonly string[]) {
-  const cookies = isRecord(result) && Array.isArray(result["cookies"]) ? result["cookies"] : [];
+/** The values of `names` among the cookies of `domain` or its subdomains, once all are set. */
+export function cookiesNamed(
+  cookies: readonly Cookie[],
+  domain: string,
+  names: readonly string[],
+): Record<string, string> | undefined {
   const found = new Map<string, string>();
-  for (const cookie of cookies) {
-    if (!isRecord(cookie)) continue;
-    const { name, value, domain: host } = cookie;
-    if (typeof name !== "string" || typeof value !== "string" || typeof host !== "string") continue;
+  for (const { name, value, domain: host } of cookies) {
     const bare = host.replace(/^\./, "");
     if (value !== "" && (bare === domain || bare.endsWith(`.${domain}`))) found.set(name, value);
   }
@@ -187,17 +163,8 @@ function pick(result: unknown, domain: string, names: readonly string[]) {
     : undefined;
 }
 
-/**
- * Ends the processes still naming `profile` once the browser is gone; the random profile path
- * matches only what this login started (Aside's crash handler outlives the browser by seconds).
- */
-async function endLeftovers(profile: string): Promise<void> {
-  const pkill = Bun.which("pkill");
-  if (pkill === null) return;
-  const pattern = `${profile.replaceAll(/[.*+?^${}()|[\]\\]/g, "\\$&")}(/| |$)`;
-  await Bun.spawn([pkill, "-KILL", "-f", pattern], { stdio: ["ignore", "ignore", "ignore"] })
-    .exited;
-}
+const stringOf = (result: unknown, key: string): string =>
+  isRecord(result) && typeof result[key] === "string" ? result[key] : "";
 
 /** Closes the browser (`Browser.close`, else SIGTERM), kills it after the timeout, awaits its exit. */
 async function shutDown(proc: BrowserProcess, cdp: Cdp | undefined, timeoutMs: number) {
@@ -211,9 +178,11 @@ async function shutDown(proc: BrowserProcess, cdp: Cdp | undefined, timeoutMs: n
   cdp?.close();
 }
 
-/** Opens `url` in the browser and returns the cookies `names` once all are set for `domain`. */
-export async function cookieLogin(options: CookieLoginOptions): Promise<Record<string, string>> {
-  const { signal, domain, names } = options;
+/** Opens `url` in the browser and resolves with what `done` returned and the browser's UA. */
+export async function cookieLogin<T>(
+  options: CookieLoginOptions<T>,
+): Promise<CookieLoginResult<T>> {
+  const { signal } = options;
   signal.throwIfAborted();
   const notOpened = new AdapterError(
     "unavailable",
@@ -225,7 +194,7 @@ export async function cookieLogin(options: CookieLoginOptions): Promise<Record<s
   // Rejects once the login cannot finish: abort, the browser gone, no window left, or no start.
   const ended = Promise.withResolvers<never>();
   ended.promise.catch(() => undefined);
-  const race = <T>(promise: Promise<T>) => Promise.race([promise, ended.promise]);
+  const race = <R>(promise: Promise<R>) => Promise.race([promise, ended.promise]);
   let opened = false;
   const onAbort = () => ended.reject(signal.reason);
   signal.addEventListener("abort", onAbort, { once: true });
@@ -262,22 +231,35 @@ export async function cookieLogin(options: CookieLoginOptions): Promise<Record<s
     const ws = await race(openSocket(url));
     ws.addEventListener("close", cancel);
     const pages = pageTracker(cancel);
-    cdp = new Cdp(ws, (method, params) => pages.onEvent(method, params));
-    await race(cdp.call("Target.setDiscoverTargets", { discover: true }));
+    const browser = new Cdp(ws, (method, params) => pages.onEvent(method, params));
+    cdp = browser;
+    await race(browser.call("Target.setDiscoverTargets", { discover: true }));
+    const userAgent = stringOf(await race(browser.call("Browser.getVersion")), "userAgent");
     // A browser may hold a command-line URL behind its first-run window and close a page opened
     // there (Aside does both), so the login page opens once the browser's own window is up.
     const tick = options.tick ?? defaultTick;
     for (let waited = 0; waited < READY_TICKS && !pages.ready(); waited++) await race(tick(signal));
-    await race(cdp.call("Target.createTarget", { url: options.url }));
+    const cookies = options.preloadCookies ?? [];
+    if (cookies.length > 0) await race(browser.call("Storage.setCookies", { cookies }));
+    const target = await race(browser.call("Target.createTarget", { url: "about:blank" }));
+    const targetId = stringOf(target, "targetId");
+    const attached = await race(browser.call("Target.attachToTarget", { targetId, flatten: true }));
+    const session = browser.session(stringOf(attached, "sessionId"));
+    for (const source of options.initScripts ?? []) {
+      await race(session.call("Page.addScriptToEvaluateOnNewDocument", { source }));
+    }
+    await race(Promise.resolve(options.onPage?.(session)));
+    await race(session.call("Page.navigate", { url: options.url }));
     for (;;) {
       await race(tick(signal));
-      const cookies = cdp.call("Storage.getCookies").catch((error: unknown) => {
+      const read = browser.call("Storage.getCookies").catch((error: unknown) => {
         throw new AdapterError("unavailable", "브라우저에서 쿠키를 읽지 못했어요", {
           cause: error,
         });
       });
-      const found = pick(await race(cookies), domain, names);
-      if (found !== undefined) return found;
+      const state = { url: pages.url(targetId), cookies: cookiesOf(await race(read)) };
+      const value = await race(options.done(state, session));
+      if (value !== undefined) return { value, userAgent };
     }
   } finally {
     clearTimeout(launchTimer);

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { join } from "node:path";
+import { NO_STEPS } from "../../config/fixtures.test-support.ts";
 import type { LoginContext } from "../../core/adapter.ts";
 import { rejection } from "../../core/fixtures.test-support.ts";
 import { SLACK_API_BASE_URL } from "./api.ts";
@@ -34,6 +35,7 @@ afterEach(async () => {
 function loginContext(signal = new AbortController().signal): LoginContext {
   return {
     ...context({}),
+    ...NO_STEPS,
     oauth: { slack: { clientId: CLIENT_ID } },
     signal,
     browserPath: undefined,

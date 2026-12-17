@@ -4,6 +4,7 @@ import { ReadStream } from "node:tty";
 import { Component, useMemo, useSyncExternalStore, type ReactNode } from "react";
 import type { TuiMode } from "../config/tui-mode.ts";
 import { App } from "./App.tsx";
+import type { Clock } from "./clock.ts";
 import { RunContext } from "./run-context.ts";
 import { createSession, type Session, type SessionServices } from "./session.ts";
 
@@ -217,6 +218,8 @@ export interface TuiOptions {
   readonly mode: TuiMode;
   /** The config's `chatPageSize` as written. */
   readonly chatPageSize?: unknown;
+  /** What a login's countdown counts with; the system clock when absent. */
+  readonly clock?: Clock;
 }
 
 /**
@@ -229,7 +232,11 @@ export async function startTui(
   streams: TuiStreams = {},
   options: TuiOptions = { mode: "regular" },
 ): Promise<number> {
-  const session = createSession(services, { chatPageSize: options.chatPageSize });
+  const { chatPageSize, clock } = options;
+  const session = createSession(services, {
+    chatPageSize,
+    ...(clock === undefined ? {} : { clock }),
+  });
   const demo = services.config === undefined;
   try {
     return await runTerminal(<App session={session} demo={demo} />, options.mode, streams);

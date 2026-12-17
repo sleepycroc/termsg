@@ -1,11 +1,12 @@
 #!/usr/bin/env bun
 import { homedir } from "node:os";
 import pkg from "../package.json" with { type: "json" };
-import { textsOf, type AccountsEnv } from "./config/accounts-env.ts";
+import { CLI_TEXTS, textsOf, type AccountsEnv } from "./config/accounts-env.ts";
 import { connect, disconnect, findService, listServices, status } from "./config/accounts.ts";
 import { ConfigError, defaultConfigDir, logFile, readConfig } from "./config/file.ts";
 import { loadAdapters, type LoadEnv } from "./config/load.ts";
 import { InputClosedError, terminalPrompter } from "./config/prompt.ts";
+import { cliSteps } from "./config/steps.ts";
 import { keychainStore } from "./config/store.ts";
 import { DEFAULT_TUI_MODE, parseTuiMode, TUI_MODES, type TuiMode } from "./config/tui-mode.ts";
 import { createDemoAdapters } from "./services/demo/adapter.ts";
@@ -190,6 +191,11 @@ if (import.meta.main) {
     prompter: terminalPrompter(process.stdin, process.stdout),
     out: (text) => console.log(text),
     err: (text) => console.error(text),
+    show: cliSteps(
+      CLI_TEXTS,
+      (text) => console.log(text),
+      () => process.stdout.columns ?? 80,
+    ),
     log: logFile(configDir),
     onInterrupt: onSigint,
     startTui: async (services, options) => {

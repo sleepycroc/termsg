@@ -3,9 +3,11 @@ import type { Credentials, ServiceDefinition } from "../core/adapter.ts";
 import { AdapterError } from "../core/errors.ts";
 import { serviceCommands, serviceNames } from "../core/services.ts";
 import { displayName, textsOf, type AccountsEnv } from "./accounts-env.ts";
-import { askCredentials, mergeInto, untilAborted, type Typed } from "./ask.ts";
+import { askCredentials, confirmed, mergeInto, untilAborted, type Typed } from "./ask.ts";
 import { ensureStateDir, readConfig, stateDirOf, writeConfig, type Config } from "./file.ts";
+import { storedCredentials } from "./load.ts";
 import { parseOAuth, withClient } from "./oauth.ts";
+import { userAgentOf } from "./user-agent.ts";
 
 export function findService(
   services: readonly ServiceDefinition[],
@@ -28,11 +30,8 @@ async function confirmNotice(
 ): Promise<boolean> {
   const notice = def.notice?.(credentials);
   if (notice === undefined) return true;
-  const texts = textsOf(env);
   env.out(notice);
-  const choices = texts.confirmChoices === undefined ? {} : { choices: texts.confirmChoices };
-  const answer = await env.prompter.ask(texts.confirmQuestion, { secret: false, ...choices });
-  return texts.confirmWords.includes(answer.trim());
+  return confirmed(env);
 }
 
 /** Saves the credentials and the account, and a Client ID typed in this connect. */
@@ -83,8 +82,21 @@ async function attempt(
   };
   const { browserPath } = config;
   const oauth = parseOAuth(config.oauth);
-  const typed = await askCredentials(def, env, { oauth, browserPath, stateDir, signal, log });
-  if (!(await confirmNotice(def, typed.credentials, env))) return undefined;
+  const userAgent = userAgentOf(config.userAgent);
+  const entry = config.services.get(def.id);
+  const previous = entry === undefined ? undefined : await storedCredentials(def, entry, env.store);
+  const typed = await askCredentials(def, env, {
+    oauth,
+    browserPath,
+    userAgent,
+    previous,
+    stateDir,
+    signal,
+    log,
+  });
+  if (!typed.noticeConfirmed && !(await confirmNotice(def, typed.credentials, env))) {
+    return undefined;
+  }
   env.working?.("verifying");
   const { credentials } = typed;
   const saveCredentials = mergeInto(def, credentials);

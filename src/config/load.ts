@@ -15,7 +15,8 @@ export interface LoadEnv {
   log(service: ServiceId, message: string): void;
 }
 
-async function loadCredentials(
+/** The saved fields of `entry` and every secret of `def` the store holds. */
+export async function storedCredentials(
   def: ServiceDefinition,
   entry: ServiceEntry,
   store: CredentialStore,
@@ -23,14 +24,29 @@ async function loadCredentials(
   const credentials: Record<string, string> = { ...entry.fields };
   for (const field of def.credentials.filter((f) => f.secret)) {
     const value = await store.get(def.id, field.key);
-    if (value !== null) {
-      credentials[field.key] = value;
-    } else if (field.optional !== true && field.hidden !== true) {
-      throw new AdapterError(
-        "auth",
-        `${field.label} is missing from the keychain; run termsg connect ${serviceNames(def.id).en}`,
-      );
-    }
+    if (value !== null) credentials[field.key] = value;
+  }
+  return credentials;
+}
+
+async function loadCredentials(
+  def: ServiceDefinition,
+  entry: ServiceEntry,
+  store: CredentialStore,
+): Promise<Credentials> {
+  const credentials = await storedCredentials(def, entry, store);
+  const missing = def.credentials.find(
+    (field) =>
+      field.secret &&
+      field.optional !== true &&
+      field.hidden !== true &&
+      credentials[field.key] === undefined,
+  );
+  if (missing !== undefined) {
+    throw new AdapterError(
+      "auth",
+      `${missing.label} is missing from the keychain; run termsg connect ${serviceNames(def.id).en}`,
+    );
   }
   return credentials;
 }

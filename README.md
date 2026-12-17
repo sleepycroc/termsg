@@ -130,8 +130,8 @@ connected and then says `연결된 서비스가 없어요. /연결 로 연결하
   risky mode asks for `예` (or `yes`); anything else stops. While the login is checked the top border shows
   `로그인 확인 중…`; then `<서비스> 연결됨 (<account>)` or `<서비스> 연결 실패: <kind>: <message>`. A connected
   service joins the footer and works at once; a failed or cancelled attempt saves nothing.
-- A service with a browser login asks `로그인 방법` with `브라우저` / `직접 입력` right before the first field the login
-  fills; Enter picks `브라우저`. See [Browser login](#브라우저-로그인).
+- A service with logins asks `로그인 방법` with its methods (for example `브라우저`) and `직접 입력` right before the
+  first field a login fills; Enter picks the first method. See [Browser login](#브라우저-로그인).
 - `/연결해제 <service>` asks `<서비스> 연결을 해제할까요? 예/아니오`; `예` closes the service and removes its config
   entry, keychain items and state, and a list or chat of that service goes back home.
 - `/취소` or Esc leaves pick mode or cancels the flow at any step, also while the login is checked. With a list
@@ -143,10 +143,21 @@ and holds only non-secret fields; secrets are keychain items named `<service>:<k
 
 ## 브라우저 로그인
 
-Where a service has a browser login, you do not paste tokens or cookies. `/연결 <service>` (and
-`termsg connect <service>`, as `Login method [browser/manual]`) asks `로그인 방법` right before the first field
-the login fills. `브라우저`, the default on Enter, opens your browser; you log in and approve, and termsg fills
-the credentials itself, then checks and saves them like typed ones. `직접 입력` asks every field as before.
+Where a service has a login, you do not paste tokens or cookies. `/연결 <service>` (and
+`termsg connect <service>`, as `Login method: 1. 브라우저, 2. manual`) asks `로그인 방법` right before the first
+field any of its logins fills, offering each method that fits the answers so far, then `직접 입력`. The first
+method is the default on Enter; a number, the label or (on the command line) the method's id such as `browser`
+also picks one. `브라우저` opens your browser; you log in and approve, and termsg fills the credentials itself,
+then checks and saves them like typed ones. `직접 입력` asks every field as before.
+
+- A method with a risk notice shows it once before it starts and asks `예/아니오` (`yes` on the command line);
+  `아니오` goes back to `로그인 방법`, and a confirmed method notice is not asked again before saving.
+- A login may ask for a code it sent you (typed like a secret, shown as `••••••••`), let you pick from a numbered list
+  (`2`, a label, `1,3` or `전체` / `all` when several can be picked; Enter picks `1`), or show a QR code to scan
+  with your phone. The TUI draws the QR above the editor with `남은 시간 m:ss` and leaves one line in the
+  transcript when the login ends; a terminal too narrow for it shows
+  `터미널이 좁아 QR을 그릴 수 없어요. 창을 넓혀 주세요` and the address as text. `termsg connect` prints the QR once and
+  again only when the login shows a new one. `/연결` again on a connected service lets the login see what is stored.
 
 - While it waits, termsg prints `브라우저에서 로그인하세요. 브라우저가 안 열리면 이 주소를 여세요:` with the address on the
   next line, and the top border shows `로그인 기다리는 중…`. `/취소` or Esc (Ctrl+C in `termsg connect`) stops it, closes
@@ -176,12 +187,15 @@ connect; a cancelled or failed login saves nothing. These values identify your a
     "google": { "clientId": "...", "clientSecret": "..." },
     "microsoft": { "clientId": "..." }
   },
-  "browserPath": "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+  "browserPath": "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+  "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36"
 }
 ```
 
-`browserPath` picks the browser the Instagram login opens. termsg keeps `oauth` and `browserPath` as written
-when it saves the config, and a refreshed token is saved back to the keychain as the service rotates it.
+`browserPath` picks the browser the Instagram login opens. `userAgent` is what logins that talk to a service
+the way a browser does send; without it they use a current desktop Chrome string. termsg keeps `oauth`,
+`browserPath` and `userAgent` as written when it saves the config, and a refreshed token is saved back to the
+keychain as the service rotates it.
 
 No browser login:
 

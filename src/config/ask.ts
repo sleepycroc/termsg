@@ -1,16 +1,15 @@
-import { openInBrowser } from "../auth/open-url.ts";
 import type {
-  BrowserLogin,
   CredentialField,
   Credentials,
-  LoginContext,
+  LoginMethod,
   OAuthClient,
   OAuthConfig,
   OAuthProvider,
   ServiceDefinition,
 } from "../core/adapter.ts";
+import { parseNumber } from "../core/matching.ts";
 import { textsOf, type AccountsEnv } from "./accounts-env.ts";
-import { PROVIDERS } from "./oauth.ts";
+import { runLogin } from "./login-run.ts";
 
 /** What a connect has in hand once every field is answered. */
 export interface Typed {
@@ -19,12 +18,17 @@ export interface Typed {
   readonly oauth: OAuthConfig;
   /** A Client ID (and secret) typed in this connect, saved only with the connect. */
   readonly client: { readonly provider: OAuthProvider; readonly client: OAuthClient } | undefined;
+  /** The chosen method's notice was confirmed, so the definition's notice is not asked again. */
+  readonly noticeConfirmed: boolean;
 }
 
-/** Where the asked fields and a browser login run. */
+/** Where the asked fields and a login run. */
 export interface AskSetup {
   readonly oauth: OAuthConfig;
   readonly browserPath: unknown;
+  readonly userAgent: string;
+  /** The stored credentials of a service already connected. */
+  readonly previous: Credentials | undefined;
   readonly stateDir: string;
   readonly signal: AbortSignal;
   readonly log: (message: string) => void;
@@ -40,9 +44,6 @@ export function untilAborted<T>(promise: Promise<T>, signal: AbortSignal | undef
     promise.then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
   });
 }
-
-const messageOf = (error: unknown): string =>
-  error instanceof Error ? error.message : String(error);
 
 export async function askField(field: CredentialField, env: AccountsEnv): Promise<string> {
   const texts = textsOf(env);
@@ -66,113 +67,66 @@ export async function askField(field: CredentialField, env: AccountsEnv): Promis
   }
 }
 
-/** `true` for the browser, which an empty answer also picks. */
-async function askBrowser(env: AccountsEnv): Promise<boolean> {
+/** Asks the confirmation of a notice already shown; `true` only for a confirm word. */
+export async function confirmed(env: AccountsEnv): Promise<boolean> {
   const texts = textsOf(env);
-  const [browser, manual] = texts.loginChoices;
-  if (texts.loginNotice !== undefined) env.out(texts.loginNotice);
+  const choices = texts.confirmChoices === undefined ? {} : { choices: texts.confirmChoices };
+  const answer = await env.prompter.ask(texts.confirmQuestion, { secret: false, ...choices });
+  return texts.confirmWords.includes(answer.trim());
+}
+
+/** The index among `choices` (the methods, then manual) an answer picks; -1 for none. */
+function methodIndex(answer: string, methods: readonly LoginMethod[], choices: readonly string[]) {
+  if (answer === "") return 0;
+  const number = parseNumber(answer);
+  if (number !== undefined) return number - 1;
+  // The ASCII id lets the command line answer `browser` without typing the Korean label.
+  const byId = methods.findIndex((method) => method.id === answer);
+  return byId >= 0 ? byId : choices.indexOf(answer);
+}
+
+/** The method picked by label, id or number (an empty answer picks the first); `undefined` is manual. */
+async function askMethod(
+  methods: readonly LoginMethod[],
+  env: AccountsEnv,
+): Promise<LoginMethod | undefined> {
+  const texts = textsOf(env);
+  const choices = [...methods.map((method) => method.label), texts.manualChoice];
+  const notice = texts.loginNotice(choices);
+  if (notice !== undefined) env.out(notice);
   for (;;) {
-    const answer = await env.prompter.ask(texts.loginQuestion, {
-      secret: false,
-      choices: texts.loginChoices,
-    });
-    const picked = answer.trim();
-    if (picked === "" || picked === browser) return true;
-    if (picked === manual) return false;
-    env.err(texts.chooseOneOf(texts.loginChoices));
+    const answer = await env.prompter.ask(texts.loginQuestion, { secret: false, choices });
+    const index = methodIndex(answer.trim(), methods, choices);
+    if (index >= 0 && index < choices.length) return methods[index];
+    env.err(texts.chooseOneOf(choices));
   }
 }
 
-/** Asks the provider's Client ID (and secret, if it takes one) when the config has none. */
-async function askClient(
-  provider: OAuthProvider | undefined,
-  oauth: OAuthConfig,
-  env: AccountsEnv,
-): Promise<Typed["client"]> {
-  if (provider === undefined || oauth[provider]?.clientId !== undefined) return undefined;
-  const texts = textsOf(env);
-  const { name, needsSecret, doc } = PROVIDERS[provider];
-  const label = texts.clientIdLabel(name);
-  const clientId = await askField(
-    { key: "clientId", label, secret: false, help: texts.clientIdHelp(name, doc) },
-    env,
-  );
-  if (!needsSecret || oauth[provider]?.clientSecret !== undefined) {
-    return { provider, client: { clientId } };
-  }
-  const clientSecret = await askField(
-    {
-      key: "clientSecret",
-      label: texts.clientSecretLabel(name),
-      secret: false,
-      help: "",
-      optional: true,
-    },
-    env,
-  );
-  return { provider, client: clientSecret === "" ? { clientId } : { clientId, clientSecret } };
+interface Chosen {
+  readonly method: LoginMethod;
+  readonly noticed: boolean;
 }
 
-async function runLogin(
-  def: ServiceDefinition,
-  login: BrowserLogin,
-  answers: Record<string, string>,
-  setup: AskSetup,
+/** Asks the method until one is picked whose notice (if any) is confirmed, or manual entry. */
+async function pickMethod(
+  methods: readonly LoginMethod[],
   env: AccountsEnv,
-): Promise<Pick<Typed, "oauth" | "client">> {
-  const texts = textsOf(env);
-  const provider = login.provider(answers);
-  const client = await askClient(provider, setup.oauth, env);
-  const oauth =
-    client === undefined
-      ? setup.oauth
-      : {
-          ...setup.oauth,
-          [client.provider]: { ...setup.oauth[client.provider], ...client.client },
-        };
-  const open = (url: string) => env.openUrl?.(url) ?? openInBrowser(url);
-  const ctx: LoginContext = {
-    credentials: { ...answers },
-    stateDir: setup.stateDir,
-    log: setup.log,
-    signal: setup.signal,
-    oauth,
-    browserPath: setup.browserPath,
-    saveCredentials: mergeInto(def, answers),
-    openUrl: (url) =>
-      open(url).catch((error: unknown) => env.err(texts.browserNotOpened(messageOf(error)))),
-    waiting(url) {
-      env.out(
-        url === undefined
-          ? texts.loginWaiting
-          : `${texts.loginWaiting} ${texts.loginUrlHint}\n${url}`,
-      );
-    },
-  };
-  env.working?.("login");
-  try {
-    const filled = await untilAborted(login.run(ctx), env.signal);
-    const unknown = Object.keys(filled).filter((key) => !login.fills.includes(key));
-    if (unknown.length > 0) {
-      throw new Error(
-        `the ${def.id} login returned fields it does not fill: ${unknown.join(", ")}`,
-      );
-    }
-    for (const field of def.credentials) {
-      const value = filled[field.key];
-      if (field.secret && value !== undefined && value !== "") env.secret?.(value);
-    }
-    Object.assign(answers, filled);
-  } finally {
-    env.working?.(undefined);
+): Promise<Chosen | undefined> {
+  for (;;) {
+    const method = await askMethod(methods, env);
+    if (method === undefined) return undefined;
+    const notice = method.notice?.();
+    if (notice === undefined) return { method, noticed: false };
+    env.out(notice);
+    if (await confirmed(env)) return { method, noticed: true };
   }
-  return { oauth, client };
 }
 
 /**
- * Asks the fields in order. Right before the first visible field a browser login fills or skips,
- * a service whose login is available asks for the login method; a browser login then fills its
- * fields, and the fields it fills or skips are not asked. Hidden fields are never asked.
+ * Asks the visible fields in order. The login method question comes right before the first
+ * visible field any method fills or skips (else the first visible field, else after the last),
+ * offering the methods available for the answers so far. The chosen method's fills and skips are
+ * not asked; manual entry asks every visible field.
  */
 export async function askCredentials(
   def: ServiceDefinition,
@@ -180,25 +134,32 @@ export async function askCredentials(
   setup: AskSetup,
 ): Promise<Typed> {
   const credentials: Record<string, string> = {};
-  const { login } = def;
-  const covered = new Set([...(login?.fills ?? []), ...(login?.skips ?? [])]);
-  let offered = false;
-  let browser: Pick<Typed, "oauth" | "client"> | undefined;
-  for (const field of def.credentials) {
-    if (field.hidden === true) continue;
-    if (login !== undefined && covered.has(field.key)) {
-      if (!offered) {
-        offered = true;
-        if (login.available(credentials) && (await askBrowser(env))) {
-          browser = await runLogin(def, login, credentials, setup, env);
-        }
-      }
-      if (browser !== undefined) continue;
-    }
+  const methods = def.logins ?? [];
+  const covered = new Set(methods.flatMap((method) => [...method.fills, ...method.skips]));
+  const visible = def.credentials.filter((field) => field.hidden !== true);
+  const offerBefore = visible.find((field) => covered.has(field.key)) ?? visible[0];
+  let chosen: Chosen | undefined;
+  let login: Pick<Typed, "oauth" | "client"> | undefined;
+  const offer = async () => {
+    const available = methods.filter((method) => method.available(credentials));
+    if (available.length === 0) return;
+    chosen = await pickMethod(available, env);
+    if (chosen !== undefined) login = await runLogin(def, chosen.method, credentials, setup, env);
+  };
+  for (const field of visible) {
+    if (field === offerBefore) await offer();
+    const done = chosen === undefined ? [] : [...chosen.method.fills, ...chosen.method.skips];
+    if (done.includes(field.key)) continue;
     const answer = await askField(field, env);
     if (answer !== "") credentials[field.key] = answer;
   }
-  return { credentials, oauth: browser?.oauth ?? setup.oauth, client: browser?.client };
+  if (offerBefore === undefined) await offer();
+  return {
+    credentials,
+    oauth: login?.oauth ?? setup.oauth,
+    client: login?.client,
+    noticeConfirmed: chosen?.noticed === true,
+  };
 }
 
 /** A `saveCredentials` that merges the fields `def` declares into `credentials`, which connect saves. */

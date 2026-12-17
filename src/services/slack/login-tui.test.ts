@@ -29,9 +29,10 @@ afterEach(async () => {
 /** The real Slack definition on the mock, with `browse` as the owner's browser. */
 function slackOnMock(options = mock.options()): ServiceDefinition {
   const service = createSlackService(options);
-  const { login } = service;
+  const login = service.logins?.[0];
   if (login === undefined) throw new Error("the Slack service has no browser login");
-  return { ...service, login: { ...login, run: (ctx) => login.run({ ...ctx, openUrl: browse }) } };
+  const run: typeof login.run = (ctx) => login.run({ ...ctx, openUrl: browse });
+  return { ...service, logins: [{ ...login, run }] };
 }
 
 async function loginWithBrowser(definition: ServiceDefinition) {

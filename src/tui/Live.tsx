@@ -5,6 +5,8 @@ import { COLORS } from "./theme.ts";
 
 export interface LiveProps {
   readonly width: number;
+  /** What a login shows, above the top border; rows already fit `width` and are never wrapped. */
+  readonly step: readonly string[];
   readonly input: InputLayout;
   readonly status: string | undefined;
   readonly footer: readonly [string, string];
@@ -14,7 +16,7 @@ export interface LiveProps {
   readonly list: readonly ListRow[];
 }
 
-/** Rows of the live region above the first editor row: one blank line and the top border. */
+/** Rows of the live region above the first editor row besides a step: a blank line and the top border. */
 export const ROWS_ABOVE_INPUT = 2;
 /** Rows below the last editor row: the bottom border and the two footer lines. */
 export const ROWS_BELOW_INPUT = 3;
@@ -52,9 +54,14 @@ function SuggestionRow({ row }: { readonly row: ListRow }) {
   );
 }
 
-export function Live({ width, input, status, footer, unseen, list }: LiveProps) {
+export function Live({ width, step, input, status, footer, unseen, list }: LiveProps) {
   return (
     <Box flexDirection="column" width={width} marginTop={ROWS_ABOVE_INPUT - 1}>
+      {step.map((row, index) => (
+        <Text key={`step-${index}`} color={COLORS.text} wrap="truncate">
+          {shown(row)}
+        </Text>
+      ))}
       <Text color={COLORS.border} wrap="truncate">
         {topBorder(width, status, input.above)}
       </Text>
