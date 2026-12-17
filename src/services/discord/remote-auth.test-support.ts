@@ -8,6 +8,7 @@ export const FAKE_USER = { id: "4242", username: "user", global_name: "User" };
 export const TIMEOUT_MS = 125_000;
 const WAIT_MS = 2000;
 const OAEP = { name: "RSA-OAEP", hash: "SHA-256" } as const;
+const KEY_BITS = 2048;
 
 export interface FakeOptions {
   readonly wrongFingerprint?: boolean;
@@ -88,6 +89,10 @@ export function startFakeRemoteAuth(options: FakeOptions = {}) {
     } else if (packet["op"] === "init" && typeof packet["encoded_public_key"] === "string") {
       const spki = Buffer.from(packet["encoded_public_key"], "base64");
       session.key = await crypto.subtle.importKey("spki", spki, OAEP, true, ["encrypt"]);
+      // The gateway takes only 2048-bit RSA-OAEP keys; any other size fails the handshake.
+      if (Reflect.get(session.key.algorithm, "modulusLength") !== KEY_BITS) {
+        return session.socket.close(4001, "bad key size");
+      }
       const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", spki));
       session.fingerprint = options.wrongFingerprint === true ? "x".repeat(43) : base64url(digest);
       const nonce = crypto.getRandomValues(new Uint8Array(32));

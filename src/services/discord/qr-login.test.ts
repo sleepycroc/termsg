@@ -5,7 +5,6 @@ import {
   CAPTCHA_REQUIRED,
   confirmOnPhone,
   discordQrLogin,
-  MAX_REGENERATIONS,
   QR_CAPTION,
   QR_EXPIRED,
 } from "./qr-login.ts";
@@ -142,14 +141,15 @@ describe("the Discord QR login", () => {
   test("close code 4003 regenerates the QR up to three times, then reports the timeout", async () => {
     const { server, result, shown } = start();
     const data = new Set<string>();
-    for (let qr = 1; qr <= MAX_REGENERATIONS + 1; qr += 1) {
+    // The first QR and 3 regenerations, written out so a changed limit fails this test.
+    for (let qr = 1; qr <= 4; qr += 1) {
       const step = await shown(qr);
       if (step.kind === "qr") data.add(step.data);
       server.expire();
     }
     expect(await rejection(result)).toHaveProperty("message", QR_EXPIRED);
-    expect(data.size).toBe(MAX_REGENERATIONS + 1);
-    expect(server.sessions).toHaveLength(MAX_REGENERATIONS + 1);
+    expect(data.size).toBe(4);
+    expect(server.sessions).toHaveLength(4);
     await server.allClosed();
   });
 
