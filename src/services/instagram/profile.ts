@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import type { Credentials } from "../../core/adapter.ts";
 import { AdapterError } from "../../core/errors.ts";
+import { parseDeviceCookies, type DeviceCookies } from "./device.ts";
 
 /**
  * The mobile request profile termsg presents to Instagram. Everything the owner's
@@ -15,10 +16,13 @@ export const IG_PROFILE = {
   connectionType: "WIFI",
 } as const;
 
-export interface IgCookies {
+/** The session cookies, the browser login's device cookies, and the UA requests present. */
+export interface IgSession {
   readonly sessionid: string;
   readonly csrftoken: string;
   readonly dsUserId: string;
+  readonly device: DeviceCookies;
+  readonly userAgent: string;
 }
 
 function cookieValue(credentials: Credentials, key: string): string {
@@ -30,7 +34,13 @@ function cookieValue(credentials: Credentials, key: string): string {
   return value;
 }
 
-export function igCookies(credentials: Credentials): IgCookies {
+/** The UA of the browser that logged in, else the mobile profile's. */
+function userAgentOf(credentials: Credentials): string {
+  const stored = credentials["userAgent"]?.trim() ?? "";
+  return stored === "" || /[\r\n]/.test(stored) ? IG_PROFILE.userAgent : stored;
+}
+
+export function igSession(credentials: Credentials): IgSession {
   const dsUserId = cookieValue(credentials, "ds_user_id");
   if (!/^\d+$/.test(dsUserId)) {
     throw new AdapterError("auth", "the Instagram ds_user_id cookie must be a number");
@@ -39,17 +49,25 @@ export function igCookies(credentials: Credentials): IgCookies {
     sessionid: cookieValue(credentials, "sessionid"),
     csrftoken: cookieValue(credentials, "csrftoken"),
     dsUserId,
+    device: parseDeviceCookies(credentials["deviceCookies"]),
+    userAgent: userAgentOf(credentials),
   };
 }
 
-export function profileHeaders(cookies: IgCookies): Readonly<Record<string, string>> {
+export function profileHeaders(session: IgSession): Readonly<Record<string, string>> {
+  const cookies = [
+    `sessionid=${session.sessionid}`,
+    `csrftoken=${session.csrftoken}`,
+    `ds_user_id=${session.dsUserId}`,
+    ...Object.entries(session.device).map(([name, value]) => `${name}=${value}`),
+  ];
   return {
-    "User-Agent": IG_PROFILE.userAgent,
+    "User-Agent": session.userAgent,
     "X-IG-App-ID": IG_PROFILE.appId,
     "X-IG-Capabilities": IG_PROFILE.capabilities,
     "X-IG-Connection-Type": IG_PROFILE.connectionType,
-    "X-CSRFToken": cookies.csrftoken,
-    Cookie: `sessionid=${cookies.sessionid}; csrftoken=${cookies.csrftoken}; ds_user_id=${cookies.dsUserId}`,
+    "X-CSRFToken": session.csrftoken,
+    Cookie: cookies.join("; "),
   };
 }
 
