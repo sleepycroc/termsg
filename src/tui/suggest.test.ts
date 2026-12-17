@@ -27,6 +27,8 @@ describe("the command provider", () => {
       "/카톡",
       "/인스타",
       "/검색",
+      "/이전",
+      "/다음",
       "/뒤로",
       "/홈",
       "/연결",
@@ -45,6 +47,17 @@ describe("the command provider", () => {
 
   test("ㅋ prefix-matches 카톡 after NFKD, and is inside 디코 (코 starts with ᄏ too)", () => {
     expect(firstWords("ㅋ")).toEqual(["카톡", "디코"]);
+  });
+
+  test("이 lists /이전, which runs on Enter with the default count", () => {
+    const items = suggestions("/이", context)?.items ?? [];
+    expect(items.map((item) => item.label)).toEqual(["/인스타", "/이전", "/메일"]);
+    expect(items[1]).toEqual({
+      label: "/이전",
+      description: "더 예전 대화 보기 (/+개수) · older",
+      value: "/이전 ",
+      runs: true,
+    });
   });
 
   test("카 prefix-matches 카톡 only", () => {

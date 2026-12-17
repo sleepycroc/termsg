@@ -1,13 +1,21 @@
 import type { LoadedServices } from "../config/load.ts";
 import { runEffect, type AdapterMap } from "../core/effects.ts";
 import { AdapterError } from "../core/errors.ts";
+import { isPageCount } from "../core/input.ts";
 import { promptLabel } from "../core/labels.ts";
-import type { Effect, NavigatorInput, Output, Step, View } from "../core/navigation.ts";
+import {
+  DEFAULT_PAGE_SIZE,
+  type Effect,
+  type NavigatorInput,
+  type Output,
+  type Step,
+  type View,
+} from "../core/navigation.ts";
 import { reduce, start } from "../core/navigator.ts";
 import { applyMarks } from "../core/read-marks.ts";
 import { goHome } from "../core/transitions.ts";
 import type { ServiceId } from "../core/types.ts";
-import { DEMO_ACCOUNT, NO_SERVICES } from "./account-texts.ts";
+import { BAD_PAGE_SIZE, DEMO_ACCOUNT, NO_SERVICES } from "./account-texts.ts";
 import { createAccounts, type AccountsSetup, type FlowView } from "./accounts-flow.ts";
 import { createKnownChats } from "./known-chats.ts";
 import { liveAdapters } from "./live-adapters.ts";
@@ -63,6 +71,11 @@ export interface Session {
 
 export type SessionServices = AccountsSetup;
 
+export interface SessionOptions {
+  /** The config's `chatPageSize` as written; absent means the default. */
+  readonly chatPageSize?: unknown;
+}
+
 /** Demo adapters, every one connected to the demo account; connecting is refused. */
 export function demoServices(adapters: AdapterMap): SessionServices {
   const accounts = new Map([...adapters.keys()].map((service) => [service, DEMO_ACCOUNT]));
@@ -81,9 +94,12 @@ const belongsTo = (view: View, service: ServiceId): boolean =>
  * submitted line and every step's output is appended to the transcript; one adapter failing
  * only appends its error.
  */
-export function createSession(services: SessionServices): Session {
+export function createSession(services: SessionServices, options: SessionOptions = {}): Session {
+  const { chatPageSize } = options;
+  const badPageSize = chatPageSize !== undefined && !isPageCount(chatPageSize);
+  const pageSize = isPageCount(chatPageSize) ? chatPageSize : DEFAULT_PAGE_SIZE;
   const listeners = new Set<() => void>();
-  let state = start().state;
+  let state = start({ pageSize }).state;
   let unread: Unread = new Map();
   const pending = { sends: 0, loads: 0 };
   /** Sends not yet settled; the service may report one back as an incoming message first. */
@@ -214,7 +230,8 @@ export function createSession(services: SessionServices): Session {
   if (services.config !== undefined && services.loaded.adapters.size === 0) {
     publish({ kind: "output", lines: [{ tone: "dim", text: NO_SERVICES }] });
   }
-  apply(start());
+  if (badPageSize) publish({ kind: "output", lines: [{ tone: "dim", text: BAD_PAGE_SIZE }] });
+  apply(start({ pageSize }));
   adapters.listen();
 
   return {

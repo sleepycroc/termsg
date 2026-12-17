@@ -53,6 +53,10 @@ export function noticeText(notice: Notice): string {
       return "취소할 연결이 없어요.";
     case "multilineCommand":
       return "명령은 한 줄로 입력하세요";
+    case "badCount":
+      return "1부터 100 사이 숫자로 적어 주세요";
+    case "chatOnly":
+      return "대화방에서만 쓸 수 있어요";
     case "noResults":
       return `'${notice.query}' 검색 결과가 없어요.`;
     case "pickByNumber":

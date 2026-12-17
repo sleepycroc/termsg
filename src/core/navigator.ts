@@ -111,6 +111,9 @@ function onLine(state: NavigatorState, parsed: ParsedInput): Step {
             { kind: "search", scope, query: command.query },
           );
         }
+        case "older":
+        case "newer":
+          return state.view.kind === "chat" ? step(state) : notice(state, { code: "chatOnly" });
         case "back":
           return back(state);
         case "home":

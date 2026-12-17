@@ -1,5 +1,5 @@
 import {
-  MESSAGE_PAGE_SIZE,
+  DEFAULT_PAGE_SIZE,
   type Effect,
   type NavigatorState,
   type Notice,
@@ -20,7 +20,11 @@ const INITIAL: NavigatorState = {
   pick: undefined,
   seen: [],
   read: [],
+  pageSize: DEFAULT_PAGE_SIZE,
 };
+
+/** What outlives a screen change: the read marks and the page size. */
+const kept = ({ read, pageSize }: NavigatorState) => ({ read, pageSize });
 
 export function step(
   state: NavigatorState,
@@ -36,7 +40,7 @@ export function notice(state: NavigatorState, value: Notice): Step {
 
 /** Moves to a fresh `view`, keeping only what outlives a screen. */
 export function enter(from: NavigatorState, view: View, effect: Effect): Step {
-  return step({ ...INITIAL, view, read: from.read }, [effect], [{ kind: "header", view }]);
+  return step({ ...INITIAL, ...kept(from), view }, [effect], [{ kind: "header", view }]);
 }
 
 export const goHome = (from: NavigatorState): Step =>
@@ -50,7 +54,7 @@ export const openList = (from: NavigatorState, service: ServiceId): Step =>
  * match opens the chat without the list (`pickLoaded`).
  */
 export const openNamed = (from: NavigatorState, service: ServiceId, name: string): Step =>
-  step({ ...INITIAL, view: { kind: "list", service }, read: from.read, pick: name }, [
+  step({ ...INITIAL, ...kept(from), view: { kind: "list", service }, pick: name }, [
     { kind: "loadChats", service },
   ]);
 
@@ -91,11 +95,16 @@ export const openChat = (from: NavigatorState, chat: Chat): Step =>
   enter(
     { ...from, read: markOpened(from.read, chat) },
     { kind: "chat", service: chat.service, chat },
-    { kind: "loadMessages", service: chat.service, chatId: chat.id, limit: MESSAGE_PAGE_SIZE },
+    { kind: "loadMessages", service: chat.service, chatId: chat.id, limit: from.pageSize },
   );
 
-export function start(): Step {
-  return goHome(INITIAL);
+export interface StartOptions {
+  /** Messages per chat page; `DEFAULT_PAGE_SIZE` when absent. */
+  readonly pageSize?: number;
+}
+
+export function start(options: StartOptions = {}): Step {
+  return goHome({ ...INITIAL, pageSize: options.pageSize ?? DEFAULT_PAGE_SIZE });
 }
 
 export function scopeOf(view: View): SearchScope {

@@ -215,6 +215,8 @@ async function closeWithin(session: Session, ms: number): Promise<void> {
 
 export interface TuiOptions {
   readonly mode: TuiMode;
+  /** The config's `chatPageSize` as written. */
+  readonly chatPageSize?: unknown;
 }
 
 /**
@@ -227,7 +229,7 @@ export async function startTui(
   streams: TuiStreams = {},
   options: TuiOptions = { mode: "regular" },
 ): Promise<number> {
-  const session = createSession(services);
+  const session = createSession(services, { chatPageSize: options.chatPageSize });
   const demo = services.config === undefined;
   try {
     return await runTerminal(<App session={session} demo={demo} />, options.mode, streams);

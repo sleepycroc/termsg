@@ -25,6 +25,8 @@ export interface CliDeps extends AccountsEnv, LoadEnv {
 
 export interface StartOptions {
   readonly mode: TuiMode;
+  /** The config's `chatPageSize` as written; the TUI checks it. */
+  readonly chatPageSize?: unknown;
 }
 
 /** Bad command-line usage, as opposed to a command that ran and failed. */
@@ -78,9 +80,8 @@ function takeModeFlag(argv: readonly string[]): { flag: ModeFlag; rest: readonly
 }
 
 /** The flag wins; else the config's `tuiMode`, where an invalid value falls back with a notice. */
-async function chooseMode(flag: ModeFlag, deps: CliDeps): Promise<TuiMode> {
+function chooseMode(flag: ModeFlag, tuiMode: unknown, deps: CliDeps): TuiMode {
   if (flag.kind === "set") return flag.mode;
-  const { tuiMode } = await readConfig(deps.configDir);
   if (tuiMode === undefined) return DEFAULT_TUI_MODE;
   const mode = parseTuiMode(tuiMode);
   if (mode !== undefined) return mode;
@@ -90,12 +91,19 @@ async function chooseMode(flag: ModeFlag, deps: CliDeps): Promise<TuiMode> {
   return DEFAULT_TUI_MODE;
 }
 
+/** The TUI's options from the flag and the config file. */
+async function startOptions(flag: ModeFlag, deps: CliDeps): Promise<StartOptions> {
+  const { tuiMode, chatPageSize } = await readConfig(deps.configDir);
+  const mode = chooseMode(flag, tuiMode, deps);
+  return chatPageSize === undefined ? { mode } : { mode, chatPageSize };
+}
+
 /** Starts the TUI even with nothing connected; `/연결` connects services there. */
 async function startConnected(deps: CliDeps, flag: ModeFlag): Promise<number> {
   const loaded = await loadAdapters(deps);
   const { services, store, configDir } = deps;
   const config = { services, store, configDir, log: deps.log.bind(deps) };
-  return deps.startTui({ loaded, config }, { mode: await chooseMode(flag, deps) });
+  return deps.startTui({ loaded, config }, await startOptions(flag, deps));
 }
 
 async function dispatch(argv: readonly string[], deps: CliDeps): Promise<number> {
@@ -111,7 +119,7 @@ async function dispatch(argv: readonly string[], deps: CliDeps): Promise<number>
   if (first === undefined) return startConnected(deps, flag);
   if (first === "--demo" && rest.length === 0) {
     const services = demoServices(createDemoAdapters());
-    return deps.startTui(services, { mode: await chooseMode(flag, deps) });
+    return deps.startTui(services, await startOptions(flag, deps));
   }
   if (flag.kind === "set") return unknownArguments(argv, deps);
   if (first === "--version" && rest.length === 0) {

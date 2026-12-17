@@ -31,6 +31,8 @@ describe("commandCatalogue", () => {
       "카톡:optional",
       "인스타:optional",
       "검색:required",
+      "이전:optional",
+      "다음:optional",
       "뒤로:none",
       "홈:none",
       "연결:optional",
@@ -42,8 +44,9 @@ describe("commandCatalogue", () => {
   });
 
   test("every word of an entry parses as its command", () => {
-    for (const { ko, aliases } of commandCatalogue()) {
-      const parsed = [ko, ...aliases].map((word) => parseInput(`/${word} 슬랙`));
+    for (const { ko, aliases, takesArg } of commandCatalogue()) {
+      const arg = takesArg === "required" ? " 슬랙" : "";
+      const parsed = [ko, ...aliases].map((word) => parseInput(`/${word}${arg}`));
       expect(parsed.every((input) => input.kind === "command")).toBe(true);
       expect(new Set(parsed.map((input) => JSON.stringify(input))).size).toBe(1);
     }
@@ -138,6 +141,30 @@ describe("parseInput", () => {
   test("// text may span lines", () => {
     expect(parseInput("//a\nb")).toEqual({ kind: "text", text: "/a\nb" });
   });
+
+  test.each([
+    ["/이전", "older", undefined],
+    ["/older", "older", undefined],
+    ["/이전 3", "older", 3],
+    ["/OLDER 100", "older", 100],
+    ["/+", "older", undefined],
+    ["/+3", "older", 3],
+    ["/+ 4", "older", 4],
+    ["/다음", "newer", undefined],
+    ["/newer 1", "newer", 1],
+    ["/다음 5", "newer", 5],
+    ["/-", "newer", undefined],
+    ["/-7", "newer", 7],
+  ] as const)("%j pages %s by %p", (line, name, count) => {
+    expect(parseInput(line)).toEqual({ kind: "command", command: { name, count } });
+  });
+
+  test.each(["/이전 0", "/이전 101", "/이전 abc", "/이전 3x", "/+3x", "/-0", "/+3 4", "/다음 -1"])(
+    "%j is a bad count",
+    (line) => {
+      expect(parseInput(line)).toEqual({ kind: "invalid", problem: { kind: "badCount" } });
+    },
+  );
 
   test("a blank line is empty", () => {
     expect(parseInput("   ")).toEqual({ kind: "empty" });

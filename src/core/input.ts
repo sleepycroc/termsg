@@ -5,6 +5,8 @@ export type Command =
   /** `chat` is the name typed after the service word (`/카톡 엄마`); absent when none was. */
   | { readonly name: "service"; readonly service: ServiceId; readonly chat?: string }
   | { readonly name: "search"; readonly query: string }
+  /** `count` is absent when none was typed; the chat's page size applies then. */
+  | { readonly name: "older" | "newer"; readonly count: number | undefined }
   | { readonly name: "back" }
   | { readonly name: "home" }
   | { readonly name: "connect"; readonly service: ServiceId | undefined }
@@ -21,7 +23,8 @@ export type InputProblem =
   | { readonly kind: "missingQuery" }
   | { readonly kind: "missingService" }
   | { readonly kind: "unknownService"; readonly word: string }
-  | { readonly kind: "multilineCommand" };
+  | { readonly kind: "multilineCommand" }
+  | { readonly kind: "badCount" };
 
 export type ParsedInput =
   | { readonly kind: "command"; readonly command: Command }
@@ -31,6 +34,8 @@ export type ParsedInput =
 
 const FIXED = [
   "search",
+  "older",
+  "newer",
   "back",
   "home",
   "connect",
@@ -44,6 +49,8 @@ export type Fixed = (typeof FIXED)[number];
 /** Korean word first; it is the form a command hint suggests. */
 const FIXED_WORDS: Readonly<Record<Fixed, readonly [ko: string, ...others: string[]]>> = {
   search: ["검색", "search"],
+  older: ["이전", "older"],
+  newer: ["다음", "newer"],
   back: ["뒤로", "back"],
   home: ["홈", "home"],
   connect: ["연결", "connect", "login"],
@@ -58,7 +65,9 @@ export const commandWords = (kind: Fixed): readonly string[] => FIXED_WORDS[kind
 
 const FIXED_DESCRIPTIONS: Readonly<Record<Fixed, string>> = {
   search: "메시지 검색",
-  back: "이전 화면",
+  older: "더 예전 대화 보기 (/+개수)",
+  newer: "더 최근 대화 보기 (/-개수)",
+  back: "목록으로 돌아가기",
   home: "전체 대화 (홈)",
   connect: "서비스 연결 상태와 연결",
   disconnect: "서비스 연결 해제",
@@ -72,6 +81,8 @@ const FIXED_ARGS: Readonly<
   Partial<Record<Fixed, { readonly text: string; readonly takes: "optional" | "required" }>>
 > = {
   search: { text: "<검색어>", takes: "required" },
+  older: { text: "[개수]", takes: "optional" },
+  newer: { text: "[개수]", takes: "optional" },
   connect: { text: "[서비스]", takes: "optional" },
   disconnect: { text: "<서비스>", takes: "required" },
 };
@@ -107,6 +118,31 @@ function accountCommand(name: AccountCommand["name"], arg: string): ParsedInput 
     : { kind: "command", command: { name, service } };
 }
 
+/** The largest count `/이전` and `/다음` take, and the largest `chatPageSize`. */
+export const MAX_PAGE_COUNT = 100;
+
+/** Whether `value` is a whole number of messages from 1 to `MAX_PAGE_COUNT`. */
+export const isPageCount = (value: unknown): value is number =>
+  Number.isInteger(value) && Number(value) >= 1 && Number(value) <= MAX_PAGE_COUNT;
+
+/** `/이전`, `/다음 5`: no digits is the default count; anything but a page count is a problem. */
+function countCommand(name: "older" | "newer", digits: string): ParsedInput {
+  if (digits === "") return { kind: "command", command: { name, count: undefined } };
+  const count = /^\d+$/.test(digits) ? Number(digits) : Number.NaN;
+  return isPageCount(count)
+    ? { kind: "command", command: { name, count } }
+    : { kind: "invalid", problem: { kind: "badCount" } };
+}
+
+/** `/+3` is `/이전 3` and `/-3` is `/다음 3`; a bare `/+` or `/-` takes its count after a space. */
+function signCommand(name: string, arg: string): ParsedInput | undefined {
+  const sign = name[0];
+  if (sign !== "+" && sign !== "-") return undefined;
+  const digits = name.slice(1);
+  if (digits !== "" && arg !== "") return { kind: "invalid", problem: { kind: "badCount" } };
+  return countCommand(sign === "+" ? "older" : "newer", digits === "" ? arg : digits);
+}
+
 function toCommand(word: Word, arg: string): ParsedInput {
   switch (word.kind) {
     case "service":
@@ -121,6 +157,9 @@ function toCommand(word: Word, arg: string): ParsedInput {
       return arg === ""
         ? { kind: "invalid", problem: { kind: "missingQuery" } }
         : { kind: "command", command: { name: "search", query: arg } };
+    case "older":
+    case "newer":
+      return countCommand(word.kind, arg);
     case "connect":
     case "disconnect":
       return accountCommand(word.kind, arg);
@@ -150,6 +189,8 @@ export function parseInput(line: string): ParsedInput {
   const space = body.search(/\s/);
   const name = space === -1 ? body : body.slice(0, space);
   const arg = space === -1 ? "" : body.slice(space).trim();
+  const signed = signCommand(name, arg);
+  if (signed !== undefined) return signed;
   const word = WORDS.get(name.toLowerCase());
   return word === undefined
     ? { kind: "invalid", problem: { kind: "unknownCommand", command: name } }

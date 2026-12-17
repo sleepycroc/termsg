@@ -3,7 +3,8 @@ import type { AccountCommand, HelpEntry } from "./input.ts";
 import type { ReadMarks } from "./read-marks.ts";
 import type { AdapterEvent, Chat, ChatId, Message, MessageId, ServiceId } from "./types.ts";
 
-export const MESSAGE_PAGE_SIZE = 50;
+/** How many messages a chat page holds when the config sets no valid `chatPageSize`. */
+export const DEFAULT_PAGE_SIZE = 10;
 
 export type SearchScope = ServiceId | "all";
 
@@ -32,6 +33,8 @@ export interface NavigatorState {
   readonly seen: readonly MessageId[];
   /** Unread messages the owner already read here; kept across screens. */
   readonly read: ReadMarks;
+  /** Messages per chat page (`chatPageSize`); kept across screens. */
+  readonly pageSize: number;
 }
 
 export interface ServiceFailure {
@@ -107,6 +110,8 @@ export type Notice =
   | { readonly code: "unknownService"; readonly word: string }
   | { readonly code: "nothingToCancel" }
   | { readonly code: "multilineCommand" }
+  | { readonly code: "badCount" }
+  | { readonly code: "chatOnly" }
   | { readonly code: "noResults"; readonly query: string }
   | { readonly code: "pickByNumber" };
 
