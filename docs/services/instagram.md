@@ -1,7 +1,7 @@
 # Instagram
 
-termsg reads and sends your personal Instagram DMs by reusing the session your browser is already logged into.
-It never asks for or stores your password.
+termsg reads and sends your personal Instagram DMs by reusing a logged-in browser session's cookies.
+It never asks for or stores your password: you type it into Instagram's own page in a browser.
 
 ## Why this approach
 
@@ -19,9 +19,36 @@ This is unofficial. Instagram may ask you to log in again, show a security chall
 termsg polls slowly (inbox every 30 s plus jitter, the open chat every 10 s, doubling the delay after a `429`),
 and it never resends a message by itself.
 
+## Log in with a browser
+
+`/연결 인스타` (or `termsg connect instagram`) asks `로그인 방법`; `브라우저`, the default on Enter, does the rest:
+
+1. termsg opens Instagram's login page (`https://www.instagram.com/accounts/login/`) in a new window of a
+   Chromium-family browser, with a fresh temporary profile. Your own browser profile, its cookies and its
+   open windows are never touched.
+2. Log in there, including two-factor or a security check if Instagram asks for one.
+3. Once `sessionid`, `csrftoken` and `ds_user_id` are all set for `instagram.com`, termsg reads them through
+   the browser's DevTools protocol (checking about once a second), closes the window, deletes the temporary
+   profile, and continues exactly as with typed cookies (the inbox check and the risk notice).
+
+While it waits, termsg prints `브라우저에서 로그인하세요.`. `/취소` (or Esc), or closing the login window before you
+have logged in, stops it with nothing saved; closing the window shows `로그인을 취소했어요`.
+
+The browser is `browserPath` from `config.json` when set (see the [README](../../README.md#브라우저-로그인)), otherwise
+the first one installed of:
+
+- macOS, in `/Applications`, then `~/Applications`: Google Chrome, Chromium, Brave Browser, Microsoft Edge, Arc,
+  Aside, Vivaldi. Dia is not used: it does not open DevTools for a temporary profile.
+- Linux, on `PATH`: `google-chrome`, `chromium`, `chromium-browser`, `brave-browser`, `microsoft-edge`.
+
+With none of them, the login asks you to set `browserPath` to a browser executable, for example
+`/Applications/Google Chrome.app/Contents/MacOS/Google Chrome`. If the browser does not open the temporary profile
+within 10 seconds, the login stops with `<browser>가 임시 프로필로 열리지 않았어요`; pick another one with `browserPath`
+or use `직접 입력`.
+
 ## Copy the three cookies
 
-Use a desktop browser where you are logged in to <https://www.instagram.com>.
+`직접 입력` asks for the cookies by hand. Use a desktop browser where you are logged in to <https://www.instagram.com>.
 
 1. Open Instagram, then the developer tools (`Cmd+Option+I` on macOS, `F12` elsewhere).
 2. Chrome/Edge/Arc: **Application > Storage > Cookies > https://www.instagram.com**.
@@ -54,7 +81,8 @@ A stable random device id (`_uuid`) is created once and kept in termsg's Instagr
 
 Run these once with your own account and report anything that fails, with the error text termsg shows.
 
-1. Connect with the three cookies. Expect your Instagram username as the account.
+1. Connect with `브라우저` (or with the three cookies). Expect your Instagram username as the account.
+   With `브라우저`, also report which browser opened, and whether the window closed by itself after the login.
    - `login_required`: the mobile profile rejected the browser cookies. Report it; this is the main open question.
    - `checkpoint_required` or `challenge_required`: Instagram wants a security check. Open Instagram in the browser, pass the check, copy fresh cookies, reconnect, and report that it happened.
    - HTTP `400` or `403`: report the status and the `message` text shown after it.
