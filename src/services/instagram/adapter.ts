@@ -4,6 +4,13 @@ import type { AdapterEvent, ChatId, Message, MessageId } from "../../core/types.
 import { igClient, type Fetch, type IgClient, type IgParams } from "./api.ts";
 import { realWait, runPolling, type PollSchedule, type PollTiming } from "./poller.ts";
 import { igSession, installUuid } from "./profile.ts";
+import type { LiveMessage } from "./realtime/deltas.ts";
+import {
+  INSTAGRAM_REALTIME,
+  RELOGIN_NOTICE,
+  runRealtime,
+  type RealtimeEndpoints,
+} from "./realtime/supervisor.ts";
 import { sendFailure, sendForm, sentItem } from "./send.ts";
 import { createThreadStore } from "./store.ts";
 import { parseInbox, parseThread, type IgInbox, type IgThread } from "./wire.ts";
@@ -17,6 +24,8 @@ export interface InstagramOptions extends PollTiming {
   readonly fetch: Fetch;
   readonly inbox: PollSchedule;
   readonly thread: PollSchedule;
+  /** Without it, messages arrive only by polling. */
+  readonly realtime?: RealtimeEndpoints;
 }
 
 export const DEFAULT_INSTAGRAM_OPTIONS: InstagramOptions = {
@@ -25,6 +34,7 @@ export const DEFAULT_INSTAGRAM_OPTIONS: InstagramOptions = {
   random: Math.random,
   inbox: { intervalMs: 30_000, jitterMs: 10_000 },
   thread: { intervalMs: 10_000, jitterMs: 2_000 },
+  realtime: INSTAGRAM_REALTIME,
 };
 
 export async function fetchInbox(client: IgClient, cursor?: string): Promise<IgInbox> {
@@ -46,6 +56,7 @@ export function createInstagramAdapter(ctx: AdapterContext, options: InstagramOp
   const listeners = new Set<(event: AdapterEvent) => void>();
   let openThread: ChatId | undefined;
   let polling: AbortController | undefined;
+  let realtime: AbortController | undefined;
 
   const emit = (event: AdapterEvent): void => {
     for (const listener of listeners) listener(event);
@@ -62,7 +73,9 @@ export function createInstagramAdapter(ctx: AdapterContext, options: InstagramOp
   const startPolling = (): AbortController => {
     const controller = new AbortController();
     const pollInbox = async (): Promise<void> => {
-      deliver(store.fresh((await fetchInbox(client)).threads));
+      const inbox = await fetchInbox(client);
+      store.viewer(inbox.viewer);
+      deliver(store.fresh(inbox.threads));
     };
     const pollThread = async (): Promise<void> => {
       if (openThread === undefined) return;
@@ -76,6 +89,50 @@ export function createInstagramAdapter(ctx: AdapterContext, options: InstagramOp
     }
     return controller;
   };
+  const stopPolling = (): void => {
+    polling?.abort();
+    polling = undefined;
+  };
+
+  const onMessages = (pushed: readonly LiveMessage[]): void => {
+    const results = pushed.map((message) => store.live(message));
+    deliver(results.flatMap((result) => (result.kind === "new" ? [result.message] : [])));
+    if (results.some((result) => result.kind === "unknown")) {
+      fetchInbox(client)
+        .then((inbox) => {
+          store.viewer(inbox.viewer);
+          deliver(store.fresh(inbox.threads));
+        })
+        .catch(report);
+    }
+  };
+
+  const startRealtime = (endpoints: RealtimeEndpoints): AbortController => {
+    const controller = new AbortController();
+    const hooks = {
+      live: stopPolling,
+      messages: onMessages,
+      fallback: () => {
+        polling ??= startPolling();
+      },
+      deauth: () => {
+        stopPolling();
+        report(new AdapterError("auth", RELOGIN_NOTICE));
+      },
+    };
+    runRealtime(
+      endpoints,
+      session,
+      { fetch: options.fetch, timing: options, hooks },
+      controller.signal,
+    ).catch(report);
+    return controller;
+  };
+  const stopAll = (): void => {
+    stopPolling();
+    realtime?.abort();
+    realtime = undefined;
+  };
 
   return {
     async listChats() {
@@ -83,6 +140,7 @@ export function createInstagramAdapter(ctx: AdapterContext, options: InstagramOp
       let cursor: string | undefined;
       for (let page = 0; page < MAX_INBOX_PAGES; page += 1) {
         const inbox = await fetchInbox(client, cursor);
+        store.viewer(inbox.viewer);
         threads.push(...inbox.threads);
         cursor = inbox.olderCursor;
         if (cursor === undefined) break;
@@ -120,18 +178,16 @@ export function createInstagramAdapter(ctx: AdapterContext, options: InstagramOp
     },
     subscribe(listener) {
       listeners.add(listener);
-      polling ??= startPolling();
+      if (options.realtime === undefined) polling ??= startPolling();
+      else realtime ??= startRealtime(options.realtime);
       return () => {
         listeners.delete(listener);
-        if (listeners.size > 0) return;
-        polling?.abort();
-        polling = undefined;
+        if (listeners.size === 0) stopAll();
       };
     },
     async close() {
       listeners.clear();
-      polling?.abort();
-      polling = undefined;
+      stopAll();
     },
   };
 }

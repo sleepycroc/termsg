@@ -1,5 +1,6 @@
 import { chatId, messageId, type Chat, type ChatId, type Message } from "../../core/types.ts";
-import type { IgItem, IgThread } from "./wire.ts";
+import type { LiveMessage } from "./realtime/deltas.ts";
+import type { IgItem, IgThread, IgUser } from "./wire.ts";
 
 const ME = "나";
 
@@ -19,12 +20,25 @@ export interface ThreadStore {
   fresh(threads: readonly IgThread[]): readonly Message[];
   /** Records an item this client sent so polling does not report it again. */
   sent(threadId: ChatId, item: IgItem): Message;
+  /** Learns the owner's realtime sender id from the inbox `viewer`. */
+  viewer(user: IgUser | undefined): void;
+  /**
+   * Records a message the realtime socket pushed. `unknown` means no loaded thread has its key, so
+   * the inbox must be read once to learn it.
+   */
+  live(
+    message: LiveMessage,
+  ): { readonly kind: "new"; readonly message: Message } | { readonly kind: "seen" | "unknown" };
   search(query: string): readonly Message[];
 }
 
 export function createThreadStore(viewerPk: string): ThreadStore {
   const threads = new Map<string, CachedThread>();
   const seen = new Set<string>();
+  /** Thread, sender and millisecond of every item, which the REST and realtime ids both share. */
+  const stamps = new Set<string>();
+  const byKey = new Map<string, string>();
+  const pkByFbid = new Map<string, string>();
   let baselined = false;
   /** Items at or before the first inbox baseline are history, even if this session never saw them. */
   let historyUntil = Number.NEGATIVE_INFINITY;
@@ -43,9 +57,18 @@ export function createThreadStore(viewerPk: string): ThreadStore {
     };
   };
 
+  const stampOf = (threadId: string, item: IgItem): string =>
+    `${threadId}:${item.userId}:${item.sentAt.getTime()}`;
+  const remember = (threadId: string, item: IgItem): void => {
+    seen.add(item.id);
+    stamps.add(stampOf(threadId, item));
+  };
+
   const absorb = (thread: IgThread): void => {
     const items = threads.get(thread.id)?.items ?? new Map<string, IgItem>();
     for (const item of thread.items) items.set(item.id, item);
+    if (thread.key !== undefined) byKey.set(thread.key, thread.id);
+    for (const user of thread.users) if (user.fbid !== undefined) pkByFbid.set(user.fbid, user.pk);
     const users = new Map(thread.users.map((user): [string, string] => [user.pk, user.name]));
     threads.set(thread.id, { title: thread.title, users, items });
   };
@@ -53,7 +76,7 @@ export function createThreadStore(viewerPk: string): ThreadStore {
   const markAll = (list: readonly IgThread[]): void => {
     for (const thread of list) {
       absorb(thread);
-      for (const item of thread.items) seen.add(item.id);
+      for (const item of thread.items) remember(thread.id, item);
     }
     if (baselined) return;
     baselined = true;
@@ -77,7 +100,7 @@ export function createThreadStore(viewerPk: string): ThreadStore {
     },
     page(thread) {
       absorb(thread);
-      for (const item of thread.items) seen.add(item.id);
+      for (const item of thread.items) remember(thread.id, item);
       return thread.items.map((item) => toMessage(thread.id, item));
     },
     fresh(list) {
@@ -88,16 +111,38 @@ export function createThreadStore(viewerPk: string): ThreadStore {
       const found = list.flatMap((thread) => {
         absorb(thread);
         return thread.items
-          .filter((item) => !seen.has(item.id) && item.sentAt.getTime() > historyUntil)
+          .filter(
+            (item) =>
+              !seen.has(item.id) &&
+              !stamps.has(stampOf(thread.id, item)) &&
+              item.sentAt.getTime() > historyUntil,
+          )
           .map((item) => toMessage(thread.id, item));
       });
-      for (const thread of list) for (const item of thread.items) seen.add(item.id);
+      for (const thread of list) for (const item of thread.items) remember(thread.id, item);
       return found.toSorted((a, b) => a.sentAt.getTime() - b.sentAt.getTime());
     },
     sent(threadId, item) {
-      seen.add(item.id);
+      remember(threadId, item);
       threads.get(threadId)?.items.set(item.id, item);
       return toMessage(threadId, item);
+    },
+    viewer(user) {
+      if (user?.fbid !== undefined) pkByFbid.set(user.fbid, viewerPk);
+    },
+    live(pushed) {
+      const threadId = byKey.get(pushed.threadKey);
+      if (threadId === undefined) return { kind: "unknown" };
+      const item: IgItem = {
+        id: pushed.messageId,
+        userId: pkByFbid.get(pushed.senderId) ?? pushed.senderId,
+        sentAt: pushed.sentAt,
+        text: pushed.text,
+      };
+      if (seen.has(item.id) || stamps.has(stampOf(threadId, item))) return { kind: "seen" };
+      remember(threadId, item);
+      threads.get(threadId)?.items.set(item.id, item);
+      return { kind: "new", message: toMessage(threadId, item) };
     },
     search(query) {
       const needle = query.toLowerCase();

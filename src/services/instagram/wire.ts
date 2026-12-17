@@ -30,6 +30,8 @@ function child(object: JsonObject, key: string): JsonObject {
 export interface IgUser {
   readonly pk: string;
   readonly name: string;
+  /** `interop_messaging_user_fbid`: the id the realtime socket names a sender by. */
+  readonly fbid?: string;
 }
 
 export interface IgItem {
@@ -41,6 +43,8 @@ export interface IgItem {
 
 export interface IgThread {
   readonly id: string;
+  /** `thread_v2_id`: the key the realtime socket names this thread by. */
+  readonly key?: string;
   readonly title: string;
   readonly users: readonly IgUser[];
   /** Oldest first. */
@@ -97,7 +101,9 @@ export function itemText(item: JsonObject): string {
 function toUser(raw: JsonObject): IgUser | undefined {
   const pk = idField(raw, "pk") ?? idField(raw, "pk_id");
   if (pk === undefined) return undefined;
-  return { pk, name: stringField(raw, "full_name") ?? stringField(raw, "username") ?? pk };
+  const name = stringField(raw, "full_name") ?? stringField(raw, "username") ?? pk;
+  const fbid = idField(raw, "interop_messaging_user_fbid");
+  return fbid === undefined ? { pk, name } : { pk, name, fbid };
 }
 
 function toItem(raw: JsonObject): IgItem | undefined {
@@ -131,7 +137,15 @@ function toThread(raw: JsonObject): IgThread | undefined {
   const title =
     stringField(raw, "thread_title") ?? (users.map((user) => user.name).join(", ") || id);
   const cursor = olderCursor(raw, "items");
-  const thread = { id, title, users, items, unread: raw["read_state"] === 1 };
+  const key = idField(raw, "thread_v2_id");
+  const thread = {
+    id,
+    ...(key === undefined ? {} : { key }),
+    title,
+    users,
+    items,
+    unread: raw["read_state"] === 1,
+  };
   return cursor === undefined ? thread : { ...thread, olderCursor: cursor };
 }
 
@@ -142,7 +156,7 @@ export function parseInbox(body: JsonObject): IgInbox {
   const viewerName = stringField(child(body, "viewer"), "username");
   const cursor = olderCursor(inbox, "threads");
   return {
-    ...(viewer === undefined ? {} : { viewer: { pk: viewer.pk, name: viewerName ?? viewer.name } }),
+    ...(viewer === undefined ? {} : { viewer: { ...viewer, name: viewerName ?? viewer.name } }),
     threads,
     ...(cursor === undefined ? {} : { olderCursor: cursor }),
   };

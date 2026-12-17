@@ -33,8 +33,17 @@ export class Waits {
 
   readonly wait: Wait = (ms, signal) =>
     new Promise((resolve) => {
-      signal.addEventListener("abort", () => resolve(), { once: true });
-      this.pending.push({ ms, release: () => resolve() });
+      const entry = { ms, release: () => resolve() };
+      signal.addEventListener(
+        "abort",
+        () => {
+          const at = this.pending.indexOf(entry);
+          if (at >= 0) this.pending.splice(at, 1);
+          resolve();
+        },
+        { once: true },
+      );
+      this.pending.push(entry);
       const due = this.watchers.filter((watcher) => watcher.ms === ms);
       this.watchers = this.watchers.filter((watcher) => watcher.ms !== ms);
       for (const watcher of due) watcher.notify();
@@ -80,6 +89,7 @@ export function startInstagramMock(): InstagramMock {
   const requests: RecordedRequest[] = [];
   const waits = new Waits();
   const server: Server<undefined> = Bun.serve({
+    hostname: "127.0.0.1",
     port: 0,
     async fetch(request) {
       const target = new URL(request.headers.get("x-mock-target") ?? request.url);
@@ -109,6 +119,7 @@ export function startInstagramMock(): InstagramMock {
       method: request.method,
       headers,
       body,
+      redirect: request.redirect,
     });
   };
 
@@ -117,7 +128,13 @@ export function startInstagramMock(): InstagramMock {
     waits,
     handle: (method, path, handler) => handlers.set(`${method} ${path}`, handler),
     requestsTo: (path) => requests.filter((r) => r.target.pathname === path),
-    options: { ...DEFAULT_INSTAGRAM_OPTIONS, fetch: reroute, wait: waits.wait, random: () => 0 },
+    options: {
+      inbox: DEFAULT_INSTAGRAM_OPTIONS.inbox,
+      thread: DEFAULT_INSTAGRAM_OPTIONS.thread,
+      fetch: reroute,
+      wait: waits.wait,
+      random: () => 0,
+    },
     stop: () => server.stop(true),
   };
 }
