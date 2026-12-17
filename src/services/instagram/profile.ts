@@ -54,20 +54,24 @@ export function igSession(credentials: Credentials): IgSession {
   };
 }
 
-export function profileHeaders(session: IgSession): Readonly<Record<string, string>> {
-  const cookies = [
+/** The session cookies, then the device cookies, as one `Cookie` header value. */
+export function cookieHeader(session: IgSession): string {
+  return [
     `sessionid=${session.sessionid}`,
     `csrftoken=${session.csrftoken}`,
     `ds_user_id=${session.dsUserId}`,
     ...Object.entries(session.device).map(([name, value]) => `${name}=${value}`),
-  ];
+  ].join("; ");
+}
+
+export function profileHeaders(session: IgSession): Readonly<Record<string, string>> {
   return {
     "User-Agent": session.userAgent,
     "X-IG-App-ID": IG_PROFILE.appId,
     "X-IG-Capabilities": IG_PROFILE.capabilities,
     "X-IG-Connection-Type": IG_PROFILE.connectionType,
     "X-CSRFToken": session.csrftoken,
-    Cookie: cookies.join("; "),
+    Cookie: cookieHeader(session),
   };
 }
 
