@@ -1,6 +1,3 @@
-import { join } from "node:path";
-import { findBrowser } from "../../auth/cookie-login-browser.ts";
-import { cookieLogin, cookiesNamed, type CookieLoginOptions } from "../../auth/cookie-login.ts";
 import type { ServiceDefinition } from "../../core/adapter.ts";
 import { AdapterError } from "../../core/errors.ts";
 import {
@@ -10,6 +7,7 @@ import {
   type InstagramOptions,
 } from "./adapter.ts";
 import { igClient } from "./api.ts";
+import { browserLogin, INSTAGRAM_LOGIN, type InstagramLogin } from "./login.ts";
 import { igSession } from "./profile.ts";
 
 const SETUP_DOC = "docs/services/instagram.md";
@@ -18,18 +16,6 @@ const NOTICE =
   "termsg reads and sends Instagram DMs through Instagram's unofficial mobile API using your " +
   "browser session cookies. Instagram does not support this: it may ask you to log in again, " +
   "show a security challenge, or restrict the account. termsg polls slowly and never resends.";
-
-/** Where the browser login goes; tests point it at a page on 127.0.0.1 and a fake browser. */
-export type InstagramLogin = Pick<CookieLoginOptions<unknown>, "url"> & {
-  readonly domain: string;
-} & Partial<Pick<CookieLoginOptions<unknown>, "launch" | "tick">>;
-
-export const INSTAGRAM_LOGIN: InstagramLogin = {
-  url: "https://www.instagram.com/accounts/login/",
-  domain: "instagram.com",
-};
-
-const COOKIES = ["sessionid", "csrftoken", "ds_user_id"];
 
 export function createInstagramService(
   options: InstagramOptions = DEFAULT_INSTAGRAM_OPTIONS,
@@ -56,29 +42,22 @@ export function createInstagramService(
         secret: false,
         help: "the ds_user_id cookie of instagram.com (your numeric account id)",
       },
-    ],
-    logins: [
       {
-        id: "browser",
-        label: "브라우저",
-        fills: COOKIES,
-        skips: [],
-        provider: () => undefined,
-        available: () => true,
-        async run(ctx) {
-          const { domain, ...page } = login;
-          const { value } = await cookieLogin({
-            ...page,
-            browser: findBrowser(ctx.browserPath),
-            profiles: join(ctx.stateDir, "login-profiles"),
-            signal: ctx.signal,
-            waiting: () => ctx.waiting(),
-            done: async ({ cookies }) => cookiesNamed(cookies, domain, COOKIES),
-          });
-          return value;
-        },
+        key: "deviceCookies",
+        label: "device cookies",
+        secret: true,
+        hidden: true,
+        help: "mid, ig_did, datr, shbid, shbts and rur of the browser login, as JSON",
+      },
+      {
+        key: "userAgent",
+        label: "browser user agent",
+        secret: false,
+        hidden: true,
+        help: "the User-Agent of the browser that logged in",
       },
     ],
+    logins: [browserLogin(login)],
     notice: () => NOTICE,
     create: (ctx) => createInstagramAdapter(ctx, options),
     async verify(ctx) {
