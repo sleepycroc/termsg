@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 import { homedir } from "node:os";
 import pkg from "../package.json" with { type: "json" };
-import type { AccountsEnv } from "./config/accounts-env.ts";
+import { textsOf, type AccountsEnv } from "./config/accounts-env.ts";
 import { connect, disconnect, findService, listServices, status } from "./config/accounts.ts";
 import { ConfigError, defaultConfigDir, logFile, readConfig } from "./config/file.ts";
 import { loadAdapters, type LoadEnv } from "./config/load.ts";
@@ -42,7 +42,16 @@ Usage:
   termsg --version               print the version
   termsg --help                  show this help`;
 
-/** `termsg connect`: Ctrl+C during a browser login cancels it like Ctrl+C at a prompt. */
+/** The real `CliDeps.onInterrupt`: a SIGINT listener on this process until the returned call. */
+export function onSigint(listener: () => void): () => void {
+  process.on("SIGINT", listener);
+  return () => process.off("SIGINT", listener);
+}
+
+/**
+ * `termsg connect`: while a browser login runs it says how to cancel, and Ctrl+C then cancels it
+ * like Ctrl+C at a prompt; the handler is removed as soon as the login settles.
+ */
 function connectFromShell(def: CliDeps["services"][number], deps: CliDeps): Promise<number> {
   const controller = new AbortController();
   const interrupt = () => controller.abort(new InputClosedError("cancelled"));
@@ -52,7 +61,10 @@ function connectFromShell(def: CliDeps["services"][number], deps: CliDeps): Prom
     signal: controller.signal,
     working(work) {
       release?.();
-      release = work === "login" ? deps.onInterrupt?.(interrupt) : undefined;
+      release = undefined;
+      if (work !== "login") return;
+      deps.out(textsOf(deps).loginWorking);
+      release = deps.onInterrupt?.(interrupt);
     },
   }).finally(() => release?.());
 }
@@ -179,10 +191,7 @@ if (import.meta.main) {
     out: (text) => console.log(text),
     err: (text) => console.error(text),
     log: logFile(configDir),
-    onInterrupt(listener) {
-      process.on("SIGINT", listener);
-      return () => process.off("SIGINT", listener);
-    },
+    onInterrupt: onSigint,
     startTui: async (services, options) => {
       const { startTui } = await import("./tui/start.tsx");
       // An adapter still holding a socket must not keep termsg alive once its screen is gone.

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { oauthLoopback } from "../auth/oauth-loopback.ts";
 import type { LoginContext, OAuthConfig, ServiceDefinition } from "../core/adapter.ts";
 import { AdapterError } from "../core/errors.ts";
@@ -11,6 +11,7 @@ import {
   harness,
   loginService,
   rejectionOf,
+  writeRawConfig,
   type Harness,
 } from "./fixtures.test-support.ts";
 
@@ -25,11 +26,6 @@ afterEach(async () => {
   await current?.cleanup();
   current = undefined;
 });
-
-const writeRawConfig = async (configDir: string, body: unknown) => {
-  await mkdir(configDir, { recursive: true });
-  await writeFile(configPath(configDir), JSON.stringify(body));
-};
 
 const questions = (h: Harness) => h.prompter.asked.map((ask) => ask.question);
 
