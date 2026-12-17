@@ -4,10 +4,11 @@ import { AdapterError } from "../core/errors.ts";
 import { oauthLoopback, SUCCESS_TEXT } from "./oauth-loopback.ts";
 import {
   CODE,
-  freePort,
   mockAuth,
   options,
   portOf,
+  recordingListen,
+  stopped,
   stopTracked,
   track,
 } from "./oauth-loopback.test-support.ts";
@@ -55,11 +56,13 @@ describe("oauthLoopback", () => {
     expect(auth.exchanged[0]?.get("client_secret")).toBe("shh");
   });
 
-  test("stops after the first valid callback: a repeat is refused, then the port is closed", async () => {
+  test("stops after the first valid callback: a repeat is refused, then the server stops", async () => {
+    const { listen, servers, open } = recordingListen(undefined, { real: true });
     const repeated = Promise.withResolvers<void>();
     const statuses: number[] = [];
     let callbackUrl = "";
     const { opened } = options(mockAuth("code"), {
+      listen,
       openUrl: async (url) => {
         const first = await fetch(url);
         await first.text();
@@ -73,7 +76,8 @@ describe("oauthLoopback", () => {
     await oauthLoopback(opened);
     expect(new URL(callbackUrl).searchParams.get("code")).toBe(CODE);
     expect(statuses).toEqual([404]);
-    expect(await rejectionOf(fetch(callbackUrl))).toBeInstanceOf(Error);
+    expect(servers).toEqual([stopped("127.0.0.1", Number(new URL(callbackUrl).port), false)]);
+    expect(open.size).toBe(0);
   });
 
   test("rejects a callback whose state does not match", async () => {
@@ -90,21 +94,25 @@ describe("oauthLoopback", () => {
     expect(auth.exchanged).toEqual([]);
   });
 
-  test("an abort while waiting rejects with its reason and frees the port", async () => {
-    const port = await freePort();
+  test("an abort while waiting rejects with its reason and stops the server", async () => {
+    // No socket opens, so this fixed port cannot be taken by another test.
+    const port = 8_765;
+    const { listen, servers, open } = recordingListen();
     const controller = new AbortController();
     const { opened } = options(mockAuth("code"), {
       redirect: { host: "127.0.0.1", port, path: "/callback" },
+      listen,
       signal: controller.signal,
       waiting: () => controller.abort(),
       openUrl: async () => {},
     });
     expect(await rejectionOf(oauthLoopback(opened))).toMatchObject({ name: "AbortError" });
-    const again = track(Bun.serve({ hostname: "127.0.0.1", port, fetch: () => new Response() }));
-    expect(again.port).toBe(port);
+    expect(servers).toEqual([stopped("127.0.0.1", port, true)]);
+    expect(open.size).toBe(0);
   });
 
   test("a busy fixed port gives its own error", async () => {
+    // The one real holder, on a port-0 bind: Bun's own EADDRINUSE must reach the login unchanged.
     const busy = track(Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() }));
     const port = portOf(busy);
     const { opened } = options(mockAuth("code"), {
