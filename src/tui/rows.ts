@@ -3,9 +3,15 @@ import { assertNever } from "../core/types.ts";
 import type { Tone } from "./lines.ts";
 import { COLORS } from "./theme.ts";
 import type { TranscriptEntry } from "./transcript.ts";
-import { wrapWords } from "./wrap.ts";
+import { LINE_BREAK, wrapWords } from "./wrap.ts";
 
-export const HINTS = ["/ 명령", "/도움 도움말", "//text 슬래시로 시작하는 메시지", "Ctrl+C 종료"];
+export const HINTS = [
+  "/ 명령",
+  "/도움 도움말",
+  "//text 슬래시로 시작하는 메시지",
+  "Shift+Enter 줄바꿈",
+  "Ctrl+C 종료",
+];
 
 export interface Span {
   readonly text: string;
@@ -30,8 +36,12 @@ const TONES = {
 const row = (spans: readonly Span[], background?: string): Row => ({ spans, background });
 const blank = (background?: string): Row => row([], background);
 
-function wrapped(text: string, tone: Tone, width: number, background?: string): readonly Row[] {
-  return wrapWords(text, width).map((part) => row([{ text: part, ...TONES[tone] }], background));
+/** Each line of `text` starts a new row and is word-wrapped on its own; an empty line stays a row. */
+const wrapLines = (text: string, width: number): readonly string[] =>
+  text.split(LINE_BREAK).flatMap((line) => wrapWords(line, width));
+
+function wrapped(text: string, tone: Tone, width: number): readonly Row[] {
+  return wrapLines(text, width).map((part) => row([{ text: part, ...TONES[tone] }]));
 }
 
 /**
@@ -51,7 +61,7 @@ export function entryRows(entry: TranscriptEntry, width: number): readonly Row[]
       ];
     case "user": {
       const background = COLORS.userMessageBg;
-      const text = wrapWords(entry.text, width - 1).map((part) =>
+      const text = wrapLines(entry.text, width - 1).map((part) =>
         row([{ text: ` ${part}`, color: COLORS.userMessageText, bold: false }], background),
       );
       return [blank(), blank(background), ...text, blank(background)];

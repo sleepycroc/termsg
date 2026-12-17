@@ -19,7 +19,12 @@ export const KEYS = {
   home: "\u001b[H",
   end: "\u001b[F",
   ctrlC: "\u0003",
+  shiftEnter: "\u001b[13;2u",
 } as const;
+
+/** What Ink writes to ask for kitty keyboard protocol support, and what a kitty-capable terminal answers. */
+export const KITTY_QUERY = "\u001b[?u";
+const KITTY_REPLY = "\u001b[?1u";
 
 /** A fake TTY stdin that Ink can put into raw mode; records every `setRawMode` call. */
 export function fakeStdin() {
@@ -39,20 +44,23 @@ export function fakeStdin() {
 /**
  * A fake interactive terminal of `size` whose output is mirrored into xterm.js. Ink runs its
  * real interactive renderer (`debug: false`), so frames are erased and redrawn as for users.
+ * With `kitty`, it answers the kitty keyboard protocol query like a terminal that supports it.
  */
-export function fakeTerminal(size: TerminalSize) {
+export function fakeTerminal(size: TerminalSize, kitty = false) {
   const screen = xtermMirror(size.columns, size.rows);
+  const { stdin, rawModes } = fakeStdin();
   const stdout = Object.assign(
     new Writable({
       write(chunk: Buffer | string, _encoding, done) {
-        screen.write(String(chunk));
+        const text = String(chunk);
+        screen.write(text);
+        if (kitty && text.includes(KITTY_QUERY)) stdin.write(KITTY_REPLY);
         done();
       },
     }),
     { columns: size.columns, rows: size.rows, isTTY: true },
   );
   const stderr = new Writable({ write: (_chunk, _encoding, done) => done() });
-  const { stdin, rawModes } = fakeStdin();
   const streams: TuiStreams = { stdin, stdout, stderr, debug: false, interactive: true };
   return {
     streams,
@@ -84,8 +92,9 @@ export function runTui(
   adapters: AdapterMap,
   size: TerminalSize = { columns: 100, rows: 40 },
   options: TuiOptions = { demo: false, mode: "regular" },
+  kitty = false,
 ) {
-  const terminal = fakeTerminal(size);
+  const terminal = fakeTerminal(size, kitty);
   const exited = startTui(adapters, terminal.streams, options);
   return {
     ...terminal,

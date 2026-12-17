@@ -1,7 +1,7 @@
-/** Submitted lines kept for recall; the oldest is dropped past this many. */
+/** Submitted inputs kept for recall; the oldest is dropped past this many. */
 export const HISTORY_LIMIT = 100;
 
-/** Earlier submitted lines (oldest first) and where ↑/↓ currently stand in them. */
+/** Earlier submitted inputs (oldest first, line breaks kept) and where ↑/↓ stand in them. */
 export interface History {
   readonly entries: readonly string[];
   /** Index into `entries` while browsing, `-1` when the editor shows the draft. */
@@ -21,7 +21,7 @@ export function stopBrowsing(history: History): History {
   return { ...history, index: -1, draft: "" };
 }
 
-/** Stores a submitted line trimmed; a duplicate moves to the newest place, empty lines are skipped. */
+/** Stores one submitted input trimmed; a duplicate moves to the newest place, empty ones are skipped. */
 export function remember(history: History, line: string): History {
   const entry = line.trim();
   if (entry === "") return stopBrowsing(history);

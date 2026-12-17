@@ -1,5 +1,8 @@
 const segmenter = new Intl.Segmenter();
 
+/** `\r\n`, `\r` or `\n`; for `split` and `replace` only, since a global regex keeps state in `test`. */
+export const LINE_BREAK = /\r\n?|\n/g;
+
 export function graphemes(text: string): readonly string[] {
   return Array.from(segmenter.segment(text), (part) => part.segment);
 }
@@ -11,7 +14,8 @@ export interface Wrapped {
 
 /**
  * Hard-wraps graphemes into rows of at most `width` columns. A wide character that would
- * straddle the right edge starts the next row, as it does in the terminal.
+ * straddle the right edge starts the next row, as it does in the terminal. A line break ends
+ * its row (it stays as that row's last grapheme) and the next grapheme starts a new one.
  */
 export function wrapGraphemes(chars: readonly string[], width: number): Wrapped {
   const rows: string[][] = [];
@@ -26,6 +30,11 @@ export function wrapGraphemes(chars: readonly string[], width: number): Wrapped 
     }
     row.push(char);
     x += charWidth;
+    if (char === "\n") {
+      rows.push(row);
+      row = [];
+      x = 0;
+    }
   }
   rows.push(row);
   return { rows, endX: x };

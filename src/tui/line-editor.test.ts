@@ -38,6 +38,37 @@ describe("cursor position", () => {
   });
 });
 
+describe("line breaks", () => {
+  const twoLines = insert(emptyEditor, "abc\r\nde");
+
+  test("a line break starts a new row: the cursor after it is at column 0 of the next row", () => {
+    expect(twoLines.chars).toEqual(["a", "b", "c", "\n", "d", "e"]);
+    expect(cursorPosition(">", moveTo(twoLines, 4), 80)).toEqual({ x: 0, y: 1 });
+    expect(cursorPosition(">", twoLines, 80)).toEqual({ x: 2, y: 1 });
+  });
+
+  test("backspace at the start of the second line joins it with the first", () => {
+    expect(textOf(backspace(moveTo(twoLines, 4)))).toBe("abcde");
+  });
+
+  test("Home and End move within the line the cursor is on", () => {
+    const home = applyKey(twoLines, "", { ...NO_KEY, home: true }, GEOMETRY);
+    expect(home.kind === "edit" && home.editor.cursor).toBe(4);
+    const end = applyKey(moveTo(twoLines, 1), "", { ...NO_KEY, end: true }, GEOMETRY);
+    expect(end.kind === "edit" && end.editor.cursor).toBe(3);
+  });
+
+  test("a raw chunk ending in a bare \\n inserts it and does not submit", () => {
+    const action = applyKey(emptyEditor, "a\n", NO_KEY, GEOMETRY);
+    expect(action.kind === "edit" && action.editor.chars).toEqual(["a", "\n"]);
+  });
+
+  test("a raw chunk ending in \\\\ and Enter breaks the line instead of submitting", () => {
+    const action = applyKey(emptyEditor, "a\\\r", NO_KEY, GEOMETRY);
+    expect(action.kind === "edit" && action.editor.chars).toEqual(["a", "\n"]);
+  });
+});
+
 describe("cursor column", () => {
   test("counts each Korean syllable as two columns", () => {
     expect(cursorColumn(insert(emptyEditor, "안녕"))).toBe(4);
@@ -83,14 +114,14 @@ describe("applyKey", () => {
       { ...NO_KEY, return: true },
       GEOMETRY,
     );
-    expect(action.kind === "submit" && action.lines).toEqual(["엄마"]);
+    expect(action.kind === "submit" && action.text).toBe("엄마");
     expect(action.kind === "submit" && textOf(action.editor)).toBe("");
   });
 
-  test("a chunk with line breaks submits each finished line and keeps the rest", () => {
-    const action = applyKey(insert(emptyEditor, "/"), "카톡\r엄마\n안", NO_KEY, GEOMETRY);
-    expect(action.kind === "submit" && action.lines).toEqual(["/카톡", "엄마"]);
-    expect(action.kind === "submit" && textOf(action.editor)).toBe("안");
+  test("Shift+Enter inserts a line break at the cursor instead of submitting", () => {
+    const editor = moveTo(insert(emptyEditor, "안녕잘"), 2);
+    const action = applyKey(editor, "\r", { ...NO_KEY, return: true, shift: true }, GEOMETRY);
+    expect(action.kind === "edit" && action.editor.chars).toEqual(["안", "녕", "\n", "잘"]);
   });
 
   test("Ctrl+C quits", () => {

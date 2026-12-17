@@ -1,4 +1,4 @@
-import { Box, Static, useCursor, useInput, useWindowSize } from "ink";
+import { Box, Static, useCursor, useInput, usePaste, useWindowSize } from "ink";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import pkg from "../../package.json" with { type: "json" };
 import { assertNever, type ServiceId } from "../core/types.ts";
@@ -11,7 +11,7 @@ import {
   ViewportRows,
 } from "./Fullscreen.tsx";
 import { footerLines, inputLayout, lineWidth, MAX_INPUT_ROWS } from "./layout.ts";
-import { applyKey, emptyEditor, type LineEditor } from "./line-editor.ts";
+import { applyKey, emptyEditor, insert, type LineEditor } from "./line-editor.ts";
 import { locationText, tag } from "./lines.ts";
 import { Live, ROWS_ABOVE_INPUT } from "./Live.tsx";
 import { useRun } from "./run-context.ts";
@@ -89,7 +89,7 @@ export function App({ session, info }: { readonly session: Session; readonly inf
         return;
       case "submit":
         update(action.editor);
-        for (const line of action.lines) session.submit(line);
+        session.submit(action.text);
         viewport.toNewest();
         return;
       case "quit":
@@ -101,6 +101,8 @@ export function App({ session, info }: { readonly session: Session; readonly inf
         assertNever(action);
     }
   });
+  // A bracketed paste goes into the editor, line breaks included; only Enter sends it.
+  usePaste((text) => update(insert(latest.current, text)));
 
   if (maxInputRows === undefined) {
     setCursorPosition(undefined);
