@@ -113,7 +113,9 @@ async function inUse(profile: string): Promise<boolean> {
 async function removeStaleProfiles(parent: string): Promise<void> {
   for (const name of await readdir(parent)) {
     const profile = join(parent, name);
-    if (!(await inUse(profile))) await rm(profile, { recursive: true, force: true });
+    if (await inUse(profile)) continue;
+    await endLeftovers(profile);
+    await rm(profile, { recursive: true, force: true });
   }
 }
 
@@ -192,7 +194,7 @@ function pick(result: unknown, domain: string, names: readonly string[]) {
 async function endLeftovers(profile: string): Promise<void> {
   const pkill = Bun.which("pkill");
   if (pkill === null) return;
-  const pattern = profile.replaceAll(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const pattern = `${profile.replaceAll(/[.*+?^${}()|[\]\\]/g, "\\$&")}(/| |$)`;
   await Bun.spawn([pkill, "-KILL", "-f", pattern], { stdio: ["ignore", "ignore", "ignore"] })
     .exited;
 }
@@ -269,7 +271,12 @@ export async function cookieLogin(options: CookieLoginOptions): Promise<Record<s
     await race(cdp.call("Target.createTarget", { url: options.url }));
     for (;;) {
       await race(tick(signal));
-      const found = pick(await race(cdp.call("Storage.getCookies")), domain, names);
+      const cookies = cdp.call("Storage.getCookies").catch((error: unknown) => {
+        throw new AdapterError("unavailable", "브라우저에서 쿠키를 읽지 못했어요", {
+          cause: error,
+        });
+      });
+      const found = pick(await race(cookies), domain, names);
       if (found !== undefined) return found;
     }
   } finally {

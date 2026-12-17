@@ -20,6 +20,8 @@ export interface FakeBrowserScript {
   readonly exitsAtLaunch?: boolean;
   /** The browser ignores `Browser.close`, so only a kill ends it. */
   readonly ignoresClose?: boolean;
+  /** `Storage.getCookies` answers with a CDP error. */
+  readonly cookieError?: boolean;
   /**
    * The browser starts on an onboarding window only. Like Aside, `finishOnboarding` closes it with
    * any page opened meanwhile and opens its own window on `chrome://newtab/`.
@@ -51,6 +53,7 @@ export function fakeBrowser(script: FakeBrowserScript = {}) {
   const opened: string[] = [];
   let onboarding = script.onboarding === true;
   let openedDuringOnboarding = false;
+  let ownPage = onboarding ? "onboarding-1" : "blank-1";
   const kills: { readonly signal: string; readonly profileExisted: boolean }[] = [];
   const exit = Promise.withResolvers<number>();
   let socket: ServerWebSocket | undefined;
@@ -87,6 +90,8 @@ export function fakeBrowser(script: FakeBrowserScript = {}) {
           openedDuringOnboarding = onboarding;
           reply({ targetId: "page-1" });
           ws.send(created("page-1", "page", url));
+        } else if (method === "Storage.getCookies" && script.cookieError === true) {
+          ws.send(JSON.stringify({ id, error: { code: -32000, message: "Browser context gone" } }));
         } else if (method === "Storage.getCookies") {
           cookieCalls += 1;
           const answer = answers[Math.min(cookieCalls, answers.length) - 1] ?? [];
@@ -127,11 +132,14 @@ export function fakeBrowser(script: FakeBrowserScript = {}) {
     profile: () => profile,
     cookieCalls: () => cookieCalls,
     closePage: () => socket?.send(destroyed("page-1")),
+    /** The browser closes a page of its own (its blank start page, or the new tab after onboarding). */
+    closeOwnPage: () => socket?.send(destroyed(ownPage)),
     finishOnboarding() {
       onboarding = false;
       socket?.send(destroyed("onboarding-1"));
       if (openedDuringOnboarding) socket?.send(destroyed("page-1"));
       socket?.send(created("newtab-1", "page", "chrome://newtab/"));
+      ownPage = "newtab-1";
     },
     quit: () => exit.resolve(0),
     stop: () => server.stop(true),

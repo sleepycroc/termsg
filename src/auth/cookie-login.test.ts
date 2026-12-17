@@ -21,12 +21,28 @@ const ALL = [
   { name: "csrftoken", value: "csrf-1", domain: ".instagram.com" },
   { name: "ds_user_id", value: "111", domain: "www.instagram.com" },
   { name: "sessionid", value: "elsewhere", domain: ".example.com" },
+  { name: "sessionid", value: "lookalike", domain: ".evilinstagram.com" },
+  { name: "csrftoken", value: "lookalike", domain: "evilinstagram.com" },
   { name: "mid", value: "m-1", domain: ".instagram.com" },
 ];
 
+/** A process whose command line names `argv0`, as Aside's crash handler names its profile. */
+const sleeper = (argv0: string) => Bun.spawn(["/bin/sleep", "30"], { argv0 });
+/** Still running: neither exited nor a zombie waiting to be reaped. */
+async function running(proc: ReturnType<typeof sleeper>): Promise<boolean> {
+  const state = (await Bun.$`ps -o stat= -p ${proc.pid}`.nothrow().quiet().text()).trim();
+  return (
+    proc.exitCode === null && proc.signalCode === null && state !== "" && !state.startsWith("Z")
+  );
+}
+
 let browsers: FakeBrowser[] = [];
 let roots: string[] = [];
+let sleepers: ReturnType<typeof sleeper>[] = [];
 afterEach(async () => {
+  for (const proc of sleepers) proc.kill("SIGKILL");
+  await Promise.all(sleepers.map((proc) => proc.exited));
+  sleepers = [];
   await Promise.all(browsers.map((browser) => browser.stop()));
   await Promise.all(roots.map((root) => rm(root, { recursive: true, force: true })));
   browsers = [];
@@ -61,6 +77,7 @@ describe("cookieLogin", () => {
     const cookies = await cookieLogin(run.options);
 
     expect(cookies).toEqual({ sessionid: "111%3Aabc", csrftoken: "csrf-1", ds_user_id: "111" });
+    expect(Object.values(cookies)).not.toContain("lookalike");
     expect(run.ticks()).toBe(3);
     expect(run.browser.cookieCalls()).toBe(3);
     expect(run.waited()).toBe(1);
@@ -113,6 +130,22 @@ describe("cookieLogin", () => {
     expect(existsSync(run.browser.profile())).toBe(false);
   });
 
+  test("the browser closing a page of its own after the login page opened is no cancel", async () => {
+    const run = setup({ cookies: [[], ALL] }, (tick) => tick === 1 && run.browser.closeOwnPage());
+    expect(await cookieLogin(run.options)).toMatchObject({ ds_user_id: "111" });
+    expect(run.ticks()).toBe(2);
+  });
+
+  test("a CDP error while reading the cookies is unavailable and still cleans up", async () => {
+    const run = setup({ cookieError: true });
+    expect(await rejectionOf(cookieLogin(run.options))).toMatchObject({
+      kind: "unavailable",
+      message: "브라우저에서 쿠키를 읽지 못했어요",
+    });
+    expect(run.browser.methods.at(-1)).toBe("Browser.close");
+    expect(existsSync(run.browser.profile())).toBe(false);
+  });
+
   test("opens the login page through Target.createTarget once an onboarding window is gone", async () => {
     const run = setup({ onboarding: true, cookies: [ALL] }, (tick) => {
       if (tick === 1) run.browser.finishOnboarding();
@@ -124,19 +157,25 @@ describe("cookieLogin", () => {
 
   test("a helper the browser left running on its profile is ended before the profile goes", async () => {
     const run = setup({ cookies: [ALL] });
-    const helpers: ReturnType<typeof Bun.spawn>[] = [];
+    const { profiles } = run.options;
+    const sibling = sleeper(join(profiles, "profile-other", "crash-handler"));
+    const parent = sleeper(join(profiles, "..", "crash-handler"));
+    sleepers.push(sibling, parent);
     await cookieLogin({
       ...run.options,
       launch(command) {
         const browser = run.browser.launch(command);
-        const argv0 = join(run.browser.profile(), "crash-handler");
-        helpers.push(Bun.spawn(["/bin/sleep", "30"], { argv0 }));
+        // A sibling whose name only starts with this profile's, then the helper on this profile.
+        sleepers.push(sleeper(`${run.browser.profile()}x/crash-handler`));
+        sleepers.push(sleeper(join(run.browser.profile(), "crash-handler")));
         return browser;
       },
     });
-    const [helper] = helpers;
+    const [prefixed, helper] = sleepers.slice(-2);
     await helper?.exited;
     expect(helper?.signalCode).toBe("SIGKILL");
+    const others = [sibling, parent, ...(prefixed === undefined ? [] : [prefixed])];
+    expect(await Promise.all(others.map(running))).toEqual([true, true, true]);
   });
 
   test("first removes profiles no browser uses any more, and only inside its own directory", async () => {
@@ -156,10 +195,16 @@ describe("cookieLogin", () => {
     await utimes(join(profiles, "profile-never-started"), hourAgo, hourAgo);
     const outside = join(profiles, "..", "not-ours");
     await lockedBy(outside, exited.pid);
+    const orphan = sleeper(join(profiles, "profile-stale", "crash-handler"));
+    const kept = sleeper(join(profiles, "profile-in-use", "crash-handler"));
+    sleepers.push(orphan, kept);
 
     await cookieLogin(run.options);
     expect((await readdir(profiles)).toSorted()).toEqual(["profile-in-use", "profile-starting"]);
     expect(existsSync(outside)).toBe(true);
+    await orphan.exited;
+    expect(orphan.signalCode).toBe("SIGKILL");
+    expect(await running(kept)).toBe(true);
   });
 
   test("a browser that exits before DevToolsActivePort did not open the temp profile", async () => {
