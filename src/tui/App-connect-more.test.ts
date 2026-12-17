@@ -96,7 +96,9 @@ describe("while verifying", () => {
     tui.press(KEYS.enter);
     tui.press(KEYS.escape);
     await tui.waitFor((t) => t.includes("연결을 취소했어요"), "the cancel notice");
-    expect(transcript(tui)).not.toContain(" hello");
+    // The locked Enter kept the text in the editor, under the home prompt again.
+    await waitPrompt(tui, "> hello");
+    expect(tui.screen.lines().map((line) => line.trim())).not.toContain("hello");
     expect((await readConfig(configDir)).services.size).toBe(0);
     expect(existsSync(stateDirOf(configDir, "slack"))).toBe(false);
   });
