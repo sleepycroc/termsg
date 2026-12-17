@@ -23,9 +23,9 @@ and it never resends a message by itself.
 
 `/연결 인스타` (or `termsg connect instagram`) asks `로그인 방법`; `브라우저`, the default on Enter, does the rest:
 
-1. termsg opens Instagram's login page (`https://www.instagram.com/accounts/login/`) in a new window of a
-   Chromium-family browser, with a fresh temporary profile. Your own browser profile, its cookies and its
-   open windows are never touched.
+1. termsg starts a Chromium-family browser with a fresh temporary profile and opens Instagram's login page
+   (`https://www.instagram.com/accounts/login/`) in it through the browser's DevTools protocol. Your own browser
+   profile, its cookies and its open windows are never touched.
 2. Log in there, including two-factor or a security check if Instagram asks for one.
 3. Once `sessionid`, `csrftoken` and `ds_user_id` are all set for `instagram.com`, termsg reads them through
    the browser's DevTools protocol (checking about once a second), closes the window, deletes the temporary
@@ -39,10 +39,18 @@ the first one installed of:
 
 - macOS, in `/Applications`, then `~/Applications`: Google Chrome, Chromium, Brave Browser, Microsoft Edge, Arc,
   Aside, Vivaldi. Dia is not used: it does not open DevTools for a temporary profile.
+
+Aside starts a new profile with its own onboarding screen and can take 10 to 25 seconds before its window is
+ready and the login page appears. termsg opens the login page as a separate tab instead of passing it on the command line, so the onboarding
+screen does not hold it back; you can leave the onboarding tab as it is, and closing it does not cancel the login.
+Only closing the Instagram tab (or the whole window) does.
+
 - Linux, on `PATH`: `google-chrome`, `chromium`, `chromium-browser`, `brave-browser`, `microsoft-edge`.
 
 With none of them, the login asks you to set `browserPath` to a browser executable, for example
-`/Applications/Google Chrome.app/Contents/MacOS/Google Chrome`. If the browser does not open the temporary profile
+`/Applications/Google Chrome.app/Contents/MacOS/Google Chrome`. The temporary profiles live in `login-profiles/` inside termsg's Instagram state directory. If termsg is killed
+while the window is open, the next browser login removes the profiles left there once no browser uses them.
+If the browser does not open the temporary profile
 within 10 seconds, the login stops with `<browser>가 임시 프로필로 열리지 않았어요`; pick another one with `browserPath`
 or use `직접 입력`.
 
