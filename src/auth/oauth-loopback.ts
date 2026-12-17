@@ -23,13 +23,31 @@ export interface LoopbackOptions {
   openUrl(url: string): Promise<void>;
   readonly fetch: (input: string, init: RequestInit) => Promise<Response>;
   readonly timeoutMs?: number;
+  /** Binds one loopback address; `Bun.serve` unless a test injects a failing bind. */
+  readonly listen?: Listen;
 }
+
+/** The part of a `Bun.serve` server the login uses. */
+export interface LoopbackServer {
+  readonly port: number | undefined;
+  stop(closeActiveConnections: boolean): Promise<void>;
+}
+
+export type Listen = (
+  hostname: string,
+  port: number,
+  fetch: (request: Request) => Response,
+) => LoopbackServer;
+
+const bunListen: Listen = (hostname, port, fetch) => Bun.serve({ hostname, port, fetch });
 
 export const DEFAULT_LOGIN_TIMEOUT_MS = 300_000;
 export const SUCCESS_TEXT = "로그인됐어요. 터미널로 돌아가세요.";
 const FAILURE_TEXT = "로그인하지 못했어요. 터미널을 확인하세요.";
 /** At least 32 random bytes for the verifier and the state (RFC 7636 §7.1). */
 const RANDOM_BYTES = 32;
+/** Fresh system ports tried for `localhost` on port 0 before giving up. */
+const PORT_ATTEMPTS = 5;
 
 const base64url = (bytes: Uint8Array): string => Buffer.from(bytes).toString("base64url");
 
@@ -49,16 +67,75 @@ const page = (text: string, status: number) =>
     headers: { "content-type": "text/html; charset=utf-8", connection: "close" },
   });
 
-function listen(options: LoopbackOptions, handle: (request: Request) => Response) {
-  const { host, port } = options.redirect;
+type Handle = (request: Request) => Response;
+
+const busyPort = (port: number, cause: unknown) =>
+  new AdapterError("unavailable", `${port} 포트를 쓰는 중이에요`, { cause });
+
+function listenIpv4(listen: Listen, port: number, handle: Handle): LoopbackServer {
   try {
-    return Bun.serve({ hostname: host, port, fetch: handle });
+    return listen("127.0.0.1", port, handle);
   } catch (error) {
     if (port !== 0 && error instanceof Error && "code" in error && error.code === "EADDRINUSE") {
-      throw new AdapterError("unavailable", `${port} 포트를 쓰는 중이에요`, { cause: error });
+      throw busyPort(port, error);
     }
     throw error;
   }
+}
+
+/**
+ * Bun reports every listen failure as `EADDRINUSE` with errno 0, even for an address the machine
+ * lacks, so a throwaway bind of ::1 on port 0 is what tells whether IPv6 loopback exists.
+ */
+async function hasIpv6(listen: Listen): Promise<boolean> {
+  let probe: LoopbackServer;
+  try {
+    probe = listen("::1", 0, () => new Response(null, { status: 404 }));
+  } catch {
+    return false;
+  }
+  await probe.stop(true);
+  return true;
+}
+
+/**
+ * The same port on 127.0.0.1 and ::1, so a program holding just one of them cannot receive the
+ * redirect a browser resolving `localhost` sends there. Port 0 retries with a fresh port, unless
+ * `signal` aborted while the last attempt's server stopped.
+ */
+async function listenBoth(listen: Listen, port: number, handle: Handle, signal: AbortSignal) {
+  let cause: unknown;
+  for (let attempt = 0; attempt < (port === 0 ? PORT_ATTEMPTS : 1); attempt += 1) {
+    signal.throwIfAborted();
+    const ipv4 = listenIpv4(listen, port, handle);
+    try {
+      return [ipv4, listen("::1", ipv4.port ?? port, handle)];
+    } catch (error) {
+      cause = error;
+      await ipv4.stop(true);
+      if (port !== 0) throw busyPort(port, error);
+    }
+  }
+  throw new AdapterError("unavailable", "로그인용 포트를 열지 못했어요", { cause });
+}
+
+/**
+ * Every server the redirect may reach, all on one port and sharing `handle`. An abort seen before a
+ * bind rejects with the signal's reason; one after the last bind is for the caller to check.
+ */
+async function listenAll(
+  options: LoopbackOptions,
+  handle: Handle,
+): Promise<readonly LoopbackServer[]> {
+  const { signal } = options;
+  const listen = options.listen ?? bunListen;
+  const { host, port } = options.redirect;
+  signal.throwIfAborted();
+  if (host === "localhost" && (await hasIpv6(listen))) {
+    return await listenBoth(listen, port, handle, signal);
+  }
+  signal.throwIfAborted();
+  return [listenIpv4(listen, port, handle)];
 }
 
 /** The code from the first callback with the right `state`, or the error it reported. */
@@ -113,9 +190,10 @@ async function exchange(
 
 /**
  * Opens the authorize URL, waits for the callback, and returns the token endpoint's JSON for the
- * service to interpret. The server answers only the exact callback path on the requested loopback
- * host, stops after the first callback with the right `state`, and is always closed before this
- * settles, so the port is free again. Rejects with an `AdapterError`, or the signal's reason.
+ * service to interpret. The servers answer only the exact callback path on the requested loopback
+ * host (both 127.0.0.1 and ::1 for `localhost`), stop together after the first callback with the
+ * right `state`, and are always closed before this settles, so the port is free again. Rejects
+ * with an `AdapterError`, or the signal's reason.
  */
 export async function oauthLoopback(
   options: LoopbackOptions,
@@ -127,7 +205,7 @@ export async function oauthLoopback(
   const challenge = await codeChallenge(verifier);
   const callback = Promise.withResolvers<string>();
   let settled = false;
-  const server = listen(options, (request) => {
+  const servers = await listenAll(options, (request) => {
     const url = new URL(request.url);
     if (settled || url.pathname !== options.redirect.path)
       return new Response(null, { status: 404 });
@@ -140,11 +218,17 @@ export async function oauthLoopback(
     callback.resolve(result.code);
     return page(SUCCESS_TEXT, 200);
   });
-  if (server.port === undefined) {
-    await server.stop(true);
+  const stopAll = (force: boolean) => Promise.all(servers.map((server) => server.stop(force)));
+  if (signal.aborted) {
+    await stopAll(true);
+    throw signal.reason;
+  }
+  const port = servers[0]?.port;
+  if (port === undefined) {
+    await stopAll(true);
     throw new AdapterError("unavailable", "로그인 서버의 포트를 열지 못했어요");
   }
-  const redirectUri = `http://${options.redirect.host}:${server.port}${options.redirect.path}`;
+  const redirectUri = `http://${options.redirect.host}:${port}${options.redirect.path}`;
   const timeoutMs = options.timeoutMs ?? DEFAULT_LOGIN_TIMEOUT_MS;
   const timer = setTimeout(
     () => callback.reject(new AdapterError("auth", "로그인 시간이 지났어요")),
@@ -172,6 +256,6 @@ export async function oauthLoopback(
     clearTimeout(timer);
     signal.removeEventListener("abort", abort);
     // A forced stop on abort or error; after a callback the success page is sent first.
-    await server.stop(!settled);
+    await stopAll(!settled);
   }
 }
