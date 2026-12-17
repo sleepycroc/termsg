@@ -26,10 +26,32 @@ and it never resends a message by itself.
 1. termsg starts a Chromium-family browser with a fresh temporary profile and opens Instagram's login page
    (`https://www.instagram.com/accounts/login/`) in it through the browser's DevTools protocol. Your own browser
    profile, its cookies and its open windows are never touched.
+   Before the page loads, termsg adds a small script that clicks Instagram's "decline optional cookies" button
+   when the cookie banner appears, and lays the page out at desktop width (1280 px) when the window is narrower,
+   so Instagram does not switch to its mobile layout.
 2. Log in there, including two-factor or a security check if Instagram asks for one.
-3. Once `sessionid`, `csrftoken` and `ds_user_id` are all set for `instagram.com`, termsg reads them through
-   the browser's DevTools protocol (checking about once a second), closes the window, deletes the temporary
-   profile, and continues exactly as with typed cookies (the inbox check and the risk notice).
+3. The login counts as done only when the page itself has reached a logged-in page of Instagram (the home page,
+   `/direct/inbox/`, `/direct/t/<id>/` or `/accounts/onetap/`, read from the page's own navigations) **and**
+   `sessionid`, `csrftoken` and `ds_user_id` are all set for `instagram.com`. The cookies alone do not end it.
+4. termsg then opens `https://www.instagram.com/direct/inbox/` once with those cookies and the browser's own
+   user agent, while the window is still open:
+   - the inbox page: the login is done;
+   - a redirect to a challenge or checkpoint: termsg shows `인스타가 본인 확인을 원해요. 창을 다시 열게요`, sends
+     the open window to that page and keeps waiting. Pass the check there; once Instagram leads back to a
+     logged-in page, termsg checks the inbox one more time;
+   - a suspended account: the login stops with `계정이 제한됐어요.`;
+   - HTTP `429`: the login stops with `잠시 후 다시 해 주세요.`.
+5. termsg closes the window, deletes the temporary profile, and continues exactly as with typed cookies
+   (the account check and the risk notice).
+
+The browser login also keeps, when Instagram set them, the optional cookies `mid`, `ig_did`, `datr`, `shbid`,
+`shbts` and `rur` as one hidden secret, `deviceCookies` (JSON, in the credential store like the other secrets),
+and the browser's user agent as the hidden field `userAgent` in `config.json`. Every Instagram request then
+uses that user agent and sends the device cookies after the session cookies. When Instagram answers with a new
+`csrftoken` or `rur` cookie, termsg saves it (`csrftoken` as its own secret, `rur` inside `deviceCookies`).
+The next browser login sets `mid`, `ig_did` and `datr` in the fresh profile before the login page opens, so
+Instagram sees a device it knows instead of a new one each time. `직접 입력` stores none of them and keeps the
+mobile app's user agent.
 
 While it waits, termsg prints `브라우저에서 로그인하세요.`. `/취소` (or Esc), or closing the login window before you
 have logged in, stops it with nothing saved; closing the window shows `로그인을 취소했어요`.
@@ -90,7 +112,12 @@ A stable random device id (`_uuid`) is created once and kept in termsg's Instagr
 Run these once with your own account and report anything that fails, with the error text termsg shows.
 
 1. Connect with `브라우저` (or with the three cookies). Expect your Instagram username as the account.
-   With `브라우저`, also report which browser opened, and whether the window closed by itself after the login.
+   With `브라우저`, also report which browser opened, whether the cookie banner was declined by itself, whether the
+   page used the desktop layout, and whether the window closed by itself after the login.
+   Connect with `브라우저` a second time and report whether Instagram treated it as a known device (no new-login
+   mail or prompt).
+   - With the browser's user agent the mobile endpoints may answer differently from the app's. If `login_required`
+     appears only after a `브라우저` login, report it; `src/services/instagram/profile.ts` decides which user agent is sent.
    - `login_required`: the mobile profile rejected the browser cookies. Report it; this is the main open question.
    - `checkpoint_required` or `challenge_required`: Instagram wants a security check. Open Instagram in the browser, pass the check, copy fresh cookies, reconnect, and report that it happened.
    - HTTP `400` or `403`: report the status and the `message` text shown after it.
