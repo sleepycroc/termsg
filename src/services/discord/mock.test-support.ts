@@ -1,5 +1,6 @@
 import type { ServerWebSocket } from "bun";
 import type { DiscordEndpoints } from "./adapter.ts";
+import { realRemoteAuthTimers } from "./remote-auth.ts";
 
 export interface RecordedRequest {
   readonly method: string;
@@ -143,6 +144,12 @@ export function startMockDiscord(routes: Readonly<Record<string, Route>>) {
           },
         },
         jitter: () => 0,
+        // Nothing listens on port 9: a test that never logs in by QR never reaches Discord.
+        remoteAuth: {
+          gatewayUrl: "ws://127.0.0.1:9/",
+          loginUrl: "http://127.0.0.1:9/",
+          timers: realRemoteAuthTimers,
+        },
       };
     },
     frames: (what: string, match: (frame: ReceivedFrame) => boolean, count = 1) =>

@@ -15,6 +15,7 @@ import {
   type DiscordAuth,
 } from "./credentials.ts";
 import { openGateway, type Gateway } from "./gateway.ts";
+import { discordQrLogin, REMOTE_AUTH_ENDPOINTS, type RemoteAuthEndpoints } from "./qr-login.ts";
 import { createDiscordRest, realTiming, type DiscordRest, type Timing } from "./rest.ts";
 import {
   list,
@@ -29,12 +30,14 @@ export interface DiscordEndpoints {
   readonly apiBaseUrl: string;
   readonly timing: Timing;
   readonly jitter: () => number;
+  readonly remoteAuth: RemoteAuthEndpoints;
 }
 
 export const DISCORD_ENDPOINTS: DiscordEndpoints = {
   apiBaseUrl: "https://discord.com/api/v10",
   timing: realTiming,
   jitter: Math.random,
+  remoteAuth: REMOTE_AUTH_ENDPOINTS,
 };
 
 const MAX_PAGE = 100;
@@ -156,6 +159,7 @@ export function createDiscordService(endpoints: DiscordEndpoints): ServiceDefini
   return {
     id: "discord",
     credentials: DISCORD_CREDENTIALS,
+    logins: [discordQrLogin(endpoints.remoteAuth)],
     notice: discordNotice,
     create: (ctx: AdapterContext) =>
       createDiscordAdapter(parseDiscordAuth(ctx.credentials), endpoints),
