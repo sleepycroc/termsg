@@ -1,12 +1,33 @@
-import type { ServiceDefinition } from "../../core/adapter.ts";
+import type { LoginMethod, ServiceDefinition } from "../../core/adapter.ts";
 import { AdapterError } from "../../core/errors.ts";
 import { createSlackAdapter } from "./adapter.ts";
 import { slackApi } from "./api.ts";
-import { DEFAULT_SLACK_OPTIONS, slackTokens, type SlackOptions } from "./config.ts";
+import { authOf, DEFAULT_SLACK_OPTIONS, slackTokens, type SlackOptions } from "./config.ts";
 import { slackLogin } from "./login.ts";
+import { SESSION_FIELDS, sessionBrowser } from "./session-browser.ts";
+import { emailLogin } from "./session-email.ts";
 import { stringField } from "./wire.ts";
 
 const SETUP_DOC = "docs/services/slack.md";
+
+export const SESSION_NOTICE =
+  "비공식 방식이에요. 회사(Enterprise) 워크스페이스에서는 관리자에게 알림이 가거나 로그아웃될 수 있어요. 걱정되면 공식 앱(OAuth)을 고르세요";
+
+function slackLogins(options: SlackOptions): readonly LoginMethod[] {
+  const browser = sessionBrowser(options);
+  const session = {
+    fills: SESSION_FIELDS,
+    skips: ["userToken", "appToken"],
+    provider: () => undefined,
+    available: () => true,
+    notice: () => SESSION_NOTICE,
+  };
+  return [
+    { id: "email", label: "이메일 코드", ...session, run: emailLogin(options, browser) },
+    { id: "browser", label: "브라우저", ...session, run: (ctx) => browser(ctx) },
+    { id: "oauth", label: "공식 앱(OAuth)", ...slackLogin(options) },
+  ];
+}
 
 export function createSlackService(
   options: SlackOptions = DEFAULT_SLACK_OPTIONS,
@@ -18,7 +39,8 @@ export function createSlackService(
         key: "userToken",
         label: "User OAuth Token (xoxp-...)",
         secret: true,
-        help: `OAuth & Permissions > User OAuth Token of your own Slack app; see ${SETUP_DOC}`,
+        optional: true,
+        help: `OAuth & Permissions > User OAuth Token of your own Slack app (required here); see ${SETUP_DOC}`,
       },
       {
         key: "appToken",
@@ -27,16 +49,26 @@ export function createSlackService(
         optional: true,
         help: `Basic Information > App-Level Tokens (connections:write) for realtime; without it termsg polls every 5 s`,
       },
+      {
+        key: "sessionToken",
+        label: "Session token (xoxc-...)",
+        secret: true,
+        hidden: true,
+        help: "",
+      },
+      { key: "sessionCookie", label: "Session cookie (d)", secret: true, hidden: true, help: "" },
+      { key: "userAgent", label: "Login User-Agent", secret: false, hidden: true, help: "" },
+      { key: "teamDomain", label: "Workspace domain", secret: false, hidden: true, help: "" },
     ],
-    logins: [{ id: "browser", label: "브라우저", ...slackLogin(options) }],
+    logins: slackLogins(options),
     create: (ctx) => createSlackAdapter(ctx, options),
     async verify(ctx) {
       const tokens = slackTokens(ctx.credentials);
-      const identity = await slackApi(tokens.userToken, options)("auth.test");
+      const identity = await slackApi(authOf(tokens), options)("auth.test");
       const user = stringField(identity, "user");
       if (user === undefined) throw new AdapterError("auth", "Slack auth.test returned no user");
-      if (tokens.appToken !== undefined) {
-        await slackApi(tokens.appToken, options)("apps.connections.open");
+      if (tokens.kind === "user" && tokens.appToken !== undefined) {
+        await slackApi({ token: tokens.appToken }, options)("apps.connections.open");
       }
       const team = stringField(identity, "team");
       return { account: team === undefined ? user : `${user} @ ${team}` };

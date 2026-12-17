@@ -98,11 +98,11 @@ describe("slack browser login", () => {
     }
   });
 
-  test("fills only the user token with the owner's Slack app", () => {
+  test("fills only the user token with the owner's Slack app and skips the session", () => {
     const login = slackLogin(DEFAULT_SLACK_OPTIONS);
     expect([login.fills, login.skips, login.provider({}), login.available({})]).toEqual([
       ["userToken"],
-      [],
+      ["sessionToken", "sessionCookie"],
       "slack",
       true,
     ]);
