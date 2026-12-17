@@ -31,13 +31,17 @@ export type Parsed =
 export const USAGE = `usage: bun scripts/qa/terminal-capture.ts --out <dir> [--cols 100] [--rows 32] [--kitty]
   [--line <text> | --type <text> | --key <name> | --paste <text> | --resize <cols>x<rows>]...
   [--quit <text>] [--after-quit <text>]... -- <command> [args...]
-  keys: ${["pageup", "pagedown", "enter", "shift-enter"].join(", ")}`;
+  keys: pageup, pagedown, enter, shift-enter, up, down, tab, esc`;
 
 export const KEYS: Readonly<Record<string, string>> = {
   pageup: "\u001b[5~",
   pagedown: "\u001b[6~",
   enter: "\r",
   "shift-enter": "\u001b[13;2u",
+  up: "\u001b[A",
+  down: "\u001b[B",
+  tab: "\t",
+  esc: "\u001b",
 };
 
 function parseSize(text: string): Size | undefined {
