@@ -18,6 +18,8 @@ import { locationText, tag } from "./lines.ts";
 import { Live, maxInputRows, ROWS_ABOVE_INPUT } from "./Live.tsx";
 import { afterEdit, closedPicker, listRows, openList, pickKey, type Picker } from "./picker.ts";
 import { useRun } from "./run-context.ts";
+import type { FlowView } from "./accounts-flow.ts";
+import { stopBrowsing } from "./history.ts";
 import type { Busy, Session, Snapshot } from "./session.ts";
 import { suggestions, type SuggestContext, type SuggestionView } from "./suggest.ts";
 
@@ -83,7 +85,25 @@ export function App({ session, demo }: { readonly session: Session; readonly dem
   const fullscreen = mode === "fullscreen";
   const { setCursorPosition } = useCursor();
   const latest = useRef(emptyComposer);
-  const [{ editor, picker }, setComposer] = useState(emptyComposer);
+  const [rendered, setComposer] = useState(emptyComposer);
+  /** Whether the editor holds the text of a secret field. */
+  const secretField = useRef(false);
+  /**
+   * The composer, with a secret cleared once its field is gone however the field ended (answered,
+   * Esc, /취소, a failure, an abort): the text would otherwise show unmasked and Enter would send it.
+   */
+  const settled = (flow: FlowView | undefined): Composer => {
+    const secret = flow?.secret === true;
+    if (secretField.current && !secret) {
+      const history = stopBrowsing(latest.current.editor.history);
+      latest.current = { editor: { ...emptyEditor, history }, picker: closedPicker };
+    }
+    secretField.current = secret;
+    return latest.current;
+  };
+  const composer = settled(snapshot.flow);
+  if (composer !== rendered) setComposer(composer);
+  const { editor, picker } = composer;
   const context = useMemo(
     (): SuggestContext => ({
       knownChats: (service) => session.knownChats(service),
@@ -118,9 +138,9 @@ export function App({ session, demo }: { readonly session: Session; readonly dem
 
   useInput((typed, key) => {
     if (viewport.page(key)) return;
-    const current = latest.current;
-    // The session may have moved on since this render (a flow starting on the last submit).
+    // The session may have moved on since this render (a flow starting or ending).
     const now = session.snapshot();
+    const current = settled(now.flow);
     const editMode = editModeOf(now);
     const open = openList(current.editor, current.picker, suggestFor(now), context);
     const picked =
@@ -157,7 +177,7 @@ export function App({ session, demo }: { readonly session: Session; readonly dem
   });
   // A bracketed paste goes into the editor, line breaks included; only Enter sends it.
   usePaste((text) => {
-    const current = latest.current;
+    const current = settled(session.snapshot().flow);
     const next = insert(current.editor, text);
     update({ editor: next, picker: afterEdit(current.picker, current.editor, next) });
   });
