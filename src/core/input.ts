@@ -11,7 +11,8 @@ export type Command =
 
 export type InputProblem =
   | { readonly kind: "unknownCommand"; readonly command: string }
-  | { readonly kind: "missingQuery" };
+  | { readonly kind: "missingQuery" }
+  | { readonly kind: "multilineCommand" };
 
 export type ParsedInput =
   | { readonly kind: "command"; readonly command: Command }
@@ -60,13 +61,14 @@ function toCommand(word: Word, arg: string): ParsedInput {
 
 /**
  * `/word arg` is a command; `//text` is the plain text `/text`; anything else is plain text.
- * Command words match case-insensitively.
+ * Command words match case-insensitively. Text may span lines; a command may not.
  */
 export function parseInput(line: string): ParsedInput {
   const trimmed = line.trim();
   if (trimmed === "") return { kind: "empty" };
   if (trimmed.startsWith("//")) return { kind: "text", text: trimmed.slice(1) };
   if (!trimmed.startsWith("/")) return { kind: "text", text: trimmed };
+  if (/[\r\n]/.test(line)) return { kind: "invalid", problem: { kind: "multilineCommand" } };
 
   const body = trimmed.slice(1);
   const space = body.search(/\s/);
@@ -105,5 +107,6 @@ export function helpEntries(): readonly HelpEntry[] {
     { commands: slash(FIXED_WORDS.help), description: "도움말" },
     { commands: slash(FIXED_WORDS.quit), description: "종료" },
     { commands: ["//<내용>"], description: "/로 시작하는 메시지 보내기" },
+    { commands: ["Shift+Enter"], description: "줄바꿈" },
   ];
 }

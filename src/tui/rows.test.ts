@@ -20,4 +20,18 @@ describe("entryRows", () => {
     const rows = entryRows({ id: 1, kind: "user", text: "please review the deploy notes" }, 12);
     expect(texts(rows).slice(2, -1)).toEqual([" please", " review the", " deploy", " notes"]);
   });
+
+  test("a user block starts a row at each line break and keeps an empty line inside its background", () => {
+    const rows = entryRows({ id: 1, kind: "user", text: "안녕\n\nplease review it" }, 12);
+    expect(texts(rows).slice(2, -1)).toEqual([" 안녕", " ", " please", " review it"]);
+    expect(rows.slice(1).every((row) => row.background !== undefined)).toBe(true);
+  });
+
+  test("an output line with line breaks takes one row per line", () => {
+    const rows = entryRows(
+      { id: 1, kind: "output", lines: [{ tone: "plain", text: "엄마 09:00  첫 줄\r\n둘째 줄" }] },
+      40,
+    );
+    expect(texts(rows)).toEqual(["", "엄마 09:00  첫 줄", "둘째 줄"]);
+  });
 });

@@ -85,9 +85,9 @@ function onLine(state: NavigatorState, parsed: ParsedInput): Step {
     case "invalid":
       return notice(
         state,
-        parsed.problem.kind === "missingQuery"
-          ? { code: "missingQuery" }
-          : { code: "unknownCommand", command: parsed.problem.command },
+        parsed.problem.kind === "unknownCommand"
+          ? { code: "unknownCommand", command: parsed.problem.command }
+          : { code: parsed.problem.kind },
       );
     case "command": {
       const { command } = parsed;

@@ -1,5 +1,6 @@
 import { render, type Instance, type RenderOptions } from "ink";
 import { constants } from "node:os";
+import { ReadStream } from "node:tty";
 import { Component, useMemo, useSyncExternalStore, type ReactNode } from "react";
 import type { TuiMode } from "../config/tui-mode.ts";
 import type { AdapterMap } from "../core/effects.ts";
@@ -104,7 +105,8 @@ function Root({ store, mode, close, onError, children }: RootProps) {
  *
  * Every exit (`close`, a closing signal, a render error, an uncaught exception or an unhandled
  * rejection) first renders an empty frame and waits for it to reach the terminal, then unmounts,
- * so the scrollback ends with the transcript (or the alternate screen is left); an error then
+ * so the scrollback ends with the transcript (or the alternate screen is left) and the keyboard
+ * protocol is popped before the shell gets the terminal back; an error then
  * rejects the promise. Resolves to the process exit status: 0, or 128 + the signal number after
  * a closing signal.
  */
@@ -136,16 +138,26 @@ export async function runTerminal(
     signalled ??= signal;
     close();
   };
+  const interactive = streams.interactive ?? isTerminal(stdout);
+  // Ink asks for the kitty protocol before its input hooks turn on raw mode. A terminal answers at
+  // once, and a tty still in cooked mode would echo the answer and hold it until Enter, so the
+  // protocol would never be enabled. Raw mode from the start lets Ink read the answer.
+  const stdin = streams.stdin ?? process.stdin;
+  const tty = interactive && stdin instanceof ReadStream ? stdin : undefined;
+  tty?.setRawMode(true);
   const app = render(
     <Root store={store} mode={mode} close={close} onError={fail}>
       {node}
     </Root>,
     {
       ...streams,
-      interactive: streams.interactive ?? isTerminal(stdout),
+      interactive,
       exitOnCtrlC: false,
       alternateScreen: mode === "fullscreen",
       incrementalRendering: true,
+      // Shift+Enter is only told apart from Enter under the kitty protocol. Ink pushes it once the
+      // terminal answers its query and pops it on unmount, which every exit below goes through.
+      kittyKeyboard: { mode: "auto", flags: ["disambiguateEscapeCodes"] },
     },
   );
   mounted.resolve(app);
@@ -184,6 +196,7 @@ export async function runTerminal(
     for (const signal of CLOSING_SIGNALS) process.off(signal, stop);
     process.off("uncaughtException", fail);
     process.off("unhandledRejection", fail);
+    tty?.setRawMode(false);
   }
   if (failure !== undefined) throw failure;
   return signalled === undefined ? 0 : 128 + constants.signals[signalled];

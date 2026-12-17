@@ -15,7 +15,7 @@ export interface TerminalSize {
  */
 export const lineWidth = (columns: number): number => Math.max(columns - 1, 1);
 
-/** One row of the editor: the part of the prompt on it, then the typed text. */
+/** One row of the editor: the part of the prompt on it, then the typed text (no line break). */
 export interface InputRow {
   readonly prompt: string;
   readonly text: string;
@@ -54,7 +54,10 @@ export function inputLayout(
     const promptChars = Math.max(0, Math.min(row.length, promptLength - (starts[index] ?? 0)));
     return {
       prompt: row.slice(0, promptChars).join(""),
-      text: row.slice(promptChars).join(""),
+      text: row
+        .slice(promptChars)
+        .filter((char) => char !== "\n")
+        .join(""),
     };
   });
   return {

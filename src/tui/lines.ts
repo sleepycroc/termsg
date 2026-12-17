@@ -3,6 +3,7 @@ import { chatSummary, failureText, noticeText } from "../core/labels.ts";
 import type { NumberedChat, NumberedHit, Output, View } from "../core/navigation.ts";
 import { serviceNames } from "../core/services.ts";
 import { assertNever, type Message, type ServiceId } from "../core/types.ts";
+import { LINE_BREAK } from "./wrap.ts";
 
 export type Tone = "plain" | "bold" | "dim" | "muted" | "error";
 
@@ -13,6 +14,8 @@ export interface LineText {
 
 export const tag = (service: ServiceId): string => serviceNames(service).ko;
 const line = (tone: Tone, text: string): LineText => ({ tone, text });
+/** A preview, a search hit or a notification stays on one row: its line breaks become spaces. */
+const oneLine = (tone: Tone, text: string): LineText => line(tone, text.replace(LINE_BREAK, " "));
 
 export function clock(date: Date): string {
   const pad = (n: number) => String(n).padStart(2, "0");
@@ -50,12 +53,12 @@ export function notificationText(message: Message, chatTitle: string): string {
 function chatLines(entries: readonly NumberedChat[], showService: boolean): readonly LineText[] {
   if (entries.length === 0) return [line("dim", "대화가 없어요.")];
   return entries.map(({ number, chat }) =>
-    line("plain", `${number}. ${chatSummary(chat, showService)}`),
+    oneLine("plain", `${number}. ${chatSummary(chat, showService)}`),
   );
 }
 
 function hitLine({ number, chat, message }: NumberedHit): LineText {
-  return line(
+  return oneLine(
     "plain",
     `${number}. [${tag(chat.service)} · ${chat.title}] ${senderOf(message)} ${clock(message.sentAt)}  ${message.text}`,
   );
@@ -86,7 +89,7 @@ export function outputLines(output: Output): readonly LineText[] {
     case "message":
       return [messageLine(output.message)];
     case "notification":
-      return [line("muted", notificationText(output.message, output.chatTitle))];
+      return [oneLine("muted", notificationText(output.message, output.chatTitle))];
     case "notice":
       return [line("dim", noticeText(output.notice))];
     case "error":

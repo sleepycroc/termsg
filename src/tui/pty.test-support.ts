@@ -5,6 +5,8 @@ import { FORCED_COLOR_LEVEL } from "./truecolor.test-support.ts";
 import { xtermMirror } from "./xterm-mirror.test-support.ts";
 
 const EXIT_WAIT_MS = 5_000;
+const KITTY_QUERY = "\u001b[?u";
+const KITTY_REPLY = "\u001b[?0u";
 /** Each wait fails with its own message well before this per-test timeout. */
 export const PTY_TEST_TIMEOUT_MS = 20_000;
 
@@ -31,9 +33,15 @@ export type ChildMode = "run" | "reject" | "hang";
 
 /**
  * Runs `exit-child.test-support.ts` in a real PTY whose output is mirrored into xterm.js.
- * `CI` is set on purpose: a terminal is interactive whatever the CI variables say.
+ * `CI` is set on purpose: a terminal is interactive whatever the CI variables say. With `kitty`,
+ * the PTY answers the kitty keyboard protocol query at once, as a supporting terminal does.
  */
-export function ptyChild(mode: ChildMode, size: TerminalSize, tuiMode: TuiMode = "regular") {
+export function ptyChild(
+  mode: ChildMode,
+  size: TerminalSize,
+  tuiMode: TuiMode = "regular",
+  kitty = false,
+) {
   const screen = xtermMirror(size.columns, size.rows);
   const decoder = new TextDecoder();
   const child = join(import.meta.dir, "exit-child.test-support.ts");
@@ -42,7 +50,11 @@ export function ptyChild(mode: ChildMode, size: TerminalSize, tuiMode: TuiMode =
     terminal: {
       cols: size.columns,
       rows: size.rows,
-      data: (_terminal, data) => screen.write(decoder.decode(data, { stream: true })),
+      data: (pty, data) => {
+        const text = decoder.decode(data, { stream: true });
+        screen.write(text);
+        if (kitty && text.includes(KITTY_QUERY)) pty.write(KITTY_REPLY);
+      },
     },
   });
   const { terminal } = proc;

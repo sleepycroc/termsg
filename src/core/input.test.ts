@@ -75,6 +75,24 @@ describe("parseInput", () => {
     });
   });
 
+  test("multi-line plain text stays one text input with its line breaks", () => {
+    expect(parseInput("안녕\n잘 지내?\n")).toEqual({ kind: "text", text: "안녕\n잘 지내?" });
+  });
+
+  test.each(["/검색 회식\nx", "/카톡\n", " /종료\r\n엄마"])(
+    "a command with a line break is a typed problem: %j",
+    (line) => {
+      expect(parseInput(line)).toEqual({
+        kind: "invalid",
+        problem: { kind: "multilineCommand" },
+      });
+    },
+  );
+
+  test("// text may span lines", () => {
+    expect(parseInput("//a\nb")).toEqual({ kind: "text", text: "/a\nb" });
+  });
+
   test("a blank line is empty", () => {
     expect(parseInput("   ")).toEqual({ kind: "empty" });
   });

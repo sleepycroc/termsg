@@ -14,6 +14,11 @@ import {
   type TranscriptEntry,
   type Unread,
 } from "./transcript.ts";
+import { LINE_BREAK } from "./wrap.ts";
+
+/** Services report line breaks their own way; an echo matches whatever its breaks are. */
+const sameText = (a: string, b: string): boolean =>
+  a.replace(LINE_BREAK, "\n") === b.replace(LINE_BREAK, "\n");
 
 /** What the pending effects are doing; a send outranks a load. */
 export type Busy = "sending" | "loading" | "idle";
@@ -109,7 +114,7 @@ export function createSession(adapters: AdapterMap): Session {
         message.fromMe &&
         send.service === message.service &&
         send.chatId === message.chatId &&
-        send.text === message.text,
+        sameText(send.text, message.text),
     );
     if (echoed === undefined) return false;
     sending.delete(echoed);
@@ -149,6 +154,7 @@ export function createSession(adapters: AdapterMap): Session {
         listeners.delete(listener);
       };
     },
+    /** One submit is one input, possibly with line breaks: one user block, one navigator step. */
     submit(line) {
       if (closed) return;
       if (line.trim() !== "")

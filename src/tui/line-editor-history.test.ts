@@ -107,13 +107,13 @@ describe("input history", () => {
     expect(entries.at(-1)).toBe(`줄${HISTORY_LIMIT + 4}`);
   });
 
-  test("each line of a multi-line paste is stored as its own entry, in order", () => {
-    const action = applyKey(emptyEditor, "안녕\n반갑\n끝", NO_KEY, GEOMETRY);
+  test("a multi-line submit is one entry, and recalling it brings back its line breaks", () => {
+    const action = applyKey(emptyEditor, "안녕\r반갑\r", NO_KEY, GEOMETRY);
     if (action.kind !== "submit") throw new Error(action.kind);
-    expect(action.lines).toEqual(["안녕", "반갑"]);
-    expect(action.editor.history.entries).toEqual(["안녕", "반갑"]);
-    expect(textOf(action.editor)).toBe("끝");
-    expect(textOf(up(moveTo(action.editor, 0)))).toBe("반갑");
+    expect(action.text).toBe("안녕\n반갑");
+    expect(action.editor.history.entries).toEqual(["안녕\n반갑"]);
+    const recalled = up(action.editor);
+    expect(recalled.chars).toEqual(["안", "녕", "\n", "반", "갑"]);
   });
 
   test("editing while browsing ends browsing: the edit is the draft and up restarts at the newest", () => {
@@ -173,6 +173,21 @@ describe("input history on wrapped lines", () => {
     const third = up(second, narrow);
     expect([first, second, third].map(textOf)).toEqual(["newest", long, "oldest"]);
     expect([first, second, third].map((shown) => shown.cursor)).toEqual([0, 0, 0]);
+  });
+
+  test("up on the second line moves to the first line instead of recalling", () => {
+    const editor = insert(submitAll("old"), "abc\nde");
+    // The prompt takes two columns of the first row, so column 2 is before "a".
+    const moved = up(editor);
+    expect(moved.cursor).toBe(0);
+    expect(textOf(moved)).toBe("abc\nde");
+    expect(moved.history.index).toBe(-1);
+    expect(down(moved).cursor).toBe(6);
+  });
+
+  test("up from below a longer line lands at the end of the shorter line above, before its break", () => {
+    const editor = insert(emptyEditor, "ab\ncdefgh");
+    expect(up(editor).cursor).toBe(2);
   });
 
   test("moving into a shorter row stops before its end so the cursor stays on that row", () => {
