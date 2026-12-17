@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
 import type { AddressInfo } from "node:net";
 import { simpleParser, type ParsedMail } from "mailparser";
 import { SMTPServer } from "smtp-server";
@@ -8,9 +8,16 @@ import { createMailAdapter } from "./adapter.ts";
 import { ME, fakeStore, mailboxFixtures } from "./fakes.test-support.ts";
 import { resolveAccount } from "./presets.ts";
 import { createSmtpSender } from "./smtp.ts";
+import { oauthTokens, REFRESH_EARLY_MS } from "./tokens.ts";
 
 const PASSWORD = "app-password";
 const FRESH_TOKEN = "access-fresh";
+const HOUR_MS = 3_600_000;
+const MAIL = Buffer.from("Subject: x\r\n\r\nx\r\n");
+
+/** The one access token the server accepts, as a provider refuses an expired one. */
+let acceptedToken = FRESH_TOKEN;
+const xoauthLogins: string[] = [];
 
 interface Received {
   readonly mailFrom: string;
@@ -24,7 +31,8 @@ const server = new SMTPServer({
   authMethods: ["PLAIN", "LOGIN", "XOAUTH2"],
   onAuth(auth, _session, callback) {
     if (auth.method === "XOAUTH2") {
-      if (auth.username === ME && auth.accessToken === FRESH_TOKEN) callback(null, { user: ME });
+      xoauthLogins.push(auth.accessToken ?? "");
+      if (auth.username === ME && auth.accessToken === acceptedToken) callback(null, { user: ME });
       else callback(null, { data: { status: "401", schemes: "bearer", scope: "mail" } });
     } else if (auth.username === ME && auth.password === PASSWORD) callback(null, { user: ME });
     else callback(new Error("invalid credentials"));
@@ -93,6 +101,7 @@ describe("SMTP send against a local smtp-server", () => {
       ...account(PASSWORD),
       auth: {
         kind: "oauth",
+        refreshAt: () => Date.now() + 3_600_000,
         async token(renew = false) {
           renews.push(renew);
           return renew ? FRESH_TOKEN : "access-stale";
@@ -106,13 +115,42 @@ describe("SMTP send against a local smtp-server", () => {
     expect(received).toHaveLength(before + 1);
   });
 
+  test("a send after the token's refresh window logs in with a new token, not the old one", async () => {
+    const start = Date.now();
+    let issued = 0;
+    const tokens = oauthTokens({
+      tokenUrl: "http://127.0.0.1:1/token",
+      client: { clientId: "client-1" },
+      scope: undefined,
+      refreshToken: "refresh-1",
+      fetch: async () => {
+        issued += 1;
+        acceptedToken = `access-${issued}`;
+        return Response.json({ access_token: acceptedToken, expires_in: HOUR_MS / 1000 });
+      },
+      now: () => Date.now(),
+      save: async () => {},
+    });
+    const sender = createSmtpSender({ ...account(PASSWORD), auth: tokens });
+    const before = xoauthLogins.length;
+    try {
+      await sender.send(MAIL, { from: ME, to: "a@example.com" });
+      setSystemTime(new Date(start + HOUR_MS - REFRESH_EARLY_MS + 1_000));
+      await sender.send(MAIL, { from: ME, to: "a@example.com" });
+    } finally {
+      setSystemTime();
+      acceptedToken = FRESH_TOKEN;
+      sender.close();
+    }
+    expect(xoauthLogins.slice(before)).toEqual(["access-1", "access-2"]);
+  });
+
   test("a rejected login fails the send as an auth error", async () => {
     const sender = createSmtpSender(account("wrong"));
-    const failure = await rejection(
-      sender.send(Buffer.from("Subject: x\r\n\r\nx\r\n"), { from: ME, to: "a@example.com" }),
-    );
+    const before = received.length;
+    const failure = await rejection(sender.send(MAIL, { from: ME, to: "a@example.com" }));
     sender.close();
     expect(failure).toMatchObject({ kind: "auth" });
-    expect(received).toHaveLength(2);
+    expect(received).toHaveLength(before);
   });
 });

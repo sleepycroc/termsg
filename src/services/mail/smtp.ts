@@ -27,8 +27,9 @@ const asError = (thrown: unknown): Error =>
 
 /**
  * A browser-login account authenticates with XOAUTH2 through nodemailer's provisioning callback.
- * Given no expiry, nodemailer caches nothing and asks for a token on every login; after the
- * server refuses one it asks once more with `renew` set and retries.
+ * nodemailer reuses a provisioned token until the expiry handed back (absolute ms; none means
+ * forever), so it gets the moment the token source would refresh; after the server refuses a
+ * token it asks once more with `renew` set and retries.
  */
 function authOptions({ address, auth }: MailAccount): SMTPTransportOptions["auth"] {
   switch (auth.kind) {
@@ -40,7 +41,7 @@ function authOptions({ address, auth }: MailAccount): SMTPTransportOptions["auth
         user: address,
         provisionCallback(_user, renew, callback) {
           auth.token(renew).then(
-            (token) => callback(null, token),
+            (token) => callback(null, token, auth.refreshAt()),
             (error: unknown) => callback(asError(error)),
           );
         },

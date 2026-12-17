@@ -79,7 +79,7 @@ describe("resolveAccount", () => {
   });
 
   test("authMethod google takes its token source from the stored refresh token, with no password", () => {
-    const source: OAuthAuth = { kind: "oauth", token: async () => "access" };
+    const source: OAuthAuth = { kind: "oauth", token: async () => "access", refreshAt: () => 0 };
     const asked: string[] = [];
     const account = resolveAccount(
       { address: "me@gmail.com", authMethod: "google", oauthRefreshToken: "refresh-1" },

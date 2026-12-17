@@ -97,6 +97,7 @@ export function oauthTokens(options: TokenSourceOptions): OAuthAuth {
 
   return {
     kind: "oauth",
+    refreshAt: () => (cached?.expiresAt ?? 0) - REFRESH_EARLY_MS,
     token(renew = false) {
       const fresh = cached !== undefined && options.now() < cached.expiresAt - REFRESH_EARLY_MS;
       if (!renew && fresh && cached !== undefined) return Promise.resolve(cached.token);

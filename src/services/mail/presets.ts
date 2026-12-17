@@ -25,6 +25,8 @@ export interface OAuthAuth {
    * after the server refused it. Rejects with an `AdapterError`.
    */
   token(renew?: boolean): Promise<string>;
+  /** When (ms since the epoch) the token `token` last returned is due for a refresh. */
+  refreshAt(): number;
 }
 
 export type MailAuth = { readonly kind: "password"; readonly password: string } | OAuthAuth;
