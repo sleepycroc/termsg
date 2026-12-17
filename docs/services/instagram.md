@@ -23,20 +23,24 @@ delay after a `429`). It never resends a message by itself.
 ## Real-time messages
 
 While a chat list or chat is open, termsg keeps one connection to the socket that Instagram's own web inbox uses
-(`wss://gateway.instagram.com/ws/lightspeed`). This follows what the open-source bridge
-[mautrix-meta](https://github.com/mautrix/meta) does; the protocol is undocumented by Meta.
+(`wss://gateway.instagram.com/ws/lightspeed`). This follows what the Instagram side of the open-source bridge
+[mautrix-meta](https://github.com/mautrix/meta) (`pkg/instameow`) does; the protocol is undocumented by Meta.
 
-1. termsg loads `https://www.instagram.com/direct/inbox/` once with your cookies and user agent and reads the app id,
-   the sync parameters and the LightSpeed version that page carries.
-2. It opens the socket with the same cookies and asks for updates of your inbox (database 1).
-3. Every new message Instagram pushes is matched to a chat by the thread's `thread_v2_id` and to a sender by
-   `interop_messaging_user_fbid`, then shown at once. A message in a chat termsg has not loaded yet makes termsg
-   read the inbox once to find that chat.
-4. termsg pings the socket every 10 s and treats 30 s without an answer as a dropped connection.
+1. termsg loads `https://www.instagram.com/direct/inbox/` with your cookies and user agent and reads the app id,
+   the device id, your account's Meta-side id and the two request tokens that page carries.
+2. It asks Instagram's web API (`/api/graphql`, the inbox query the web app uses) for your mailbox's current
+   sequence id.
+3. It opens the socket with the same cookies and subscribes to your mailbox from that sequence id.
+4. Instagram pushes changes as protobuf messages; every new message in them is matched to a chat by the thread's
+   `thread_v2_id` and to a sender by `interop_messaging_user_fbid`, then shown at once. A message in a chat termsg
+   has not loaded yet makes termsg read the inbox once to find that chat. termsg remembers the newest sequence id it
+   saw and resubscribes from there after a reconnect, so nothing pushed in between is lost; when Instagram says that
+   id is too old, termsg asks for a fresh one.
+5. termsg pings the socket every 10 s and treats 30 s without an answer as a dropped connection.
 
 When the connection drops, termsg reconnects after 1 s, then after 2 s. After three failures in a row it falls back to
 polling as above and tries the socket again every 5 minutes; once the socket works again, polling stops.
-A message seen both ways is shown once.
+A message seen both ways (by polling first or by the socket first) is shown once.
 
 When Instagram ends the session (a deauth frame, close code `4003`, or the inbox page sending termsg to the login),
 termsg stops receiving and shows `인스타가 다시 로그인하래요. /연결 인스타 를 다시 해 주세요`.
