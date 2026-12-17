@@ -90,6 +90,11 @@ describe("connect mail through the browser", () => {
     expect(authorize?.get("login_hint")).toBe("me@gmail.com");
     expect(authorize?.get("redirect_uri")).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/$/);
 
+    const codeGrant = run.google.grants.find(
+      (form) => form.get("grant_type") === "authorization_code",
+    );
+    expect(codeGrant?.has("client_secret")).toBe(false);
+    expect(run.google.refreshes().map((form) => form.has("client_secret"))).toEqual([false]);
     expect(run.fields).toEqual({ address: "me@gmail.com", authMethod: "google" });
     expect([...run.store.entries()]).toEqual([["mail:oauthRefreshToken", ISSUED_REFRESH]]);
     const accessToken = lastAccessToken(run.google);
@@ -128,6 +133,19 @@ describe("connect mail through the browser", () => {
       user: "me@outlook.com",
       accessToken: "access-rotated",
     });
+  });
+
+  test("a configured Google client secret goes to the token endpoint with the code and the refresh", async () => {
+    const run = await connectMail(["me@gmail.com", "", "google-client", "google-secret"]);
+    expect(run.code).toBe(0);
+    const secrets = run.google.grants.map((form) => [
+      form.get("grant_type"),
+      form.get("client_secret"),
+    ]);
+    expect(secrets).toEqual([
+      ["authorization_code", "google-secret"],
+      ["refresh_token", "google-secret"],
+    ]);
   });
 
   test("me@gmail.com typed by hand asks the password and the hosts as before", async () => {
