@@ -14,53 +14,35 @@ Internal custom apps keep the normal `conversations.history` limits; the
 [2025 rate-limit change](https://docs.slack.dev/changelog/2025/05/29/rate-limit-changes-for-non-marketplace-apps)
 applies only to commercially distributed non-Marketplace apps.
 
-## 1. Create the app from a manifest
+## 1. Create a new app from the manifest
+
+Create a **new** app for termsg; do not convert an existing one. The manifest turns PKCE on, which makes the app a
+[public client permanently](https://docs.slack.dev/authentication/using-pkce#considerations).
 
 1. Open <https://api.slack.com/apps>, choose **Create New App > From a manifest**, and pick your workspace.
-2. Paste this manifest (YAML) and create the app:
+2. Paste [`slack-app-manifest.yml`](slack-app-manifest.yml) and create the app. It requests user scopes only
+   (desktop redirects cannot request bot scopes), registers the redirect URL `http://localhost:47615/slack/callback`,
+   turns PKCE and Socket Mode on, and leaves token rotation off.
+3. Copy the **Client ID** from **Basic Information > App Credentials**. termsg asks for it once and keeps it in
+   `config.json` as `oauth.slack.clientId`. No client secret is needed.
+4. Optional, for realtime: **Basic Information > App-Level Tokens > Generate Token and Scopes**,
+   add the `connections:write` scope, generate, and keep the token (starts with `xapp-`).
 
-```yaml
-display_information:
-  name: termsg
-  description: Personal terminal client
-oauth_config:
-  scopes:
-    user:
-      - channels:read
-      - channels:history
-      - groups:read
-      - groups:history
-      - im:read
-      - im:history
-      - mpim:read
-      - mpim:history
-      - chat:write
-      - search:read
-      - users:read
-settings:
-  event_subscriptions:
-    user_events:
-      - message.channels
-      - message.groups
-      - message.im
-      - message.mpim
-  interactivity:
-    is_enabled: false
-  org_deploy_enabled: false
-  socket_mode_enabled: true
-  token_rotation_enabled: false
-```
+## 2. Connect
 
-## 2. Install it and copy the tokens
+Run `/연결 슬랙` (or `termsg connect slack`) and pick `로그인 방법`:
 
-1. **Install App > Install to Workspace**, then allow the requested permissions.
-   Workspaces that require admin approval send the request to an admin first.
-2. `userToken`: **OAuth & Permissions > OAuth Tokens > User OAuth Token** (starts with `xoxp-`).
-3. `appToken` (optional, for realtime): **Basic Information > App-Level Tokens > Generate Token and Scopes**,
-   add the `connections:write` scope, generate, and copy the token (starts with `xapp-`).
+- **브라우저** (default): termsg asks the Client ID if it has none, opens Slack's approval page, and waits on
+  `localhost:47615` for the redirect. Approve the app, and termsg receives your user token (`xoxp-`) itself.
+  Workspaces that require admin approval send the request to an admin first. Another program on port 47615
+  stops the login with a notice; close it and try again. `/취소` stops the wait.
+- **직접 입력**: install the app (**Install App > Install to Workspace**) and paste
+  **OAuth & Permissions > OAuth Tokens > User OAuth Token** (starts with `xoxp-`).
 
-Paste both into termsg's Slack connect screen. termsg checks the user token with `auth.test`
-and, when given, the app token by opening a Socket Mode connection.
+Either way termsg then asks the optional `appToken`. The browser login does not replace it: realtime still
+needs the `xapp-` App-Level Token you created in step 1. Without it, termsg polls as described above.
+
+termsg checks the user token with `auth.test` and, when given, the app token by opening a Socket Mode connection.
 Both tokens are secrets: anyone holding the user token can read and post as you.
 
 ## What termsg shows
@@ -73,7 +55,7 @@ Both tokens are secrets: anyone holding the user token can read and post as you.
 
 Run these once with your real workspace and report anything that fails.
 
-1. Connect with only the user token. Expect your name and workspace as the account.
+1. Connect with `브라우저` and only the user token. Expect Slack's approval page for your new app, then your name and workspace as the account.
    If it fails, report the error kind shown (`auth` or `permission`) and the scopes listed on **OAuth & Permissions**.
 2. Open Slack in termsg. Expect your joined channels as `#name`, DMs by person name, and no archived or unjoined channels.
    Report any missing or extra chat and its type (public, private, DM, group DM).
