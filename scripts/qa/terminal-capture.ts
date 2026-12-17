@@ -5,7 +5,9 @@
  * See `USAGE` in `terminal-capture-args.ts` for the flags.
  *
  * Steps run in the order given: `--line` (typed, then Enter), `--type` (typed only), `--key`,
- * `--paste` (bracketed, as a terminal pastes) and `--resize`. Then `--quit` is typed with Enter,
+ * `--paste` (bracketed, as a terminal pastes), `--resize` and `--until <text>`, which waits until
+ * the output contains `text` and captures without waiting for quiet, for a screen that keeps
+ * redrawing (a spinner); the step before an `--until` is neither settled nor captured. Then `--quit` is typed with Enter,
  * each `--after-quit` is typed with Enter (input for whatever runs after the program, such as a
  * shell's `read`), and two last captures follow once the command has exited: `exit`, the screen,
  * and `exit-scrollback`, the whole buffer including the scrollback. The script waits for the
@@ -42,11 +44,36 @@ const KITTY_POP = "\u001b[<u";
 /** Collects PTY output per terminal size and resolves `quiet()` once no bytes arrived for `QUIET_MS`. */
 function outputRecorder(initial: Size) {
   const segments: { size: Size; chunks: Uint8Array[] }[] = [{ size: initial, chunks: [] }];
+  const decoder = new TextDecoder();
+  let text = "";
   let onData = () => {};
+  let onText = () => {};
   return {
     record(data: Uint8Array) {
       segments.at(-1)?.chunks.push(data.slice());
+      text += decoder.decode(data, { stream: true });
       onData();
+      onText();
+    },
+    /** Resolves once the output written from now on contains `wanted`. */
+    until(wanted: string): Promise<void> {
+      const from = text.length;
+      return new Promise((resolve, reject) => {
+        const deadline = setTimeout(() => {
+          onText = () => {};
+          reject(
+            new Error(
+              `the output did not show ${JSON.stringify(wanted)} within ${STEP_TIMEOUT_MS} ms`,
+            ),
+          );
+        }, STEP_TIMEOUT_MS);
+        onText = () => {
+          if (!text.slice(from).includes(wanted)) return;
+          clearTimeout(deadline);
+          onText = () => {};
+          resolve();
+        };
+      });
     },
     resized(size: Size) {
       segments.push({ size, chunks: [] });
@@ -105,6 +132,8 @@ function stepLabel(step: Step): string {
       return "paste";
     case "resize":
       return `resize-${step.size.cols}x${step.size.rows}`;
+    case "until":
+      return `until-${step.text}`;
     default:
       return step satisfies never;
   }
@@ -143,11 +172,11 @@ async function run(options: Options): Promise<void> {
   let index = 0;
   const capture = async (label: string) =>
     save(options.out, stepName(index++, label), recorder.snapshot());
-  const play = async (step: Step) => {
+  const play = async (step: Step, settle: boolean) => {
     switch (step.kind) {
       case "line":
         terminal.write(step.text);
-        await recorder.quiet();
+        if (settle) await recorder.quiet();
         terminal.write("\r");
         return;
       case "type":
@@ -163,6 +192,8 @@ async function run(options: Options): Promise<void> {
         recorder.resized(step.size);
         terminal.resize(step.size.cols, step.size.rows);
         return;
+      case "until":
+        return;
       default:
         step satisfies never;
     }
@@ -170,10 +201,26 @@ async function run(options: Options): Promise<void> {
   try {
     await recorder.quiet(STARTUP_QUIET_MS);
     await capture("start");
-    for (const step of options.steps) {
-      await play(step);
-      await recorder.quiet();
-      await capture(stepLabel(step));
+    const { steps } = options;
+    for (let at = 0; at < steps.length; at++) {
+      const step = steps[at];
+      if (step === undefined) break;
+      const next = steps[at + 1];
+      const until = step.kind === "until" ? step : next?.kind === "until" ? next : undefined;
+      if (until === undefined) {
+        await play(step, true);
+        await recorder.quiet();
+        await capture(stepLabel(step));
+        continue;
+      }
+      // The wait starts before the step that makes the text appear.
+      const appears = recorder.until(until.text);
+      await play(step, false);
+      await appears;
+      // Let the frame that carried the text finish drawing.
+      await Bun.sleep(QUIET_MS);
+      await capture(stepLabel(until));
+      if (until === next) at++;
     }
     if (options.quit !== undefined) {
       terminal.write(`${options.quit}\r`);
