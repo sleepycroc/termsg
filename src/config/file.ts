@@ -18,6 +18,8 @@ export interface Config {
   readonly oauth?: unknown;
   /** `browserPath` as written, for a browser login that drives its own browser. */
   readonly browserPath?: unknown;
+  /** `userAgent` as written, for logins that speak HTTP as a browser would. */
+  readonly userAgent?: unknown;
 }
 
 export class ConfigError extends Error {
@@ -92,6 +94,7 @@ export function parseConfig(text: string): Config {
     ...("chatPageSize" in raw ? { chatPageSize: raw["chatPageSize"] } : {}),
     ...("oauth" in raw ? { oauth: raw["oauth"] } : {}),
     ...("browserPath" in raw ? { browserPath: raw["browserPath"] } : {}),
+    ...("userAgent" in raw ? { userAgent: raw["userAgent"] } : {}),
   };
 }
 
@@ -126,6 +129,7 @@ export async function writeConfig(configDir: string, config: Config): Promise<vo
     ...(config.chatPageSize === undefined ? {} : { chatPageSize: config.chatPageSize }),
     ...(config.oauth === undefined ? {} : { oauth: config.oauth }),
     ...(config.browserPath === undefined ? {} : { browserPath: config.browserPath }),
+    ...(config.userAgent === undefined ? {} : { userAgent: config.userAgent }),
   };
   const path = configPath(configDir);
   const temp = `${path}.${process.pid}.tmp`;

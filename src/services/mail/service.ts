@@ -82,7 +82,7 @@ export function createMailService(overrides: Partial<MailDeps> = {}): ServiceDef
   return {
     id: "mail",
     credentials: CREDENTIALS,
-    login: mailLogin(deps),
+    logins: [{ id: "browser", label: "브라우저", ...mailLogin(deps) }],
     create(ctx) {
       const account = accountOf(ctx);
       return createMailAdapter({

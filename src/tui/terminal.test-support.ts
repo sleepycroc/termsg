@@ -6,6 +6,7 @@ import type { TuiMode } from "../config/tui-mode.ts";
 import { memoryStore } from "../config/store.ts";
 import type { Adapter } from "../core/adapter.ts";
 import type { AdapterMap } from "../core/effects.ts";
+import type { Clock } from "./clock.ts";
 import { SERVICE_IDS, type AdapterEvent, type ServiceId } from "../core/types.ts";
 import { createDemoAdapter } from "../services/demo/adapter.ts";
 import type { SeedChat } from "../services/demo/data.ts";
@@ -110,6 +111,7 @@ export interface RunOptions {
   readonly demo: boolean;
   readonly mode: TuiMode;
   readonly chatPageSize?: unknown;
+  readonly clock?: Clock;
 }
 
 /**
@@ -133,8 +135,12 @@ export function runTui(
 ) {
   const terminal = fakeTerminal(size, kitty);
   const services = "loaded" in setup ? setup : servicesOf(setup, options.demo);
-  const { mode, chatPageSize } = options;
-  const exited = startTui(services, terminal.streams, { mode, chatPageSize });
+  const { mode, chatPageSize, clock } = options;
+  const exited = startTui(services, terminal.streams, {
+    mode,
+    chatPageSize,
+    ...(clock === undefined ? {} : { clock }),
+  });
   return {
     ...terminal,
     exited,

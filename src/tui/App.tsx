@@ -21,6 +21,7 @@ import { afterEdit, closedPicker, listRows, openList, pickKey, type Picker } fro
 import { useRun } from "./run-context.ts";
 import type { FlowView } from "./accounts-flow.ts";
 import { stopBrowsing } from "./history.ts";
+import { stepRows } from "./step-view.ts";
 import type { Busy, Session, Snapshot } from "./session.ts";
 import { suggestions, type SuggestContext, type SuggestionView } from "./suggest.ts";
 
@@ -131,12 +132,15 @@ export function App({ session, demo }: { readonly session: Session; readonly dem
   };
 
   const width = lineWidth(columns);
+  useEffect(() => session.layout(width), [session, width]);
+  const step = stepRows(snapshot.flow?.step, snapshot.now);
   // The list takes the rows the editor's text does not need, and gives them up first.
-  const budget = maxInputRows(size);
+  const budget = maxInputRows(size, step.length);
   const textRows = inputLayout(snapshot.prompt, shown, width, budget).rows.length;
   const list = listRows(openList(editor, picker, suggest, context), budget - textRows);
-  const input = inputLayout(snapshot.prompt, shown, width, maxInputRows(size, list.length));
-  const height = fullscreen ? viewportHeight(size, input.rows.length + list.length) : 0;
+  const extra = list.length + step.length;
+  const input = inputLayout(snapshot.prompt, shown, width, maxInputRows(size, extra));
+  const height = fullscreen ? viewportHeight(size, input.rows.length + extra) : 0;
   const viewport = useViewport(snapshot.entries, width, height, fullscreen);
 
   useInput((typed, key) => {
@@ -190,7 +194,8 @@ export function App({ session, demo }: { readonly session: Session; readonly dem
     return <TooSmall columns={columns} />;
   }
   // The real terminal cursor sits at the edit point, where the IME draws its composition.
-  setCursorPosition({ x: input.cursor.x, y: height + ROWS_ABOVE_INPUT + input.cursor.y });
+  const above = height + ROWS_ABOVE_INPUT + step.length;
+  setCursorPosition({ x: input.cursor.x, y: above + input.cursor.y });
   const footer = footerLines(
     {
       location: locationText(snapshot.view),
@@ -204,6 +209,7 @@ export function App({ session, demo }: { readonly session: Session; readonly dem
   const live = (
     <Live
       width={width}
+      step={step}
       input={input}
       status={status === undefined ? undefined : `${spinner} ${status}`}
       footer={footer}

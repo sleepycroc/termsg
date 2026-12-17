@@ -1,7 +1,13 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Adapter, BrowserLogin, Credentials, ServiceDefinition } from "../core/adapter.ts";
+import type {
+  Adapter,
+  Credentials,
+  LoginContext,
+  LoginMethod,
+  ServiceDefinition,
+} from "../core/adapter.ts";
 import { AdapterError } from "../core/errors.ts";
 import type { ServiceId } from "../core/types.ts";
 import type { CliDeps, StartOptions } from "../main.ts";
@@ -12,6 +18,7 @@ import { configPath } from "./file.ts";
 import type { AskOptions, Prompter } from "./prompt.ts";
 import { InputClosedError } from "./prompt.ts";
 import { memoryStore, type MemoryStore } from "./store.ts";
+import { DEFAULT_USER_AGENT } from "./user-agent.ts";
 
 export const GOOD_TOKEN = "tok-s3cret-value";
 export const FIXED_NOW = new Date("2026-12-15T21:30:00Z");
@@ -40,26 +47,38 @@ export function fakeService(id: ServiceId, options: FakeServiceOptions = {}): Se
   };
 }
 
+/** The login steps of a context for a login that only waits: `ask` and `choose` reject. */
+export const NO_STEPS: Pick<LoginContext, "userAgent" | "ask" | "choose" | "show"> = {
+  userAgent: DEFAULT_USER_AGENT,
+  ask: () => Promise.reject(new Error("this login asks nothing")),
+  choose: () => Promise.reject(new Error("this login offers no choice")),
+  show: () => {},
+};
+
+/** A `브라우저` method filling the token through the Slack OAuth app, with `overrides`. */
+export function loginMethod(overrides: Partial<LoginMethod> = {}): LoginMethod {
+  return {
+    id: "browser",
+    label: "브라우저",
+    fills: ["token"],
+    skips: [],
+    provider: () => "slack",
+    available: () => true,
+    run: async () => ({ token: GOOD_TOKEN }),
+    ...overrides,
+  };
+}
+
 /**
- * `fakeService` whose browser login fills the token through the Slack OAuth app; `overrides`
+ * `fakeService` whose one browser login fills the token through the Slack OAuth app; `overrides`
  * replace parts of the login, and `GOOD_TOKEN` is what `run` returns unless replaced.
  */
 export function loginService(
   id: ServiceId,
-  overrides: Partial<BrowserLogin> = {},
+  overrides: Partial<LoginMethod> = {},
   options: FakeServiceOptions = {},
 ): ServiceDefinition {
-  return {
-    ...fakeService(id, options),
-    login: {
-      fills: ["token"],
-      skips: [],
-      provider: () => "slack",
-      available: () => true,
-      run: async () => ({ token: GOOD_TOKEN }),
-      ...overrides,
-    },
-  };
+  return { ...fakeService(id, options), logins: [loginMethod(overrides)] };
 }
 
 /** Writes `body` as the config file, as an owner editing it by hand would. */

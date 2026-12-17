@@ -17,6 +17,7 @@ import { goHome } from "../core/transitions.ts";
 import type { ServiceId } from "../core/types.ts";
 import { BAD_PAGE_SIZE, DEMO_ACCOUNT, NO_SERVICES } from "./account-texts.ts";
 import { createAccounts, type AccountsSetup, type FlowView } from "./accounts-flow.ts";
+import { systemClock, type Clock } from "./clock.ts";
 import { createKnownChats } from "./known-chats.ts";
 import { liveAdapters } from "./live-adapters.ts";
 import type { ChatsView, ServiceStatus } from "./suggest.ts";
@@ -48,6 +49,8 @@ export interface Snapshot {
   readonly connected: readonly ServiceId[];
   /** The running `/연결` or `/연결해제` flow, or `/연결` pick mode. */
   readonly flow: FlowView | undefined;
+  /** The clock's time, which a step's countdown is drawn against. */
+  readonly now: number;
 }
 
 export interface Session {
@@ -60,6 +63,8 @@ export interface Session {
   requestChats(service: ServiceId): void;
   /** Esc with no list open: leaves pick mode or cancels the flow; `false` when none runs. */
   cancel(): boolean;
+  /** The columns a live-region line may take; a login's step is laid out to fit them. */
+  layout(width: number): void;
   /** Unsubscribes from and closes every adapter; later effect results are dropped. */
   close(): Promise<void>;
 }
@@ -69,6 +74,8 @@ export type SessionServices = AccountsSetup;
 export interface SessionOptions {
   /** The config's `chatPageSize` as written; absent means the default. */
   readonly chatPageSize?: unknown;
+  /** What a step's countdown counts with; the system clock when absent. */
+  readonly clock?: Clock;
 }
 
 /** Demo adapters, every one connected to the demo account; connecting is refused. */
@@ -90,7 +97,7 @@ const belongsTo = (view: View, service: ServiceId): boolean =>
  * only appends its error.
  */
 export function createSession(services: SessionServices, options: SessionOptions = {}): Session {
-  const { chatPageSize } = options;
+  const { chatPageSize, clock = systemClock } = options;
   const badPageSize = chatPageSize !== undefined && !isPageCount(chatPageSize);
   const pageSize = isPageCount(chatPageSize) ? chatPageSize : DEFAULT_PAGE_SIZE;
   const listeners = new Set<() => void>();
@@ -101,6 +108,9 @@ export function createSession(services: SessionServices, options: SessionOptions
   const sending = new Set<Extract<Effect, { kind: "send" }>>();
   let closed = false;
   let entries: readonly TranscriptEntry[] = [introEntry];
+  let width = 80;
+  /** Stops the second ticks a step's countdown redraws on; set while one is shown. */
+  let stopTicks: (() => void) | undefined;
 
   const adapters = liveAdapters(services.loaded.adapters, {
     event: (service, event) => {
@@ -132,6 +142,7 @@ export function createSession(services: SessionServices, options: SessionOptions
       if (belongsTo(state.view, service)) apply(goHome(state));
       else publish(undefined);
     },
+    width: () => width,
   });
 
   const busy = (flow: FlowView | undefined): Busy => {
@@ -152,7 +163,18 @@ export function createSession(services: SessionServices, options: SessionOptions
       services: accounts.statuses(),
       connected: [...adapters.current.keys()],
       flow,
+      now: clock.now(),
     };
+  };
+
+  const tickWhileCounting = () => {
+    const counting = !closed && snapshot.flow?.step?.expiresAt !== undefined;
+    if (counting && stopTicks === undefined) {
+      stopTicks = clock.every(1000, () => publish(undefined));
+    } else if (!counting && stopTicks !== undefined) {
+      stopTicks();
+      stopTicks = undefined;
+    }
   };
 
   let snapshot = makeSnapshot(false);
@@ -160,6 +182,7 @@ export function createSession(services: SessionServices, options: SessionOptions
   const publish = (body: EntryBody | undefined, quit = snapshot.quit) => {
     if (body !== undefined) entries = appendEntry(entries, body);
     snapshot = makeSnapshot(quit);
+    tickWhileCounting();
     for (const listener of listeners) listener();
   };
 
@@ -248,9 +271,15 @@ export function createSession(services: SessionServices, options: SessionOptions
     },
     requestChats: (service) => known.request(service),
     cancel: () => !closed && accounts.cancel(),
+    layout(columns) {
+      if (closed || columns === width) return;
+      width = columns;
+      publish(undefined);
+    },
     async close() {
       if (closed) return;
       closed = true;
+      tickWhileCounting();
       await adapters.close();
     },
   };

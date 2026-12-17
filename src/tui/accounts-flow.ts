@@ -2,7 +2,8 @@ import type { AccountsEnv } from "../config/accounts-env.ts";
 import { connect, disconnect, findService } from "../config/accounts.ts";
 import { loadService, type LoadedServices, type LoadEnv } from "../config/load.ts";
 import { InputClosedError } from "../config/prompt.ts";
-import type { Adapter, ServiceDefinition } from "../core/adapter.ts";
+import { stepSummary } from "../config/steps.ts";
+import type { Adapter, LoginStep, ServiceDefinition } from "../core/adapter.ts";
 import { isCancel, type AccountCommand } from "../core/input.ts";
 import { parseNumber, pickByNumber } from "../core/matching.ts";
 import type { ServiceId } from "../core/types.ts";
@@ -18,6 +19,7 @@ import {
 } from "./account-texts.ts";
 import type { LineText, Tone } from "./lines.ts";
 import { tuiPrompter, type TuiPrompter } from "./prompter.ts";
+import { stepView, type StepView } from "./step-view.ts";
 import type { ServiceStatus } from "./suggest.ts";
 
 /** What a running flow waits for when no question is waiting. */
@@ -30,6 +32,8 @@ export interface FlowView {
   readonly choices: readonly string[] | undefined;
   /** Set while the flow waits on something other than the owner; input is locked but for cancel. */
   readonly working: FlowWork | undefined;
+  /** What the login shows above the editor, replaced on every `show`, never wrapped. */
+  readonly step?: StepView;
 }
 
 export interface AccountsHost {
@@ -40,6 +44,8 @@ export interface AccountsHost {
   detach(service: ServiceId): Promise<void>;
   connected(service: ServiceId): void;
   disconnected(service: ServiceId): void;
+  /** The columns a live-region line may take, from the layout. */
+  width(): number;
 }
 
 export interface AccountsSetup {
@@ -66,6 +72,8 @@ interface AskFlow {
   readonly prompter: TuiPrompter;
   /** Every secret typed in this flow; each is masked in whatever the flow prints. */
   readonly secrets: string[];
+  /** What the running login shows; its summary goes to the transcript once the login ends. */
+  step: LoginStep | undefined;
 }
 
 type Flow = { readonly kind: "pick" } | AskFlow;
@@ -114,6 +122,11 @@ export function createAccounts(setup: AccountsSetup, host: AccountsHost): Accoun
       current.work = work ?? "verifying";
       host.changed();
     },
+    show(step) {
+      if (step === undefined && current.step !== undefined) say(current, stepSummary(current.step));
+      current.step = step;
+      host.changed();
+    },
   });
 
   const run = (
@@ -128,6 +141,7 @@ export function createAccounts(setup: AccountsSetup, host: AccountsHost): Accoun
       work,
       prompter: tuiPrompter(() => host.changed()),
       secrets: [],
+      step: undefined,
     };
     flow = current;
     host.changed();
@@ -212,14 +226,14 @@ export function createAccounts(setup: AccountsSetup, host: AccountsHost): Accoun
         return { prompt: PICK_PROMPT, secret: false, choices, working: undefined };
       }
       const pending = flow.prompter.pending();
-      return pending === undefined
-        ? { prompt: `[${flow.title}] >`, secret: false, choices: undefined, working: flow.work }
-        : {
-            prompt: `[${flow.title}: ${pending.question}] >`,
-            secret: pending.options.secret,
-            choices: pending.options.choices,
-            working: undefined,
-          };
+      return {
+        prompt:
+          pending === undefined ? `[${flow.title}] >` : `[${flow.title}: ${pending.question}] >`,
+        secret: pending?.options.secret === true,
+        choices: pending?.options.choices,
+        working: pending === undefined ? flow.work : undefined,
+        ...(flow.step === undefined ? {} : { step: stepView(flow.step, host.width()) }),
+      };
     },
     open(command) {
       const { service } = command;

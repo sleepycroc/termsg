@@ -48,7 +48,11 @@ describe("termsg connect with a browser login", () => {
       "Slack app Client ID: ",
       "Mode [a/b] (optional): ",
     ]);
-    expect(h.prompter.asked[1]?.options).toEqual({ secret: false, choices: ["browser", "manual"] });
+    expect(h.prompter.asked[1]?.options).toEqual({
+      secret: false,
+      choices: ["브라우저", "manual"],
+    });
+    expect(h.out).toContain("Login method: 1. 브라우저, 2. manual (Enter: 브라우저)");
     expect(seen?.credentials).toEqual({ workspace: "team-a" });
     expect(seen?.oauth).toEqual({ slack: { clientId: "client-1" } });
     expect(h.out).toContain(

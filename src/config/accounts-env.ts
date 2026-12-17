@@ -1,4 +1,4 @@
-import type { CredentialField, ServiceDefinition } from "../core/adapter.ts";
+import type { CredentialField, LoginStep, ServiceDefinition } from "../core/adapter.ts";
 import type { AdapterError } from "../core/errors.ts";
 import { serviceNames } from "../core/services.ts";
 import type { ServiceId } from "../core/types.ts";
@@ -23,11 +23,20 @@ export interface AccountTexts {
   connected(name: string, account: string): string;
   notConnected(name: string): string;
   disconnected(name: string): string;
-  /** Printed before the login method question; `undefined` prints nothing. */
-  readonly loginNotice: string | undefined;
+  /**
+   * Printed before the login method question with its choices (the methods' labels, then
+   * `manualChoice`); the first is what an empty answer picks. `undefined` prints nothing.
+   */
+  loginNotice(choices: readonly string[]): string | undefined;
   readonly loginQuestion: string;
-  /** The browser answer first: it is also what an empty answer picks. */
-  readonly loginChoices: readonly [browser: string, manual: string];
+  /** The last login method choice: every field asked by hand. */
+  readonly manualChoice: string;
+  /** The answer that picks every option of a multiple choice. */
+  readonly allChoice: string;
+  /** Shown with the QR's data as text when the terminal is too narrow to draw it. */
+  readonly qrTooNarrow: string;
+  /** The countdown to a QR's expiry, `m:ss`. */
+  remaining(time: string): string;
   readonly loginWaiting: string;
   /** Joined to `loginWaiting` when there is a URL, which follows on its own line. */
   readonly loginUrlHint: string;
@@ -57,6 +66,8 @@ export interface AccountsEnv {
   secret?(value: string): void;
   /** Told when a browser login starts and ends, and when verifying starts. */
   working?(work: ConnectWork): void;
+  /** Draws what a login shows (replacing what it showed before); `undefined` once the login ended. */
+  show?(step: LoginStep | undefined): void;
   /** Opens a login URL; the system browser (or `TERMSG_BROWSER`) when absent. */
   openUrl?(url: string): Promise<void>;
 }
@@ -88,12 +99,16 @@ export const CLI_TEXTS: AccountTexts = {
   connected: (name, account) => `Connected ${name} as ${account}`,
   notConnected: (name) => `${name} was not connected`,
   disconnected: (name) => `Disconnected ${name}`,
-  loginNotice: undefined,
-  loginQuestion: "Login method [browser/manual]: ",
-  loginChoices: ["browser", "manual"],
+  loginNotice: (choices) =>
+    `Login method: ${choices.map((choice, index) => `${index + 1}. ${choice}`).join(", ")} (Enter: ${choices[0] ?? ""})`,
+  loginQuestion: "Login method: ",
+  manualChoice: "manual",
+  allChoice: "all",
+  qrTooNarrow: "The terminal is too narrow to draw the QR code; widen the window.",
+  remaining: (time) => `Time left ${time}`,
   loginWaiting: "Log in in your browser.",
   loginUrlHint: "If it does not open, open this address:",
-  loginWorking: "Waiting for the browser login… (Ctrl+C cancels)",
+  loginWorking: "Waiting for the login… (Ctrl+C cancels)",
   browserNotOpened: (reason) => `Could not open the browser (${reason}); open the address above.`,
   clientIdLabel: (provider) => `${provider} app Client ID`,
   clientIdHelp: (provider, doc) => `The Client ID of the ${provider} app you register once: ${doc}`,

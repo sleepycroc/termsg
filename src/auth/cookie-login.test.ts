@@ -5,8 +5,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { rejectionOf } from "../config/fixtures.test-support.ts";
 import { AdapterError } from "../core/errors.ts";
-import { CANCELLED_TEXT, cookieLogin, type CookieLoginOptions } from "./cookie-login.ts";
 import {
+  CANCELLED_TEXT,
+  cookieLogin,
+  cookiesNamed,
+  type CookieLoginOptions,
+} from "./cookie-login.ts";
+import {
+  FAKE_USER_AGENT,
   fakeBrowser,
   type FakeBrowser,
   type FakeBrowserScript,
@@ -57,12 +63,11 @@ function setup(script: FakeBrowserScript, onTick: (tick: number) => void = () =>
   let waited = 0;
   const root = mkdtempSync(join(tmpdir(), "termsg-cookie-test-"));
   roots.push(root);
-  const options: CookieLoginOptions = {
+  const options: CookieLoginOptions<Record<string, string>> = {
     browser: BROWSER,
     url: LOGIN_URL,
     profiles: join(root, "login-profiles"),
-    domain: SITE,
-    names: NAMES,
+    done: async ({ cookies }) => cookiesNamed(cookies, SITE, NAMES),
     signal: controller.signal,
     waiting: () => (waited += 1),
     tick: async () => onTick(++ticks),
@@ -74,16 +79,20 @@ function setup(script: FakeBrowserScript, onTick: (tick: number) => void = () =>
 describe("cookieLogin", () => {
   test("returns the cookies once all are set, closes the browser, then removes its profile", async () => {
     const run = setup({ cookies: [[], ALL.slice(1, 2), ALL] });
-    const cookies = await cookieLogin(run.options);
+    const { value: cookies, userAgent } = await cookieLogin(run.options);
 
     expect(cookies).toEqual({ sessionid: "111%3Aabc", csrftoken: "csrf-1", ds_user_id: "111" });
     expect(Object.values(cookies)).not.toContain("lookalike");
+    expect(userAgent).toBe(FAKE_USER_AGENT);
     expect(run.ticks()).toBe(3);
     expect(run.browser.cookieCalls()).toBe(3);
     expect(run.waited()).toBe(1);
     expect(run.browser.methods).toEqual([
       "Target.setDiscoverTargets",
+      "Browser.getVersion",
       "Target.createTarget",
+      "Target.attachToTarget",
+      "Page.navigate",
       "Storage.getCookies",
       "Storage.getCookies",
       "Storage.getCookies",
@@ -132,7 +141,7 @@ describe("cookieLogin", () => {
 
   test("the browser closing a page of its own after the login page opened is no cancel", async () => {
     const run = setup({ cookies: [[], ALL] }, (tick) => tick === 1 && run.browser.closeOwnPage());
-    expect(await cookieLogin(run.options)).toMatchObject({ ds_user_id: "111" });
+    expect((await cookieLogin(run.options)).value).toMatchObject({ ds_user_id: "111" });
     expect(run.ticks()).toBe(2);
   });
 
@@ -150,7 +159,7 @@ describe("cookieLogin", () => {
     const run = setup({ onboarding: true, cookies: [ALL] }, (tick) => {
       if (tick === 1) run.browser.finishOnboarding();
     });
-    expect(await cookieLogin(run.options)).toMatchObject({ ds_user_id: "111" });
+    expect((await cookieLogin(run.options)).value).toMatchObject({ ds_user_id: "111" });
     expect(run.browser.opened).toEqual([LOGIN_URL]);
     expect(run.browser.commands[0]?.at(-1)).toBe("about:blank");
   });

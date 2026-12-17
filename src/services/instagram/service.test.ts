@@ -3,6 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fakeBrowser, type FakeBrowser } from "../../auth/cookie-login.test-support.ts";
+import { NO_STEPS } from "../../config/fixtures.test-support.ts";
 import type { LoginContext } from "../../core/adapter.ts";
 import { DEFAULT_INSTAGRAM_OPTIONS } from "./adapter.ts";
 import { createInstagramService, INSTAGRAM_LOGIN } from "./service.ts";
@@ -20,6 +21,7 @@ afterEach(async () => {
 
 function loginContext(waited: (string | undefined)[]): LoginContext {
   return {
+    ...NO_STEPS,
     credentials: {},
     stateDir,
     oauth: {},
@@ -33,8 +35,10 @@ function loginContext(waited: (string | undefined)[]): LoginContext {
 }
 
 describe("the Instagram browser login", () => {
-  test("is always offered and fills the three cookies", () => {
-    const login = createInstagramService().login;
+  test("is one method, 브라우저, always offered, filling the three cookies", () => {
+    const logins = createInstagramService().logins ?? [];
+    expect(logins.map((method) => method.label)).toEqual(["브라우저"]);
+    const [login] = logins;
     expect(login?.fills).toEqual(["sessionid", "csrftoken", "ds_user_id"]);
     expect(login?.skips).toEqual([]);
     expect(login?.available({})).toBe(true);
@@ -59,7 +63,7 @@ describe("the Instagram browser login", () => {
     });
     stateDir = await mkdtemp(join(tmpdir(), "termsg-ig-login-"));
     const waited: (string | undefined)[] = [];
-    const filled = await service.login?.run(loginContext(waited));
+    const filled = await service.logins?.[0]?.run(loginContext(waited));
 
     expect(filled).toEqual({ sessionid: "111%3Aabc", csrftoken: "csrf-1", ds_user_id: "111" });
     expect(waited).toEqual([undefined]);
