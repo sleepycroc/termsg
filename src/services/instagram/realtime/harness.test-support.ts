@@ -8,11 +8,18 @@ import {
   thread,
   type InstagramMock,
 } from "../mock.test-support.ts";
-import { inboxPage, startFakeGateway, type FakeGateway } from "./fake-gateway.test-support.ts";
+import {
+  inboxPage,
+  mailboxAnswer,
+  startFakeGateway,
+  type FakeGateway,
+} from "./fake-gateway.test-support.ts";
 
 export const INBOX = "/api/v1/direct_v2/inbox/";
 export const THREAD = "/api/v1/direct_v2/threads/T1/";
 export const PAGE = "/direct/inbox/";
+export const GRAPHQL = "/api/graphql";
+export const MAILBOX_SEQ = 400n;
 
 export interface Harness {
   readonly mock: InstagramMock;
@@ -29,10 +36,13 @@ export interface Harness {
 }
 
 /** Thread T1 (key 17840001) with Bob (pk 222, fbid 9222); the owner is pk 111, fbid 9111. */
-export async function startHarness(): Promise<Harness> {
+export async function startHarness(
+  stored: Readonly<Record<string, string>> = {},
+): Promise<Harness> {
   const mock = startInstagramMock();
   const gateway = startFakeGateway();
-  const ctx = await tempContext();
+  const temp = await tempContext();
+  const ctx = { ...temp, credentials: { ...temp.credentials, ...stored } };
   const t1 = thread("T1", [{ id: "a", user: "222", second: 1, text: "old" }], {
     thread_v2_id: "17840001",
     users: [{ pk: 222, username: "bob", full_name: "Bob Kim", interop_messaging_user_fbid: 9222 }],
@@ -47,9 +57,14 @@ export async function startHarness(): Promise<Harness> {
     PAGE,
     () => new Response(inboxPage(), { headers: { "content-type": "text/html" } }),
   );
+  mock.handle("POST", GRAPHQL, () => new Response(mailboxAnswer(MAILBOX_SEQ)));
   const adapter = createInstagramAdapter(ctx, {
     ...mock.options,
-    realtime: { gateway: gateway.url, page: `https://www.instagram.com${PAGE}` },
+    realtime: {
+      gateway: gateway.url,
+      page: `https://www.instagram.com${PAGE}`,
+      graphql: `https://www.instagram.com${GRAPHQL}`,
+    },
   });
   const events: AdapterEvent[] = [];
   let waiting: ((event: AdapterEvent) => void)[] = [];

@@ -1,6 +1,8 @@
 import type { Wait } from "../poller.ts";
+import { DeltaError, parseFrame, type Operation } from "./deltas.ts";
 import { decodeFrames, FrameError, joinFrames, type DgwFrame } from "./frames.ts";
 import type { PageConfig } from "./page-config.ts";
+import { ProtobufError } from "./protobuf.ts";
 
 export const GATEWAY_URL = "wss://gateway.instagram.com/ws/lightspeed";
 export const WEB_ORIGIN = "https://www.instagram.com";
@@ -8,27 +10,34 @@ const PING_EVERY_MS = 10_000;
 /** Three pings without a pong is the 30 s pong timeout. */
 const MAX_MISSED_PONGS = 3;
 const UNAUTHORIZED_CLOSE = 4003;
-const MAILBOX_DATABASE = 1;
-const SYNC_STREAM = 0;
-const SYNC_REQUEST_ID = 1;
+const MAILBOX_DATABASE = 223;
+const STREAM = 0;
+const FIRST_REQUEST_ID = 4;
+const WEB_SYNC_USER_AGENT = "WMI Web";
+const DELTA_PROCESSOR_DOC_ID = "27931342966497053";
 
 export interface SocketSetup {
   readonly url: string;
   readonly cookie: string;
   readonly userAgent: string;
-  readonly userId: string;
   readonly page: PageConfig;
+  /** The mailbox sequence id to subscribe from, and when termsg learned it. */
+  readonly seqId: bigint;
+  readonly seqAtMs: number;
+  /** Reconnects since the socket was last live. */
+  readonly retries: number;
 }
 
 export type SessionEnd =
   | { readonly kind: "deauth"; readonly reason: string }
-  | { readonly kind: "dropped"; readonly reason: string };
+  | { readonly kind: "dropped"; readonly reason: string }
+  /** The sequence id is too old; the next connect must ask the mailbox for a fresh one. */
+  | { readonly kind: "resnapshot"; readonly reason: string };
 
 export interface SessionHooks {
-  /** The gateway accepted the inbox stream; updates flow from now on. */
+  /** The gateway confirmed the subscription; deltas flow from now on. */
   live(): void;
-  /** A data frame's payload that does not answer the sync request. */
-  update(payload: string): void;
+  delta(operation: Extract<Operation, { kind: "delta" }>): void;
 }
 
 export function socketUrl(setup: SocketSetup): string {
@@ -36,26 +45,37 @@ export function socketUrl(setup: SocketSetup): string {
   const query: [string, string][] = [
     ["x-dgw-appid", setup.page.appId],
     ["x-dgw-appversion", "0"],
-    ["x-dgw-authtype", "1:0"],
+    ["x-dgw-authtype", "6:0"],
     ["x-dgw-version", "5"],
-    ["x-dgw-uuid", setup.userId],
+    ["x-dgw-uuid", setup.page.viewerFbid],
     ["x-dgw-tier", "prod"],
-    ["x-dgw-loggingid", crypto.randomUUID()],
     ["x-dgw-deviceid", setup.page.deviceId],
   ];
   for (const [key, value] of query) url.searchParams.set(key, value);
   return url.href;
 }
 
-/** The first request on the inbox stream: sync the mailbox from scratch, then stay subscribed. */
-export function syncRequest(page: PageConfig, epochMs: number, random22: number): string {
-  const epoch = (BigInt(epochMs) << 22n) | BigInt(random22 & 0x3fffff);
-  const query = `{"database":${MAILBOX_DATABASE},"last_applied_cursor":null,"sync_params":${JSON.stringify(page.mailboxParams)},"epoch_id":${epoch},"version":${page.version},"failure_count":null}`;
+/** The stream's first data frame: subscribe to the mailbox from `seqId` on. */
+export function streamInit(setup: SocketSetup): string {
+  const syncParams = JSON.stringify({
+    user_agent: WEB_SYNC_USER_AGENT,
+    snapshot_at_ms: setup.seqAtMs,
+    prevalidated_graphql_doc_id: DELTA_PROCESSOR_DOC_ID,
+  });
+  const query = JSON.stringify({
+    database: MAILBOX_DATABASE,
+    last_applied_cursor: `{"seq_id":${setup.seqId}}`,
+    sync_params: syncParams,
+    epoch_id: 0,
+    version: "-3",
+    failure_count: setup.retries,
+  });
   return JSON.stringify({
-    app_id: page.appId,
+    app_id: setup.page.appId,
+    device_id: setup.page.deviceId,
     payload: query,
-    request_id: SYNC_REQUEST_ID,
-    type: 1,
+    request_id: FIRST_REQUEST_ID + setup.retries,
+    type: 2,
   });
 }
 
@@ -68,17 +88,6 @@ function openSocket(url: string, headers: Readonly<Record<string, string>>): Web
   if (!(socket instanceof WebSocket)) throw new Error("WebSocket did not construct");
   return socket;
 }
-
-const isSyncAnswer = (payload: string): boolean => {
-  try {
-    const body: unknown = JSON.parse(payload);
-    return typeof body === "object" && body !== null && "request_id" in body
-      ? body.request_id === SYNC_REQUEST_ID
-      : false;
-  } catch {
-    return false;
-  }
-};
 
 const establishedOk = (params: string): boolean => {
   try {
@@ -97,7 +106,7 @@ const establishedOk = (params: string): boolean => {
 export function runSession(
   setup: SocketSetup,
   hooks: SessionHooks,
-  timing: { readonly wait: Wait; readonly random: () => number },
+  timing: { readonly wait: Wait },
   signal: AbortSignal,
 ): Promise<SessionEnd> {
   return new Promise((resolve) => {
@@ -140,6 +149,27 @@ export function runSession(
       }
     };
 
+    const onOperation = (operation: Operation): void => {
+      switch (operation.kind) {
+        case "subscribed":
+          return hooks.live();
+        case "delta":
+          return hooks.delta(operation);
+        case "resnapshot":
+          return finish({ kind: "resnapshot", reason: operation.reason });
+        case "failure":
+          return finish({ kind: "dropped", reason: `sync failure: ${operation.reason}` });
+      }
+    };
+    const onData = (payload: string): void => {
+      try {
+        for (const operation of parseFrame(payload)) onOperation(operation);
+      } catch (error) {
+        if (!(error instanceof DeltaError) && !(error instanceof ProtobufError)) throw error;
+        finish({ kind: "dropped", reason: error.message });
+      }
+    };
+
     const onFrame = (frame: DgwFrame): void => {
       switch (frame.kind) {
         case "pong":
@@ -153,21 +183,18 @@ export function runSession(
         case "drain":
           return finish({ kind: "dropped", reason: "the gateway asked to reconnect" });
         case "establish":
-          if (frame.stream !== SYNC_STREAM) return;
+          if (frame.stream !== STREAM) return;
           if (!establishedOk(frame.params)) {
             return finish({ kind: "dropped", reason: `inbox stream refused: ${frame.params}` });
           }
-          hooks.live();
           heartbeat().catch(() => finish({ kind: "dropped", reason: "heartbeat failed" }));
           return;
         case "data":
           if (frame.needsAck) send({ kind: "ack", stream: frame.stream, ackId: frame.ackId });
-          if (frame.stream === SYNC_STREAM && !isSyncAnswer(frame.payload))
-            hooks.update(frame.payload);
+          if (frame.stream === STREAM) onData(frame.payload);
           return;
         case "end":
-          if (frame.stream === SYNC_STREAM)
-            finish({ kind: "dropped", reason: "inbox stream ended" });
+          if (frame.stream === STREAM) finish({ kind: "dropped", reason: "inbox stream ended" });
           return;
         case "ack":
         case "unknown":
@@ -176,10 +203,9 @@ export function runSession(
     };
 
     socket.addEventListener("open", () => {
-      const request = syncRequest(setup.page, Date.now(), Math.floor(timing.random() * 0x400000));
       send(
-        { kind: "establish", stream: SYNC_STREAM, params: "" },
-        { kind: "data", stream: SYNC_STREAM, ackId: 0, needsAck: true, payload: request },
+        { kind: "establish", stream: STREAM, params: "" },
+        { kind: "data", stream: STREAM, ackId: 0, needsAck: true, payload: streamInit(setup) },
       );
     });
     socket.addEventListener("message", (event) => {

@@ -1,6 +1,11 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { AdapterError } from "../../core/errors.ts";
-import { messageUpdate, type GatewayMode } from "./realtime/fake-gateway.test-support.ts";
+import {
+  messageDelta,
+  operation,
+  type GatewayMode,
+  type PushedMessage,
+} from "./realtime/fake-gateway.test-support.ts";
 import {
   INBOX,
   PAGE,
@@ -22,6 +27,9 @@ beforeEach(async () => {
 afterEach(async () => {
   await h.stop();
 });
+
+const pushDelta = (message: PushedMessage): void =>
+  h.gateway.respond([operation.delta(messageDelta(message))]);
 
 const release = async (ms: number): Promise<void> => (await h.mock.waits.take(ms))();
 
@@ -52,15 +60,13 @@ describe("instagram realtime fallback", () => {
     await release(RETRY_MS);
     await h.gateway.reached("sync", 1);
     const arrived = h.next();
-    h.gateway.push(
-      messageUpdate({
-        threadKey: "17840001",
-        messageId: "mid.4",
-        senderId: "9222",
-        ms: 4_000,
-        text: "live",
-      }),
-    );
+    pushDelta({
+      threadKey: "17840001",
+      messageId: "mid.4",
+      senderId: "9222",
+      ms: 4_000,
+      text: "live",
+    });
     expect(textOf(await arrived)).toBe("live");
 
     expect(h.mock.waits.isPending(INBOX_MS)).toBe(false);
@@ -70,15 +76,13 @@ describe("instagram realtime fallback", () => {
   test("polling after a drop does not repeat a message the socket already delivered", async () => {
     await h.openLive();
     const arrived = h.next();
-    h.gateway.push(
-      messageUpdate({
-        threadKey: "17840001",
-        messageId: "mid.5",
-        senderId: "9222",
-        ms: 5_000,
-        text: "once",
-      }),
-    );
+    pushDelta({
+      threadKey: "17840001",
+      messageId: "mid.5",
+      senderId: "9222",
+      ms: 5_000,
+      text: "once",
+    });
     await arrived;
     h.mock.handle("GET", INBOX, () => ({
       status: "ok",
@@ -118,6 +122,64 @@ describe("instagram realtime fallback", () => {
     await h.mock.waits.tick(INBOX_MS);
 
     expect(h.events.map(textOf)).toEqual(["once", "later"]);
+  });
+
+  test("a message polled over REST first is not shown again when the socket delivers it", async () => {
+    h.gateway.mode = "refuse";
+    await h.adapter.listChats();
+    h.subscribe();
+    await h.gateway.reached("refused", 1);
+    await release(1_000);
+    await release(2_000);
+    await h.gateway.reached("refused", 3);
+    h.mock.handle("GET", INBOX, () => ({
+      status: "ok",
+      viewer: { pk: 111, username: "owner.ig" },
+      inbox: {
+        threads: [
+          {
+            thread_id: "T1",
+            thread_v2_id: "17840001",
+            users: [{ pk: 222, username: "bob", interop_messaging_user_fbid: 9222 }],
+            items: [
+              {
+                item_id: "rest-7",
+                user_id: 222,
+                timestamp: "7000000",
+                item_type: "text",
+                text: "polled",
+              },
+            ],
+          },
+        ],
+        has_older: false,
+      },
+    }));
+    const polled = h.next();
+    await h.mock.waits.tick(INBOX_MS);
+    expect(textOf(await polled)).toBe("polled");
+
+    h.gateway.mode = "accept";
+    await release(RETRY_MS);
+    await h.gateway.reached("sync", 1);
+    const after = h.next();
+    pushDelta({
+      threadKey: "17840001",
+      messageId: "mid.7",
+      senderId: "9222",
+      ms: 7_000,
+      text: "polled",
+    });
+    pushDelta({
+      threadKey: "17840001",
+      messageId: "mid.8",
+      senderId: "9222",
+      ms: 8_000,
+      text: "socket only",
+    });
+    await after;
+
+    expect(h.events.map(textOf)).toEqual(["polled", "socket only"]);
   });
 
   test.each<[string, GatewayMode | "deauth-frame"]>([

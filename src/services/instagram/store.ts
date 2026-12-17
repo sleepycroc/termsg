@@ -1,5 +1,5 @@
 import { chatId, messageId, type Chat, type ChatId, type Message } from "../../core/types.ts";
-import type { LiveMessage } from "./realtime/lightspeed.ts";
+import type { LiveMessage } from "./realtime/deltas.ts";
 import type { IgItem, IgThread, IgUser } from "./wire.ts";
 
 const ME = "나";

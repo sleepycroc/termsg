@@ -1,12 +1,16 @@
 import { AdapterError } from "../../../core/errors.ts";
 import { isRecord, stringField, type JsonObject } from "../wire.ts";
 
-/** What the socket needs from the logged-in web inbox page, which ships it as page config entries. */
+/** What the socket and the mailbox query need from the logged-in web inbox page's config entries. */
 export interface PageConfig {
   readonly appId: string;
-  readonly version: string;
-  readonly mailboxParams: string;
   readonly deviceId: string;
+  /** The viewer's Meta-side id, `x-dgw-uuid` of the socket. */
+  readonly viewerFbid: string;
+  readonly dtsg: string;
+  readonly lsd: string;
+  /** `x-ig-app-id` of the web requests. */
+  readonly webAppId: string | undefined;
 }
 
 /** The JSON object that starts at `from`, read by matching braces outside strings. */
@@ -34,31 +38,34 @@ function objectAt(html: string, from: number): JsonObject | undefined {
 }
 
 /** A page config entry is written as `["<Name>",[],{...},<id>]`. */
-function entry(html: string, name: string): JsonObject | undefined {
+function entry(html: string, name: string): JsonObject {
   const marker = `"${name}",[],`;
   const at = html.indexOf(marker);
-  return at < 0 ? undefined : objectAt(html, at + marker.length);
-}
-
-/** The LightSpeed version inside the inbox preloader's request payload, which is escaped JSON. */
-function lightspeedVersion(html: string): string | undefined {
-  const at = html.indexOf("adp_LSPlatformGraphQLLightspeedRequest");
-  if (at < 0) return undefined;
-  return /\\*"version\\*":\s*(\d+)/.exec(html.slice(at, at + 20_000))?.[1];
+  return (at < 0 ? undefined : objectAt(html, at + marker.length)) ?? {};
 }
 
 export function parsePageConfig(html: string, randomId: () => string): PageConfig {
-  const appId = stringField(entry(html, "DGWWebConfig") ?? {}, "appId");
-  const mailboxParams = stringField(entry(html, "LSPlatformMessengerSyncParams") ?? {}, "mailbox");
-  const version = lightspeedVersion(html);
-  const missing = [
-    appId === undefined ? "DGWWebConfig.appId" : [],
-    mailboxParams === undefined ? "LSPlatformMessengerSyncParams.mailbox" : [],
-    version === undefined ? "the LightSpeed version" : [],
-  ].flat();
-  if (appId === undefined || mailboxParams === undefined || version === undefined) {
+  const viewer = entry(html, "PolarisViewer")["data"];
+  const found = {
+    "DGWWebConfig.appId": stringField(entry(html, "DGWWebConfig"), "appId"),
+    "PolarisViewer.data.fbid": isRecord(viewer) ? stringField(viewer, "fbid") : undefined,
+    "DTSGInitData.token": stringField(entry(html, "DTSGInitData"), "token"),
+    "LSD.token": stringField(entry(html, "LSD"), "token"),
+  };
+  const { "DGWWebConfig.appId": appId, "PolarisViewer.data.fbid": viewerFbid } = found;
+  const { "DTSGInitData.token": dtsg, "LSD.token": lsd } = found;
+  if (appId === undefined || viewerFbid === undefined || dtsg === undefined || lsd === undefined) {
+    const missing = Object.entries(found).flatMap(([name, value]) =>
+      value === undefined ? [name] : [],
+    );
     throw new AdapterError("unavailable", `the Instagram inbox page lacks ${missing.join(", ")}`);
   }
-  const deviceId = stringField(entry(html, "IGDMqttWebDeviceID") ?? {}, "clientID") ?? randomId();
-  return { appId, version, mailboxParams, deviceId };
+  return {
+    appId,
+    deviceId: stringField(entry(html, "IGDMqttWebDeviceID"), "clientId") ?? randomId(),
+    viewerFbid,
+    dtsg,
+    lsd,
+    webAppId: stringField(entry(html, "CurrentUserInitialData"), "APP_ID"),
+  };
 }

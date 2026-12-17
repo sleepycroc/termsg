@@ -4,7 +4,7 @@ import type { AdapterEvent, ChatId, Message, MessageId } from "../../core/types.
 import { igClient, type Fetch, type IgClient, type IgParams } from "./api.ts";
 import { realWait, runPolling, type PollSchedule, type PollTiming } from "./poller.ts";
 import { igSession, installUuid } from "./profile.ts";
-import { parseUpdate } from "./realtime/lightspeed.ts";
+import type { LiveMessage } from "./realtime/deltas.ts";
 import {
   INSTAGRAM_REALTIME,
   RELOGIN_NOTICE,
@@ -94,8 +94,7 @@ export function createInstagramAdapter(ctx: AdapterContext, options: InstagramOp
     polling = undefined;
   };
 
-  const onUpdate = (payload: string): void => {
-    const pushed = parseUpdate(payload)?.messages ?? [];
+  const onMessages = (pushed: readonly LiveMessage[]): void => {
     const results = pushed.map((message) => store.live(message));
     deliver(results.flatMap((result) => (result.kind === "new" ? [result.message] : [])));
     if (results.some((result) => result.kind === "unknown")) {
@@ -112,7 +111,7 @@ export function createInstagramAdapter(ctx: AdapterContext, options: InstagramOp
     const controller = new AbortController();
     const hooks = {
       live: stopPolling,
-      update: onUpdate,
+      messages: onMessages,
       fallback: () => {
         polling ??= startPolling();
       },
