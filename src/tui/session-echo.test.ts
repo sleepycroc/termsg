@@ -1,12 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { chatId, messageId, type AdapterEvent, type Message } from "../core/types.ts";
 import { createDemoAdapters } from "../services/demo/adapter.ts";
-import { createSession } from "./session.ts";
+import { createSession, demoServices } from "./session.ts";
 import { demoWith, hasLine, ownMessage, texts, until } from "./session.test-support.ts";
 
 describe("a send and its echo", () => {
   test("a send prints only its user block, even when the service echoes it first", async () => {
-    const session = createSession(createDemoAdapters(() => new Date(0)));
+    const session = createSession(demoServices(createDemoAdapters(() => new Date(0))));
     await until(session, hasLine("1. [카톡] 엄마 (2) · 밥 먹었니"), "the home timeline");
     session.submit("엄마");
     await until(session, (s) => s.busy === "idle", "the chat to load");
@@ -20,12 +20,14 @@ describe("a send and its echo", () => {
   test("the owner's message from another device appends as a message line", async () => {
     const listeners: ((event: AdapterEvent) => void)[] = [];
     const session = createSession(
-      demoWith("kakao", {
-        subscribe: (listener) => {
-          listeners.push(listener);
-          return () => {};
-        },
-      }),
+      demoServices(
+        demoWith("kakao", {
+          subscribe: (listener) => {
+            listeners.push(listener);
+            return () => {};
+          },
+        }),
+      ),
     );
     await until(session, hasLine("1. [카톡] 엄마 (2) · 밥 먹었니"), "the home timeline");
     session.submit("엄마");
@@ -50,9 +52,11 @@ describe("a send and its echo", () => {
 
   test("a send the service does not echo prints only its user block", async () => {
     const session = createSession(
-      demoWith("kakao", {
-        send: async (id, text) => ownMessage(id, text, "sent-quietly"),
-      }),
+      demoServices(
+        demoWith("kakao", {
+          send: async (id, text) => ownMessage(id, text, "sent-quietly"),
+        }),
+      ),
     );
     await until(session, hasLine("1. [카톡] 엄마 (2) · 밥 먹었니"), "the home timeline");
     session.submit("엄마");
@@ -69,16 +73,18 @@ describe("a send and its echo", () => {
     const listeners: ((event: AdapterEvent) => void)[] = [];
     const release = Promise.withResolvers<void>();
     const session = createSession(
-      demoWith("kakao", {
-        subscribe: (listener) => {
-          listeners.push(listener);
-          return () => {};
-        },
-        send: async (id, text) => {
-          await release.promise;
-          return ownMessage(id, text, "echo");
-        },
-      }),
+      demoServices(
+        demoWith("kakao", {
+          subscribe: (listener) => {
+            listeners.push(listener);
+            return () => {};
+          },
+          send: async (id, text) => {
+            await release.promise;
+            return ownMessage(id, text, "echo");
+          },
+        }),
+      ),
     );
     const deliver = (message: Message) => {
       for (const listener of listeners) listener({ type: "message", message });
@@ -108,17 +114,19 @@ describe("a send and its echo", () => {
   test("a multi-line send echoed with \\r\\n line breaks is still recognized as its echo", async () => {
     const listeners: ((event: AdapterEvent) => void)[] = [];
     const session = createSession(
-      demoWith("kakao", {
-        subscribe: (listener) => {
-          listeners.push(listener);
-          return () => {};
-        },
-        send: async (id, text) => {
-          const echo = ownMessage(id, text.replaceAll("\n", "\r\n"), "echo");
-          for (const listener of listeners) listener({ type: "message", message: echo });
-          return echo;
-        },
-      }),
+      demoServices(
+        demoWith("kakao", {
+          subscribe: (listener) => {
+            listeners.push(listener);
+            return () => {};
+          },
+          send: async (id, text) => {
+            const echo = ownMessage(id, text.replaceAll("\n", "\r\n"), "echo");
+            for (const listener of listeners) listener({ type: "message", message: echo });
+            return echo;
+          },
+        }),
+      ),
     );
     await until(session, hasLine("1. [카톡] 엄마 (2) · 밥 먹었니"), "the home timeline");
     session.submit("엄마");

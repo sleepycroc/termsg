@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { Adapter } from "../core/adapter.ts";
 import { AdapterError } from "../core/errors.ts";
 import { chatId, messageId, type AdapterEvent, type Chat } from "../core/types.ts";
-import { createSession, type Session } from "./session.ts";
+import { createSession, demoServices, type Session } from "./session.ts";
 import { demoWith, hasLine, texts, until } from "./session.test-support.ts";
 
 const titles = (session: Session, service: "kakao" | "slack") => {
@@ -27,7 +27,7 @@ function countedSlack(answer: (call: number) => Promise<Chat[]>) {
 describe("the chats a session knows", () => {
   test("the home timeline makes every listed service known, so no load is asked", async () => {
     const slack = countedSlack(() => Promise.resolve([]));
-    const session = createSession(slack.adapters);
+    const session = createSession(demoServices(slack.adapters));
     await until(session, hasLine("1. [카톡] 엄마 (2) · 밥 먹었니"), "the home timeline");
     expect(titles(session, "kakao")).toEqual(["엄마", "대학동기방", "김팀장"]);
     expect(titles(session, "slack")).toEqual([]);
@@ -39,7 +39,7 @@ describe("the chats a session knows", () => {
   test("a service unknown after home loads once in the background, with no transcript output", async () => {
     const later = Promise.withResolvers<Chat[]>();
     const slack = countedSlack((call) => (call === 1 ? offline() : later.promise));
-    const session = createSession(slack.adapters);
+    const session = createSession(demoServices(slack.adapters));
     const home = await until(session, hasLine("[슬랙] network: offline"), "the slack error");
     expect(titles(session, "slack")).toBe("unknown");
 
@@ -61,7 +61,7 @@ describe("the chats a session knows", () => {
   test("a failed background load is not retried until the owner opens the service", async () => {
     let up = false;
     const slack = countedSlack(() => (up ? Promise.resolve([]) : offline()));
-    const session = createSession(slack.adapters);
+    const session = createSession(demoServices(slack.adapters));
     const home = await until(session, hasLine("[슬랙] network: offline"), "the slack error");
     session.requestChats("slack");
     await until(session, (s) => s !== home, "the failed load");
@@ -91,7 +91,7 @@ describe("the chats a session knows", () => {
         return () => {};
       },
     });
-    const session = createSession(adapters);
+    const session = createSession(demoServices(adapters));
     await until(session, hasLine("1. [카톡] 엄마 (2) · 밥 먹었니"), "the home timeline");
     const sentAt = new Date("2026-12-15T21:00:00Z");
     const text = "김치 보냈어";

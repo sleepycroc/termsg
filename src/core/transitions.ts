@@ -27,7 +27,7 @@ export function step(
   effects: readonly Effect[] = [],
   output: readonly Output[] = [],
 ): Step {
-  return { state, effects, output, quit: false };
+  return { state, effects, output, quit: false, account: undefined };
 }
 
 export function notice(state: NavigatorState, value: Notice): Step {

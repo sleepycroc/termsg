@@ -35,6 +35,25 @@ export type KeyAction =
 
 export const emptyEditor: LineEditor = { chars: [], cursor: 0, history: emptyHistory };
 
+/** Whether Enter records the text in history, and whether the text is a secret shown as dots. */
+export interface EditMode {
+  readonly remember: boolean;
+  readonly secret: boolean;
+}
+
+export const NORMAL_EDIT: EditMode = { remember: true, secret: false };
+
+/** A secret as drawn: one `•` per grapheme, line breaks included, so rows and cursor follow the dots. */
+export function masked(editor: LineEditor): LineEditor {
+  return { ...editor, chars: editor.chars.map(() => "•") };
+}
+
+/** A move computed on the text as shown; a secret keeps its text and takes only the edit point. */
+function moved(editor: LineEditor, shown: LineEditor, next: LineEditor): LineEditor {
+  if (shown === editor) return next;
+  return textOf(next) === textOf(shown) ? moveTo(editor, next.cursor) : editor;
+}
+
 /** Control characters never enter the text, except line breaks; IME commits arrive as plain text. */
 function isInsertable(char: string): boolean {
   const code = char.codePointAt(0) ?? 0;
@@ -162,21 +181,23 @@ export function applyKey(
   input: string,
   key: Key,
   geometry: Geometry,
+  mode: EditMode = NORMAL_EDIT,
 ): KeyAction {
+  const shown = mode.secret ? masked(editor) : editor;
   if (key.ctrl && input === "c") return { kind: "quit" };
-  if (key.return) return key.shift || key.meta ? edit(insert(editor, "\n")) : enter(editor);
+  if (key.return) return key.shift || key.meta ? edit(insert(editor, "\n")) : enter(editor, mode);
   // Ctrl+J under the kitty protocol; before the protocol it arrives as a plain `\n`.
   if (key.ctrl && input === "j") return edit(insert(editor, "\n"));
-  if (key.upArrow) return edit(arrowUp(editor, geometry));
-  if (key.downArrow) return edit(arrowDown(editor, geometry));
+  if (key.upArrow) return edit(moved(editor, shown, arrowUp(shown, geometry)));
+  if (key.downArrow) return edit(moved(editor, shown, arrowDown(shown, geometry)));
   if (key.backspace) return edit(backspace(editor));
   if (key.delete) return edit(deleteForward(editor));
   if (key.leftArrow) return edit(moveTo(editor, editor.cursor - 1));
   if (key.rightArrow) return edit(moveTo(editor, editor.cursor + 1));
-  if (key.home || (key.ctrl && input === "a")) return edit(moveTo(editor, lineStart(editor)));
-  if (key.end || (key.ctrl && input === "e")) return edit(moveTo(editor, lineEnd(editor)));
+  if (key.home || (key.ctrl && input === "a")) return edit(moveTo(editor, lineStart(shown)));
+  if (key.end || (key.ctrl && input === "e")) return edit(moveTo(editor, lineEnd(shown)));
   if (key.ctrl || key.meta || input === "") return { kind: "ignore" };
-  return typed(editor, input);
+  return typed(editor, input, mode);
 }
 
 /**
@@ -184,19 +205,22 @@ export function applyKey(
  * does not bracket it. Its line breaks are inserted, except that one trailing `\r` (or `\r\n`) is
  * Enter, so text typed with Enter in one write is still submitted.
  */
-function typed(editor: LineEditor, input: string): KeyAction {
+function typed(editor: LineEditor, input: string, mode: EditMode): KeyAction {
   const enterAtEnd = /\r\n?$/.exec(input);
   if (enterAtEnd === null) return edit(insert(editor, input));
-  return enter(insert(editor, input.slice(0, enterAtEnd.index)));
+  return enter(insert(editor, input.slice(0, enterAtEnd.index)), mode);
 }
 
 /**
  * Enter submits the whole text, unless a `\` is right before the cursor: for terminals without
- * Shift+Enter, that backslash becomes a line break instead.
+ * Shift+Enter, that backslash becomes a line break instead (not in a secret, where it is data).
+ * Only `mode.remember` records the text for ↑ recall.
  */
-export function enter(editor: LineEditor): KeyAction {
-  if (editor.chars[editor.cursor - 1] === "\\") return edit(insert(backspace(editor), "\n"));
+export function enter(editor: LineEditor, mode: EditMode = NORMAL_EDIT): KeyAction {
+  if (!mode.secret && editor.chars[editor.cursor - 1] === "\\") {
+    return edit(insert(backspace(editor), "\n"));
+  }
   const text = textOf(editor);
-  const history = remember(editor.history, text);
+  const history = mode.remember ? remember(editor.history, text) : stopBrowsing(editor.history);
   return { kind: "submit", text, editor: { ...emptyEditor, history } };
 }

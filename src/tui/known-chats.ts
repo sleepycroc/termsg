@@ -11,17 +11,20 @@ export interface KnownChats {
   view(service: ServiceId): ChatsView;
   /** Loads the list of a service nothing is known about yet; at most once per service. */
   request(service: ServiceId): void;
+  /** Drops what is known of a service that was disconnected or connected again. */
+  forget(service: ServiceId): void;
 }
 
 const ready = (chats: readonly Chat[]): Known => ({ state: "ready", chats });
 
 /**
  * The most recent chat list seen per service: the home timeline, a service list, and incoming
- * messages on those chats. `load` runs the background load of `request`; `changed` is called when
- * it settles. After a failure only the owner opening the service (`/<service>`) loads it again.
+ * messages on those chats, for the services connected now. `load` runs the background load of
+ * `request`; `changed` is called when it settles. After a failure only the owner opening the
+ * service (`/<service>`) loads it again.
  */
 export function createKnownChats(
-  services: readonly ServiceId[],
+  services: () => readonly ServiceId[],
   load: (service: ServiceId) => Promise<NavigatorInput>,
   changed: () => void,
 ): KnownChats {
@@ -35,7 +38,7 @@ export function createKnownChats(
       switch (input.kind) {
         case "homeLoaded": {
           const down = new Set(input.failures.map((failure) => failure.service));
-          for (const service of services.filter((candidate) => !down.has(candidate))) {
+          for (const service of services().filter((candidate) => !down.has(candidate))) {
             lists.set(service, ready(input.chats.filter((chat) => chat.service === service)));
           }
           return;
@@ -65,14 +68,20 @@ export function createKnownChats(
     view: (service) => lists.get(service) ?? { state: "unknown" },
     request(service) {
       if (lists.has(service)) return;
-      lists.set(service, { state: "loading" });
+      const loading: Known = { state: "loading" };
+      lists.set(service, loading);
       const settle = (input: NavigatorInput | undefined) => {
+        // Forgotten or replaced meanwhile: this load belongs to an adapter no longer asked.
+        if (lists.get(service) !== loading) return;
         if (input?.kind === "chatsLoaded") lists.set(service, ready(input.chats));
         else failed(service);
         changed();
       };
       // An error other than a typed failure still only shows as the failed row: no transcript.
       load(service).then(settle, () => settle(undefined));
+    },
+    forget(service) {
+      lists.delete(service);
     },
   };
 }

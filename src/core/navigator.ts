@@ -18,6 +18,7 @@ import type {
   ServiceFailure,
   Step,
 } from "./navigation.ts";
+import { problemNotice } from "./problems.ts";
 import { applyMarks, markShown } from "./read-marks.ts";
 import {
   back,
@@ -94,12 +95,7 @@ function onLine(state: NavigatorState, parsed: ParsedInput): Step {
     case "text":
       return onText(state, parsed.text);
     case "invalid":
-      return notice(
-        state,
-        parsed.problem.kind === "unknownCommand"
-          ? { code: "unknownCommand", command: parsed.problem.command }
-          : { code: parsed.problem.kind },
-      );
+      return notice(state, problemNotice(parsed.problem));
     case "command": {
       const { command } = parsed;
       switch (command.name) {
@@ -119,6 +115,11 @@ function onLine(state: NavigatorState, parsed: ParsedInput): Step {
           return back(state);
         case "home":
           return goHome(state);
+        case "connect":
+        case "disconnect":
+          return { ...step(state), account: command };
+        case "cancel":
+          return notice(state, { code: "nothingToCancel" });
         case "help":
           return step(state, [], [{ kind: "help", entries: helpEntries() }]);
         case "quit":

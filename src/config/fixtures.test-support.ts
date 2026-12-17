@@ -2,12 +2,12 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Adapter, Credentials, ServiceDefinition } from "../core/adapter.ts";
-import type { AdapterMap } from "../core/effects.ts";
 import { AdapterError } from "../core/errors.ts";
 import type { ServiceId } from "../core/types.ts";
 import type { CliDeps, StartOptions } from "../main.ts";
 import { createDemoAdapter } from "../services/demo/adapter.ts";
 import { DEMO_SEED } from "../services/demo/data.ts";
+import type { SessionServices } from "../tui/session.ts";
 import type { AskOptions, Prompter } from "./prompt.ts";
 import { InputClosedError } from "./prompt.ts";
 import { memoryStore, type MemoryStore } from "./store.ts";
@@ -73,7 +73,7 @@ export interface Harness {
   readonly configDir: string;
   readonly out: string[];
   readonly err: string[];
-  readonly started: AdapterMap[];
+  readonly started: SessionServices[];
   readonly startOptions: StartOptions[];
   cleanup(): Promise<void>;
 }
@@ -81,7 +81,7 @@ export interface Harness {
 export interface HarnessOptions {
   readonly services: readonly ServiceDefinition[];
   readonly answers?: readonly string[];
-  readonly startTui?: (adapters: AdapterMap) => Promise<number>;
+  readonly startTui?: (services: SessionServices) => Promise<number>;
 }
 
 export async function harness(options: HarnessOptions): Promise<Harness> {
@@ -89,7 +89,7 @@ export async function harness(options: HarnessOptions): Promise<Harness> {
   const store = memoryStore();
   const out: string[] = [];
   const err: string[] = [];
-  const started: AdapterMap[] = [];
+  const started: SessionServices[] = [];
   const startOptions: StartOptions[] = [];
   const prompter = scriptedPrompter(options.answers ?? []);
   const deps: CliDeps = {
@@ -102,8 +102,8 @@ export async function harness(options: HarnessOptions): Promise<Harness> {
     log: () => {},
     startTui:
       options.startTui ??
-      (async (adapters, startedWith) => {
-        started.push(adapters);
+      (async (services, startedWith) => {
+        started.push(services);
         startOptions.push(startedWith);
         return 0;
       }),

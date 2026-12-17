@@ -70,6 +70,7 @@ export function createMailService(createClient: ClientFactory): ServiceDefinitio
       } finally {
         await logoutImap(imap);
       }
+      ctx.signal?.throwIfAborted();
       const smtp = createSmtpSender(account);
       try {
         await smtp.verify();

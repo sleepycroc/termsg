@@ -5,6 +5,7 @@ import { createElement, Fragment, useEffect, useState } from "react";
 import { createDemoAdapters } from "../services/demo/adapter.ts";
 import { within } from "./pty.test-support.ts";
 import { runTerminal, startTui } from "./start.tsx";
+import { demoServices } from "./session.ts";
 import type { XtermMirror } from "./xterm-mirror.test-support.ts";
 
 const SIZE = { columns: 80, rows: 24 };
@@ -35,7 +36,7 @@ function expectRestored(term: Terminal) {
 describe("leaving the main screen", () => {
   test("/종료 erases the live region, restores the cursor and cooked mode, and exits 0", async () => {
     const term = fakeTerminal(SIZE);
-    const exited = startTui(createDemoAdapters(), term.streams);
+    const exited = startTui(demoServices(createDemoAdapters()), term.streams);
     await homeShown(term);
     term.press(`/종료${KEYS.enter}`);
     expect(await within(exited, "the app to exit")).toBe(0);
@@ -46,7 +47,7 @@ describe("leaving the main screen", () => {
 
   test("Ctrl+C leaves the transcript ending with the home timeline", async () => {
     const term = fakeTerminal(SIZE);
-    const exited = startTui(createDemoAdapters(), term.streams);
+    const exited = startTui(demoServices(createDemoAdapters()), term.streams);
     await homeShown(term);
     term.press(KEYS.ctrlC);
     expect(await within(exited, "the app to exit")).toBe(0);
@@ -86,7 +87,7 @@ describe("leaving the main screen", () => {
 
   test("an unhandled rejection erases the live region and rejects with it", async () => {
     const term = fakeTerminal(SIZE);
-    const exited = startTui(createDemoAdapters(), term.streams);
+    const exited = startTui(demoServices(createDemoAdapters()), term.streams);
     await homeShown(term);
     process.emit("unhandledRejection", new Error("late close"), Promise.resolve());
     expect(

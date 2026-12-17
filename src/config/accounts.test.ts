@@ -1,8 +1,16 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { readFile, stat } from "node:fs/promises";
+import { mkdir, readFile, stat } from "node:fs/promises";
+import type { VerifyContext } from "../core/adapter.ts";
 import { runCli } from "../main.ts";
-import { configPath, readConfig } from "./file.ts";
-import { fakeService, GOOD_TOKEN, harness, type Harness } from "./fixtures.test-support.ts";
+import { CLI_TEXTS, connect } from "./accounts.ts";
+import { configPath, readConfig, stateDirOf } from "./file.ts";
+import {
+  fakeService,
+  GOOD_TOKEN,
+  harness,
+  rejectionOf,
+  type Harness,
+} from "./fixtures.test-support.ts";
 
 const slack = fakeService("slack");
 let current: Harness | undefined;
@@ -41,7 +49,7 @@ describe("termsg connect", () => {
     expect(h.prompter.asked).toEqual([
       { question: "Workspace: ", options: { secret: false } },
       { question: "Token: ", options: { secret: true } },
-      { question: "Mode [a/b] (optional): ", options: { secret: false } },
+      { question: "Mode [a/b] (optional): ", options: { secret: false, choices: ["a", "b"] } },
     ]);
     expect((await readConfig(h.configDir)).services.get("slack")?.fields).toEqual({
       workspace: "team-a",
@@ -88,6 +96,72 @@ describe("termsg connect", () => {
     const h = await setup([]);
     expect(await runCli(["connect", "myspace"], h.deps)).toBe(1);
     expect(h.err).toEqual(["termsg: unknown service: myspace", "Services: slack (슬랙)"]);
+  });
+});
+
+const exists = (path: string) =>
+  stat(path).then(
+    () => true,
+    (error: unknown) => {
+      if (error instanceof Error && "code" in error && error.code === "ENOENT") return false;
+      throw error;
+    },
+  );
+
+describe("connect driven by another front end", () => {
+  test("uses the injected messages and accepts only the injected confirm words", async () => {
+    const risky = fakeService("kakao", { notice: () => "위험해요" });
+    const h = await setup(["team-a", GOOD_TOKEN, "", "예"], [risky]);
+    const texts = {
+      ...CLI_TEXTS,
+      name: () => "카톡",
+      confirmWords: ["예", "yes"],
+      connected: (name: string, account: string) => `${name} 연결됨 (${account})`,
+    };
+    expect(await connect(risky, { ...h.deps, texts })).toBe(0);
+    expect(h.out.at(-1)).toBe("카톡 연결됨 (team-a-bot)");
+    expect(h.prompter.asked.at(-1)?.question).toBe(CLI_TEXTS.confirmQuestion);
+    await h.cleanup();
+
+    const english = await setup(["team-a", GOOD_TOKEN, "", "예"], [risky]);
+    expect(await connect(risky, english.deps)).toBe(1);
+    expect(english.store.entries().size).toBe(0);
+  });
+
+  test("an abort while verifying saves nothing and removes the state dir it created", async () => {
+    const controller = new AbortController();
+    const verifying = Promise.withResolvers<VerifyContext>();
+    const base = fakeService("slack");
+    const hanging = {
+      ...base,
+      verify: (ctx: VerifyContext) => {
+        verifying.resolve(ctx);
+        return new Promise<{ account: string }>(() => {});
+      },
+    };
+    const h = await setup(["team-a", GOOD_TOKEN, ""], [hanging]);
+    const attempt = connect(hanging, { ...h.deps, signal: controller.signal });
+    const ctx = await verifying.promise;
+    expect(await exists(stateDirOf(h.configDir, "slack"))).toBe(true);
+    ctx.log("still verifying");
+    controller.abort();
+    expect(await rejectionOf(attempt)).toMatchObject({ name: "AbortError" });
+    // The verify sees the cancel, and its late lines go nowhere.
+    expect(ctx.signal?.aborted).toBe(true);
+    ctx.log("verified anyway");
+    expect(h.err).toEqual(["still verifying"]);
+    expect(h.store.entries().size).toBe(0);
+    expect((await readConfig(h.configDir)).services.size).toBe(0);
+    expect(await exists(stateDirOf(h.configDir, "slack"))).toBe(false);
+  });
+
+  test("a failed verify keeps a state dir that was there before the attempt", async () => {
+    const h = await setup(["team-a", "wrong-token", "", "team-a", "wrong-token", ""]);
+    expect(await runCli(["connect", "slack"], h.deps)).toBe(1);
+    expect(await exists(stateDirOf(h.configDir, "slack"))).toBe(false);
+    await mkdir(stateDirOf(h.configDir, "slack"), { recursive: true });
+    expect(await runCli(["connect", "slack"], h.deps)).toBe(1);
+    expect(await exists(stateDirOf(h.configDir, "slack"))).toBe(true);
   });
 });
 

@@ -10,6 +10,7 @@ import { DEFAULT_TUI_MODE, parseTuiMode } from "../config/tui-mode.ts";
 import type { ServiceId } from "../core/types.ts";
 import { createDemoAdapters } from "../services/demo/adapter.ts";
 import { startTui } from "./start.tsx";
+import { demoServices } from "./session.ts";
 
 const mode = Bun.argv[2];
 const tuiMode = parseTuiMode(Bun.argv[3]) ?? DEFAULT_TUI_MODE;
@@ -34,7 +35,7 @@ const report = (outcome: string) =>
   process.stdout.write(`${outcome} raw=${String(process.stdin.isRaw)}\n`);
 
 process.stdout.write("BEFORE\n");
-const done = startTui(adapters, {}, { demo: true, mode: tuiMode });
+const done = startTui(demoServices(adapters), {}, { mode: tuiMode });
 if (mode === "reject") void Promise.reject(new Error("late close"));
 await done.then(
   (code) => {

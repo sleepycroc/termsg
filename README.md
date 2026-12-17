@@ -78,14 +78,33 @@ Without `bun link`, use `bun run start` in place of `termsg` (for example `bun r
 ## Commands
 
 ```sh
-termsg connect <service>      # link a service; secrets go to the system keychain
+termsg                        # start the terminal UI; connect services there with /연결
+termsg connect <service>      # link a service from the shell; secrets go to the system keychain
 termsg status                 # show which services are connected
-termsg                        # start the terminal UI with the connected services
 termsg disconnect <service>   # unlink a service and delete its keychain items and state
 ```
 
 `<service>` is any service name from the table below, Korean or English (`termsg connect 슬랙` = `termsg connect slack`).
 `connect` asks for each field, shows a warning to confirm for risky modes, checks the login, and saves only when that works.
+
+## Connecting inside the TUI
+
+Like omo's `/login`, termsg connects services without leaving the terminal UI. It starts even with nothing
+connected and then says `연결된 서비스가 없어요. /연결 로 연결하세요`.
+
+- `/연결` lists every service as `● 연결됨 (<account>)`, `○ 연결 안 됨` or `! 오류: <kind>` (an adapter that
+  failed to start) and waits for a pick by number or name under the prompt `[연결 선택] >`.
+- `/연결 <service>` asks each field under a prompt such as `[슬랙 연결: Token] >`, with the field's help printed
+  above it and its choices listed under the editor. A secret field shows one `•` per character, its answer
+  shows as `••••••••` in the transcript, and nothing typed in the flow goes into ↑ history or to a chat. A
+  risky mode asks for `예` (or `yes`); anything else stops. While the login is checked the top border shows
+  `로그인 확인 중…`; then `<서비스> 연결됨 (<account>)` or `<서비스> 연결 실패: <kind>: <message>`. A connected
+  service joins the footer and works at once; a failed or cancelled attempt saves nothing.
+- `/연결해제 <service>` asks `<서비스> 연결을 해제할까요? 예/아니오`; `예` closes the service and removes its config
+  entry, keychain items and state, and a list or chat of that service goes back home.
+- `/취소` or Esc leaves pick mode or cancels the flow at any step, also while the login is checked. With a list
+  of choices open, the first Esc closes the list and the second cancels.
+- `--demo` shows the demo services as connected and refuses to connect or disconnect.
 
 The config lives in `$XDG_CONFIG_HOME/termsg/config.json` (default `~/.config/termsg/config.json`)
 and holds only non-secret fields; secrets are keychain items named `<service>:<key>` under `termsg`.
@@ -138,19 +157,22 @@ only shows `명령은 한 줄로 입력하세요`.
 In `/<service> <chat>` an exact chat name wins over a list number, so `/카톡 2024` opens the chat named `2024`,
 and KakaoTalk rooms sharing a name are told apart by the ` (2)`, ` (3)` … their rows show.
 
-| Command (Korean / English)          | Does                 |
-| ----------------------------------- | -------------------- |
-| `/문자` / `/sms`, `/imessage`       | iMessage / SMS chats |
-| `/슬랙` / `/slack`                  | Slack chats          |
-| `/메일` / `/mail`, `/email`         | email chats          |
-| `/디코` / `/discord`                | Discord chats        |
-| `/카톡` / `/kakao`, `/kakaotalk`    | KakaoTalk chats      |
-| `/인스타` / `/instagram`, `/ig`     | Instagram chats      |
-| `/검색 <query>` / `/search <query>` | search messages      |
-| `/뒤로` / `/back`                   | previous screen      |
-| `/홈` / `/home`                     | all chats (home)     |
-| `/도움` / `/help`                   | help                 |
-| `/종료` / `/quit`                   | quit                 |
+| Command (Korean / English)                       | Does                           |
+| ------------------------------------------------ | ------------------------------ |
+| `/문자` / `/sms`, `/imessage`                    | iMessage / SMS chats           |
+| `/슬랙` / `/slack`                               | Slack chats                    |
+| `/메일` / `/mail`, `/email`                      | email chats                    |
+| `/디코` / `/discord`                             | Discord chats                  |
+| `/카톡` / `/kakao`, `/kakaotalk`                 | KakaoTalk chats                |
+| `/인스타` / `/instagram`, `/ig`                  | Instagram chats                |
+| `/검색 <query>` / `/search <query>`              | search messages                |
+| `/뒤로` / `/back`                                | previous screen                |
+| `/홈` / `/home`                                  | all chats (home)               |
+| `/연결 [service]` / `/connect`, `/login`         | service status, or connect one |
+| `/연결해제 <service>` / `/disconnect`, `/logout` | disconnect a service           |
+| `/취소` / `/cancel`                              | leave a `/연결` flow           |
+| `/도움` / `/help`                                | help                           |
+| `/종료` / `/quit`                                | quit                           |
 
 ## Services
 
@@ -194,5 +216,7 @@ answers the kitty keyboard protocol query like a supporting terminal and writes 
 protocol was pushed and popped.
 `bun scripts/qa/keychain-connect.ts` runs connect, status and disconnect against the real keychain
 with a test-only service and the `termsg-qa` keychain service, then removes what it created.
+`bun scripts/qa/imessage-fixture.ts <dir>` writes a small iMessage `chat.db` into `<dir>` and prints its path, to
+type into `/연결 문자` instead of the real `~/Library/Messages/chat.db` (never leave that field empty in evidence).
 
 Git conventions: [docs/contributing/git](docs/contributing/git/)

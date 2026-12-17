@@ -21,6 +21,21 @@ describe("mail service verify", () => {
     expect(server.clients[0]?.logouts).toBe(1);
   });
 
+  test("a cancelled connect stops after IMAP: it logs out and never opens SMTP", async () => {
+    const server = new FakeImapServer();
+    const controller = new AbortController();
+    controller.abort();
+    // An SMTP attempt would fail fast against this closed local port instead of the provider.
+    const credentials = { ...context.credentials, smtpHost: "127.0.0.1", smtpPort: "1" };
+    const verify = createMailService(server.createClient).verify({
+      ...context,
+      credentials,
+      signal: controller.signal,
+    });
+    expect(await rejection(verify)).toMatchObject({ name: "AbortError" });
+    expect(server.clients[0]?.logouts).toBe(1);
+  });
+
   test("a failed IMAP logout becomes a typed error", async () => {
     const server = new FakeImapServer();
     server.logoutFailure = Object.assign(new Error("reset"), { code: "ECONNRESET" });

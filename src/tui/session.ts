@@ -1,14 +1,20 @@
+import type { LoadedServices } from "../config/load.ts";
 import { runEffect, type AdapterMap } from "../core/effects.ts";
 import { AdapterError } from "../core/errors.ts";
 import { promptLabel } from "../core/labels.ts";
 import type { Effect, NavigatorInput, Output, Step, View } from "../core/navigation.ts";
 import { reduce, start } from "../core/navigator.ts";
 import { applyMarks } from "../core/read-marks.ts";
-import type { AdapterEvent, ServiceId } from "../core/types.ts";
+import { goHome } from "../core/transitions.ts";
+import type { ServiceId } from "../core/types.ts";
+import { DEMO_ACCOUNT, NO_SERVICES } from "./account-texts.ts";
+import { createAccounts, type AccountsSetup, type FlowView } from "./accounts-flow.ts";
 import { createKnownChats } from "./known-chats.ts";
-import type { ChatsView } from "./suggest.ts";
+import { liveAdapters } from "./live-adapters.ts";
+import type { ChatsView, ServiceStatus } from "./suggest.ts";
 import {
   appendEntry,
+  forgetUnread,
   introEntry,
   stepBody,
   trackUnread,
@@ -23,8 +29,8 @@ import { LINE_BREAK } from "./wrap.ts";
 const sameText = (a: string, b: string): boolean =>
   a.replace(LINE_BREAK, "\n") === b.replace(LINE_BREAK, "\n");
 
-/** What the pending effects are doing; a send outranks a load. */
-export type Busy = "sending" | "loading" | "idle";
+/** What the session is waiting for; a running flow outranks a send, and a send a load. */
+export type Busy = "verifying" | "disconnecting" | "sending" | "loading" | "idle";
 
 export interface Snapshot {
   readonly entries: readonly TranscriptEntry[];
@@ -33,6 +39,12 @@ export interface Snapshot {
   readonly busy: Busy;
   readonly unread: number;
   readonly quit: boolean;
+  /** Every service `/연결` lists, with its status. */
+  readonly services: readonly ServiceStatus[];
+  /** The services with an adapter, in the order they joined; the footer lists them. */
+  readonly connected: readonly ServiceId[];
+  /** The running `/연결` or `/연결해제` flow, or `/연결` pick mode. */
+  readonly flow: FlowView | undefined;
 }
 
 export interface Session {
@@ -43,16 +55,33 @@ export interface Session {
   knownChats(service: ServiceId): ChatsView;
   /** Loads a service's list in the background, once, without transcript output. */
   requestChats(service: ServiceId): void;
+  /** Esc with no list open: leaves pick mode or cancels the flow; `false` when none runs. */
+  cancel(): boolean;
   /** Unsubscribes from and closes every adapter; later effect results are dropped. */
   close(): Promise<void>;
 }
 
+export type SessionServices = AccountsSetup;
+
+/** Demo adapters, every one connected to the demo account; connecting is refused. */
+export function demoServices(adapters: AdapterMap): SessionServices {
+  const accounts = new Map([...adapters.keys()].map((service) => [service, DEMO_ACCOUNT]));
+  const loaded: LoadedServices = { adapters, accounts, failures: new Map() };
+  return { loaded, config: undefined };
+}
+
+const belongsTo = (view: View, service: ServiceId): boolean =>
+  view.kind === "results"
+    ? view.scope === service
+    : view.kind !== "home" && view.service === service;
+
 /**
- * Drives the navigator against an adapter set: runs each effect, feeds its result back and
- * turns adapter events into navigator input. Every submitted line and every step's output is
- * appended to the transcript; one adapter failing only appends its error.
+ * Drives the navigator against the live adapters: runs each effect, feeds its result back and
+ * turns adapter events into navigator input, while `/연결` flows add and remove adapters. Every
+ * submitted line and every step's output is appended to the transcript; one adapter failing
+ * only appends its error.
  */
-export function createSession(adapters: AdapterMap): Session {
+export function createSession(services: SessionServices): Session {
   const listeners = new Set<() => void>();
   let state = start().state;
   let unread: Unread = new Map();
@@ -60,29 +89,66 @@ export function createSession(adapters: AdapterMap): Session {
   /** Sends not yet settled; the service may report one back as an incoming message first. */
   const sending = new Set<Extract<Effect, { kind: "send" }>>();
   let closed = false;
-  let snapshot: Snapshot = {
-    entries: [introEntry],
-    view: state.view,
-    prompt: promptLabel(state.view),
-    busy: "idle",
-    unread: 0,
-    quit: false,
-  };
+  let entries: readonly TranscriptEntry[] = [introEntry];
 
-  const busy = (): Busy => {
+  const adapters = liveAdapters(services.loaded.adapters, {
+    event: (service, event) => {
+      if (!closed) dispatch({ kind: "incoming", service, event });
+    },
+    failed: (service, error) => {
+      if (closed) return;
+      if (error instanceof AdapterError) {
+        dispatch({ kind: "incoming", service, event: { type: "error", error } });
+      } else {
+        publish(unexpected(error));
+      }
+    },
+  });
+
+  const accounts = createAccounts(services, {
+    print: (lines) => publish({ kind: "output", lines }),
+    user: (text) => publish(text.trim() === "" ? undefined : { kind: "user", text }),
+    changed: () => publish(undefined),
+    attach: (service, adapter) => adapters.attach(service, adapter),
+    detach: (service) => adapters.detach(service),
+    connected: (service) => {
+      known.forget(service);
+      if (state.view.kind === "home") apply(goHome(state));
+    },
+    disconnected: (service) => {
+      known.forget(service);
+      unread = forgetUnread(unread, service);
+      if (belongsTo(state.view, service)) apply(goHome(state));
+      else publish(undefined);
+    },
+  });
+
+  const busy = (flow: FlowView | undefined): Busy => {
+    if (flow?.working !== undefined) return flow.working;
     if (pending.sends > 0) return "sending";
     return pending.loads > 0 ? "loading" : "idle";
   };
 
-  const publish = (body: EntryBody | undefined, quit = snapshot.quit) => {
-    snapshot = {
-      entries: body === undefined ? snapshot.entries : appendEntry(snapshot.entries, body),
+  const makeSnapshot = (quit: boolean): Snapshot => {
+    const flow = accounts.view();
+    return {
+      entries,
       view: state.view,
-      prompt: promptLabel(state.view),
-      busy: busy(),
+      prompt: flow?.prompt ?? promptLabel(state.view),
+      busy: busy(flow),
       unread: unreadTotal(unread),
       quit,
+      services: accounts.statuses(),
+      connected: [...adapters.current.keys()],
+      flow,
     };
+  };
+
+  let snapshot = makeSnapshot(false);
+
+  const publish = (body: EntryBody | undefined, quit = snapshot.quit) => {
+    if (body !== undefined) entries = appendEntry(entries, body);
+    snapshot = makeSnapshot(quit);
     for (const listener of listeners) listener();
   };
 
@@ -98,7 +164,7 @@ export function createSession(adapters: AdapterMap): Session {
       if (effect.kind === "send") sending.delete(effect);
       if (!closed) finish();
     };
-    runEffect(effect, adapters).then(
+    runEffect(effect, adapters.current).then(
       (input) => settle(() => dispatch(input)),
       (error: unknown) => settle(() => publish(unexpected(error))),
     );
@@ -110,6 +176,7 @@ export function createSession(adapters: AdapterMap): Session {
     for (const effect of next.effects) track(effect, 1);
     publish(stepBody(shown), next.quit || snapshot.quit);
     for (const effect of next.effects) run(effect);
+    if (next.account !== undefined) accounts.open(next.account);
   };
 
   /** Claims the pending send an incoming message of the owner echoes, if any. */
@@ -129,8 +196,8 @@ export function createSession(adapters: AdapterMap): Session {
   };
 
   const known = createKnownChats(
-    [...adapters.keys()],
-    (service) => runEffect({ kind: "loadChats", service }, adapters),
+    () => [...adapters.current.keys()],
+    (service) => runEffect({ kind: "loadChats", service }, adapters.current),
     () => {
       if (!closed) publish(undefined);
     },
@@ -144,23 +211,11 @@ export function createSession(adapters: AdapterMap): Session {
     apply(next, echo ? next.output.filter((output) => output.kind !== "message") : undefined);
   };
 
+  if (services.config !== undefined && services.loaded.adapters.size === 0) {
+    publish({ kind: "output", lines: [{ tone: "dim", text: NO_SERVICES }] });
+  }
   apply(start());
-
-  const unsubscribers = [...adapters].flatMap(([service, adapter]) => {
-    const listen = (event: AdapterEvent) => {
-      if (!closed) dispatch({ kind: "incoming", service, event });
-    };
-    try {
-      return [adapter.subscribe(listen)];
-    } catch (error) {
-      if (error instanceof AdapterError) {
-        dispatch({ kind: "incoming", service, event: { type: "error", error } });
-      } else {
-        publish(unexpected(error));
-      }
-      return [];
-    }
-  });
+  adapters.listen();
 
   return {
     snapshot: () => snapshot,
@@ -172,12 +227,8 @@ export function createSession(adapters: AdapterMap): Session {
     },
     /** One submit is one input, possibly with line breaks: one user block, one navigator step. */
     submit(line) {
-      if (closed) return;
-      if (line.trim() !== "")
-        snapshot = {
-          ...snapshot,
-          entries: appendEntry(snapshot.entries, { kind: "user", text: line }),
-        };
+      if (closed || accounts.submit(line)) return;
+      if (line.trim() !== "") entries = appendEntry(entries, { kind: "user", text: line });
       dispatch({ kind: "line", line });
     },
     knownChats(service) {
@@ -187,11 +238,11 @@ export function createSession(adapters: AdapterMap): Session {
         : view;
     },
     requestChats: (service) => known.request(service),
+    cancel: () => !closed && accounts.cancel(),
     async close() {
       if (closed) return;
       closed = true;
-      for (const unsubscribe of unsubscribers) unsubscribe();
-      await Promise.all([...adapters.values()].map((adapter) => adapter.close()));
+      await adapters.close();
     },
   };
 }

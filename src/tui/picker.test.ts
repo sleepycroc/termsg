@@ -45,7 +45,7 @@ const selectedLabel = (editor: LineEditor, picker: Picker) => {
 
 describe("when the list is open", () => {
   test("a single line starting with / opens it, // and plain text do not", () => {
-    expect(open(typed("/"))?.view.items).toHaveLength(11);
+    expect(open(typed("/"))?.view.items).toHaveLength(14);
     expect(open(typed("//카톡"))).toBeUndefined();
     expect(open(typed("카톡"))).toBeUndefined();
   });

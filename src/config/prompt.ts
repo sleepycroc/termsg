@@ -1,5 +1,7 @@
 export interface AskOptions {
   readonly secret: boolean;
+  /** The only valid answers, for a prompter that can offer them; a terminal prompter ignores them. */
+  readonly choices?: readonly string[];
 }
 
 export interface Prompter {
