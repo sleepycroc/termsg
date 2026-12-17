@@ -167,15 +167,14 @@ describe("editor", () => {
     const tui = launch({ columns: 24, rows: 24 });
     await tui.waitFor(() => tui.live().footer.length === 2, "the editor");
     const digits = "0123456789".repeat(3);
+    const rows = () => tui.live().input.map((row) => row.trimEnd());
     tui.press(digits);
-    await tui.waitFor(() => tui.inputLine() === `> ${digits}`, "the wrapped line");
-    expect(tui.live().input.map((row) => row.trimEnd())).toEqual([
-      `> ${digits.slice(0, 21)}`,
-      digits.slice(21),
-    ]);
+    // The second row starts under the text, two columns in, and ends at column 11.
+    await tui.waitFor(() => rows().length === 2, "the wrapped line");
+    expect(rows()).toEqual([`> ${digits.slice(0, 21)}`, `  ${digits.slice(21)}`]);
     tui.press(`${KEYS.up}Z`);
     await tui.waitFor(
-      () => tui.inputLine() === `> ${digits.slice(0, 7)}Z${digits.slice(7)}`,
+      () => rows()[0] === `> ${digits.slice(0, 9)}Z${digits.slice(9, 20)}`,
       "Z typed in the first row, under the column the cursor left",
     );
   });

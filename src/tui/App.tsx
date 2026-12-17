@@ -3,17 +3,11 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import pkg from "../../package.json" with { type: "json" };
 import { assertNever, type ServiceId } from "../core/types.ts";
 import { Entry } from "./Entry.tsx";
-import {
-  fullscreenInputRows,
-  TooSmall,
-  useViewport,
-  viewportHeight,
-  ViewportRows,
-} from "./Fullscreen.tsx";
-import { footerLines, inputLayout, lineWidth, MAX_INPUT_ROWS } from "./layout.ts";
+import { TooSmall, tooSmall, useViewport, viewportHeight, ViewportRows } from "./Fullscreen.tsx";
+import { footerLines, inputLayout, lineWidth } from "./layout.ts";
 import { applyKey, emptyEditor, insert, type LineEditor } from "./line-editor.ts";
 import { locationText, tag } from "./lines.ts";
-import { Live, ROWS_ABOVE_INPUT } from "./Live.tsx";
+import { Live, maxInputRows, ROWS_ABOVE_INPUT } from "./Live.tsx";
 import { useRun } from "./run-context.ts";
 import type { Busy, Session } from "./session.ts";
 
@@ -58,7 +52,6 @@ export function App({ session, info }: { readonly session: Session; readonly inf
   const size = useWindowSize();
   const { columns } = size;
   const fullscreen = mode === "fullscreen";
-  const maxInputRows = fullscreen ? fullscreenInputRows(size) : MAX_INPUT_ROWS;
   const { setCursorPosition } = useCursor();
   const latest = useRef(emptyEditor);
   const [editor, setEditor] = useState(emptyEditor);
@@ -75,7 +68,7 @@ export function App({ session, info }: { readonly session: Session; readonly inf
   };
 
   const width = lineWidth(columns);
-  const input = inputLayout(snapshot.prompt, editor, width, maxInputRows ?? 1);
+  const input = inputLayout(snapshot.prompt, editor, width, maxInputRows(size));
   const height = fullscreen ? viewportHeight(size, input.rows.length) : 0;
   const viewport = useViewport(snapshot.entries, width, height, fullscreen);
 
@@ -104,7 +97,7 @@ export function App({ session, info }: { readonly session: Session; readonly inf
   // A bracketed paste goes into the editor, line breaks included; only Enter sends it.
   usePaste((text) => update(insert(latest.current, text)));
 
-  if (maxInputRows === undefined) {
+  if (fullscreen && tooSmall(size)) {
     setCursorPosition(undefined);
     return <TooSmall columns={columns} />;
   }

@@ -34,8 +34,8 @@ describe("kitty keyboard protocol in a real terminal that answers the query", ()
       await child.screen.waitFor((text) => text.includes("> 안녕"), "안녕 in the editor");
       child.type(`${KEYS.shiftEnter}x`);
       await child.screen.waitFor(
-        (text) => text.split("\n").some((line) => line.trimEnd() === "x"),
-        "x on the second editor row",
+        (text) => text.split("\n").some((line) => line.trimEnd() === "  x"),
+        "x on the second editor row, under 안녕",
       );
       child.type(KEYS.enter);
       await child.screen.waitFor(

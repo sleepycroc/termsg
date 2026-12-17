@@ -1,5 +1,5 @@
 import { Box, Text } from "ink";
-import { bottomBorder, topBorder, type InputLayout } from "./layout.ts";
+import { bottomBorder, topBorder, type InputLayout, type TerminalSize } from "./layout.ts";
 import { COLORS } from "./theme.ts";
 
 export interface LiveProps {
@@ -15,6 +15,15 @@ export interface LiveProps {
 export const ROWS_ABOVE_INPUT = 2;
 /** Rows below the last editor row: the bottom border and the two footer lines. */
 export const ROWS_BELOW_INPUT = 3;
+/** Rows of the live region besides the editor rows. */
+export const LIVE_ROWS = ROWS_ABOVE_INPUT + ROWS_BELOW_INPUT;
+
+/**
+ * The editor grows with its text up to this many rows, so the live region is at most one row
+ * shorter than the terminal: in regular mode, Ink clears the whole screen once its output
+ * reaches the terminal height, and in fullscreen mode one transcript row stays in view.
+ */
+export const maxInputRows = (size: TerminalSize): number => Math.max(1, size.rows - LIVE_ROWS - 1);
 
 /** Ink drops an empty `<Text>` from the layout, so a blank row holds a space. */
 const shown = (text: string): string => (text === "" ? " " : text);

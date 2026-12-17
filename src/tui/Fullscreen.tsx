@@ -1,8 +1,8 @@
 import { Box, Text, type Key } from "ink";
 import { useMemo, useState } from "react";
 import { RowText } from "./Entry.tsx";
-import { MAX_INPUT_ROWS, type TerminalSize } from "./layout.ts";
-import { ROWS_ABOVE_INPUT, ROWS_BELOW_INPUT } from "./Live.tsx";
+import type { TerminalSize } from "./layout.ts";
+import { LIVE_ROWS } from "./Live.tsx";
 import { transcriptRows, type Row } from "./rows.ts";
 import type { TranscriptEntry } from "./transcript.ts";
 import { following, pageDelta, scrollBy, unseenEntries, visibleTop } from "./viewport.ts";
@@ -10,13 +10,10 @@ import { fit } from "./wrap.ts";
 
 export const TOO_SMALL = "창이 너무 작아요";
 const MIN_COLUMNS = 20;
-const LIVE_ROWS = ROWS_ABOVE_INPUT + ROWS_BELOW_INPUT;
 
-/** How many editor rows fit above the footer with one viewport row left; none when too small. */
-export function fullscreenInputRows(size: TerminalSize): number | undefined {
-  const rows = Math.min(MAX_INPUT_ROWS, size.rows - LIVE_ROWS - 1);
-  return size.columns < MIN_COLUMNS || rows < 1 ? undefined : rows;
-}
+/** Too small for one viewport row above one editor row and the rest of the live region. */
+export const tooSmall = (size: TerminalSize): boolean =>
+  size.columns < MIN_COLUMNS || size.rows < LIVE_ROWS + 2;
 
 export const viewportHeight = (size: TerminalSize, inputRows: number): number =>
   size.rows - LIVE_ROWS - inputRows;

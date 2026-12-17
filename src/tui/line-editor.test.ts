@@ -41,10 +41,10 @@ describe("cursor position", () => {
 describe("line breaks", () => {
   const twoLines = insert(emptyEditor, "abc\r\nde");
 
-  test("a line break starts a new row: the cursor after it is at column 0 of the next row", () => {
+  test("a line break starts a new row under the text: the cursor after it is at the indent", () => {
     expect(twoLines.chars).toEqual(["a", "b", "c", "\n", "d", "e"]);
-    expect(cursorPosition(">", moveTo(twoLines, 4), 80)).toEqual({ x: 0, y: 1 });
-    expect(cursorPosition(">", twoLines, 80)).toEqual({ x: 2, y: 1 });
+    expect(cursorPosition(">", moveTo(twoLines, 4), 80)).toEqual({ x: 2, y: 1 });
+    expect(cursorPosition(">", twoLines, 80)).toEqual({ x: 4, y: 1 });
   });
 
   test("backspace at the start of the second line joins it with the first", () => {
@@ -66,6 +66,41 @@ describe("line breaks", () => {
   test("a raw chunk ending in \\\\ and Enter breaks the line instead of submitting", () => {
     const action = applyKey(emptyEditor, "a\\\r", NO_KEY, GEOMETRY);
     expect(action.kind === "edit" && action.editor.chars).toEqual(["a", "\n"]);
+  });
+});
+
+describe("hanging indent", () => {
+  const prompt = "[카톡 → 엄마] >";
+  /** `${prompt} ` is 16 columns, so rows after the first hold 79 - 16 = 63 columns of text. */
+  const indent = 16;
+  const typed = (text: string) => insert(emptyEditor, text);
+
+  test("after a trailing line break the edit point is on the next row at the indent", () => {
+    expect(cursorPosition(prompt, typed("안녕\n"), 79)).toEqual({ x: indent, y: 1 });
+  });
+
+  test("after a continuation row filled exactly, the edit point is on the next row at the indent", () => {
+    expect(cursorPosition(prompt, typed(`안녕\n${"a".repeat(62)}`), 79)).toEqual({ x: 78, y: 1 });
+    expect(cursorPosition(prompt, typed(`안녕\n${"a".repeat(63)}`), 79)).toEqual({
+      x: indent,
+      y: 2,
+    });
+  });
+
+  test("a full first row moves the edit point to the indent on row 1", () => {
+    expect(cursorPosition(prompt, typed("a".repeat(63)), 79)).toEqual({ x: indent, y: 1 });
+  });
+
+  test("a syllable that would straddle the right edge of a continuation row starts the next one", () => {
+    // 31 syllables fill 62 of the 63 columns; the 32nd starts row 2 under the text.
+    expect(cursorPosition(prompt, typed(`\n${"가".repeat(32)}`), 79)).toEqual({
+      x: indent + 2,
+      y: 2,
+    });
+  });
+
+  test("with fewer than ten columns left for the text, rows start at column 0 as before", () => {
+    expect(cursorPosition("[카톡 검색: 회식] >", typed("ab\ncd"), 23)).toEqual({ x: 2, y: 1 });
   });
 });
 
