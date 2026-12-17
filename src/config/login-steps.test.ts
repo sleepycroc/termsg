@@ -3,8 +3,16 @@ import { decodeRows } from "../auth/qr.test-support.ts";
 import type { LoginContext, LoginMethod, ServiceDefinition } from "../core/adapter.ts";
 import { runCli } from "../main.ts";
 import { CLI_TEXTS } from "./accounts-env.ts";
+import { connect } from "./accounts.ts";
 import { readConfig } from "./file.ts";
-import { GOOD_TOKEN, harness, writeRawConfig, type Harness } from "./fixtures.test-support.ts";
+import {
+  GOOD_TOKEN,
+  harness,
+  rejectionOf,
+  writeRawConfig,
+  type Harness,
+} from "./fixtures.test-support.ts";
+import type { Prompter } from "./prompt.ts";
 import { twoMethods } from "./methods.test-support.ts";
 import { cliSteps } from "./steps.ts";
 import { DEFAULT_USER_AGENT } from "./user-agent.ts";
@@ -75,6 +83,56 @@ describe("ask and choose during a login", () => {
       ["T1", "T2", "T3"],
     ]);
     expect(h.err).toEqual(["Choose one of: Alpha, Beta, Gamma, all"]);
+  });
+
+  test("a single choice takes no list: 1,2 says the choices and asks again, then one id", async () => {
+    const picked: (readonly string[])[] = [];
+    const definition = emailRun(async (ctx) => {
+      picked.push(await ctx.choose({ label: "Workspace", options: OPTIONS }));
+      return { token: GOOD_TOKEN };
+    });
+    const h = await setup(["team-a", "", "1,2", "2"], [definition]);
+    expect(await runCli(["connect", "slack"], h.deps)).toBe(0);
+    expect(h.err).toEqual(["Choose one of: Alpha, Beta, Gamma"]);
+    expect(h.prompter.asked.slice(2).map((ask) => ask.question)).toEqual([
+      "Workspace: ",
+      "Workspace: ",
+    ]);
+    expect(picked).toEqual([["T2"]]);
+  });
+
+  test("aborting the signal while ask or choose waits rejects it with exactly that reason", async () => {
+    for (const step of ["ask", "choose"] as const) {
+      const reason = new Error(`owner left during ${step}`);
+      const controller = new AbortController();
+      const answers = ["team-a", ""];
+      // The third question is the login's own: it never gets an answer, the owner leaves instead.
+      const prompter: Prompter = {
+        ask: async () => {
+          const answer = answers.shift();
+          if (answer !== undefined) return answer;
+          queueMicrotask(() => controller.abort(reason));
+          return new Promise<string>(() => {});
+        },
+      };
+      const caught: unknown[] = [];
+      const definition = emailRun(async (ctx) => {
+        try {
+          await (step === "ask"
+            ? ctx.ask({ label: "Email code", secret: true })
+            : ctx.choose({ label: "Workspace", options: OPTIONS }));
+        } catch (error) {
+          caught.push(error);
+        }
+        return { token: GOOD_TOKEN };
+      });
+      const h = await setup([], [definition]);
+      const env = { ...h.deps, prompter, signal: controller.signal };
+      expect(await rejectionOf(connect(definition, env))).toBe(reason);
+      expect(caught).toEqual([reason]);
+      expect(h.store.entries().size).toBe(0);
+      await h.cleanup();
+    }
   });
 
   test("running out of answers during ask cancels the connect and saves nothing", async () => {

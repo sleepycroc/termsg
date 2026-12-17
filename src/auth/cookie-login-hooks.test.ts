@@ -63,6 +63,7 @@ describe("cookieLogin hooks", () => {
     expect(states.map((state) => state.url)).toEqual([LOGIN_URL, LOGIN_URL]);
     expect(states[1]?.cookies).toEqual([PRELOAD, SESSION_COOKIE]);
     expect(fake.opened).toEqual([LOGIN_URL]);
+    expect(fake.attached).toEqual([{ targetId: "page-1", flatten: true }]);
     expect(fake.methods).toEqual([
       "Target.setDiscoverTargets",
       "Browser.getVersion",

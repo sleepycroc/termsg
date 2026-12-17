@@ -53,7 +53,8 @@ const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
  * A stand-in for a Chromium browser: `launch` writes `DevToolsActivePort` into the profile the
  * command names, and a CDP websocket on 127.0.0.1 answers the browser-target methods the login
  * uses. It starts on one page of its own; `Target.createTarget` opens `page-1`, which
- * `Target.attachToTarget` attaches as `session-1`, and its `Page.navigate` opens the login URL.
+ * `Target.attachToTarget` attaches as `session-1` (only as a flat session, like the session routing
+ * expects), and its `Page.navigate` opens the login URL.
  */
 export function fakeBrowser(script: FakeBrowserScript = {}) {
   const methods: string[] = [];
@@ -61,6 +62,7 @@ export function fakeBrowser(script: FakeBrowserScript = {}) {
   const opened: string[] = [];
   const scripts: string[] = [];
   const preloaded: unknown[] = [];
+  const attached: unknown[] = [];
   let onboarding = script.onboarding === true;
   let openedDuringOnboarding = false;
   let ownPage = onboarding ? "onboarding-1" : "blank-1";
@@ -103,7 +105,10 @@ export function fakeBrowser(script: FakeBrowserScript = {}) {
           preloaded.push(...(Array.isArray(params["cookies"]) ? params["cookies"] : []));
           reply({});
         } else if (method === "Target.attachToTarget") {
-          reply({ sessionId: SESSION });
+          attached.push(params);
+          if (params["flatten"] === true) reply({ sessionId: SESSION });
+          else
+            ws.send(JSON.stringify({ id, error: { code: -32602, message: "flatten required" } }));
         } else if (method === "Target.setDiscoverTargets") {
           ws.send(created("worker-1", "service_worker", "chrome-extension://aside/bg.js"));
           ws.send(
@@ -157,6 +162,7 @@ export function fakeBrowser(script: FakeBrowserScript = {}) {
     opened,
     scripts,
     preloaded,
+    attached,
     kills,
     /** Sends an event of the login page's session (or of another `sessionId`), as a page would. */
     pageEvent: (method: string, params: Readonly<Record<string, unknown>>, sessionId = SESSION) =>

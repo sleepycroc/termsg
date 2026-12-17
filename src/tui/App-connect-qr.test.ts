@@ -16,14 +16,18 @@ afterEach(async () => {
 });
 
 /** The step rows as drawn, from the caption to the top border; QR rows keep their light spaces. */
-function stepRegion(tui: Tui): readonly string[] {
+function stepRegion(tui: Tui, shown = QR_CAPTION): readonly string[] {
   const lines = tui.screen.lines();
-  const caption = lines.findLastIndex((line) => line.trimEnd() === QR_CAPTION);
+  const caption = lines.findLastIndex((line) => line.trimEnd() === shown);
   const border = lines.findIndex((line, index) => index > caption && line.startsWith("─"));
   return lines.slice(caption, border);
 }
 
-const QR_WIDTH = Bun.stringWidth(qrRows(QR_DATA)[0] ?? "");
+const widthOf = (data: string) => Bun.stringWidth(qrRows(data)[0] ?? "");
+const QR_WIDTH = widthOf(QR_DATA);
+const STEP_TEXT = "휴대폰에서 로그인을 승인하세요";
+const NEXT_QR = "https://example.com/ra/termsg-fake-next-9876543210";
+const NEXT_CAPTION = "새 QR을 찍으세요";
 
 async function toQr(columns = 100) {
   const clock = manualClock(1_000_000);
@@ -47,6 +51,22 @@ describe("a login that shows a QR", () => {
     clock.advance(1_000);
     await tui.waitFor((t) => t.includes("남은 시간 2:04"), "the countdown one second later");
     expect(clock.ticking()).toBe(1);
+  });
+
+  test("each show replaces the step: a QR, then text, then a new QR leaves only the newest", async () => {
+    const { tui, ctx } = await toQr();
+    ctx.show({ kind: "text", text: STEP_TEXT });
+    await tui.waitFor((t) => t.includes(STEP_TEXT), "the text step");
+    expect(tui.screen.text()).not.toContain(QR_CAPTION);
+    expect(tui.screen.text()).not.toMatch(/[▀▄█]/);
+    expect(tui.screen.text()).not.toContain("남은 시간");
+
+    ctx.show({ kind: "qr", data: NEXT_QR, caption: NEXT_CAPTION });
+    await tui.waitFor((t) => t.includes(NEXT_CAPTION), "the second QR");
+    expect(tui.screen.text()).not.toContain(STEP_TEXT);
+    expect(tui.screen.text()).not.toContain(QR_CAPTION);
+    const rows = stepRegion(tui, NEXT_CAPTION).slice(1);
+    expect(decodeRows(rows.map((line) => line.slice(0, widthOf(NEXT_QR))))).toBe(NEXT_QR);
   });
 
   test("once the login ends, the QR goes and one line stays in the transcript", async () => {
