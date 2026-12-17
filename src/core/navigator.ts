@@ -20,7 +20,18 @@ import type {
   Step,
 } from "./navigation.ts";
 import { applyMarks, markShown } from "./read-marks.ts";
-import { back, enter, goHome, notice, openChat, openList, scopeOf, step } from "./transitions.ts";
+import {
+  back,
+  enter,
+  goHome,
+  notice,
+  openChat,
+  openList,
+  openNamed,
+  pickLoaded,
+  scopeOf,
+  step,
+} from "./transitions.ts";
 import { assertNever, type Chat, type Message, type ServiceId } from "./types.ts";
 
 export { start } from "./transitions.ts";
@@ -104,7 +115,9 @@ function onLine(state: NavigatorState, parsed: ParsedInput): Step {
       const { command } = parsed;
       switch (command.name) {
         case "service":
-          return openList(state, command.service);
+          return command.chat === undefined
+            ? openList(state, command.service)
+            : openNamed(state, command.service, command.chat);
         case "search": {
           const scope = scopeOf(state.view);
           return enter(
@@ -217,11 +230,10 @@ export function reduce(state: NavigatorState, input: NavigatorInput): Step {
       if (view.kind !== "list" || view.service !== input.service) return step(state);
       const marked = applyMarks(state.read, input.chats);
       const chats = sortTimeline(marked.chats);
-      return step(
-        { ...state, chats, read: marked.marks, candidates: [] },
-        [],
-        [{ kind: "chatList", entries: numbered(chats), showService: false }],
-      );
+      const listed = { ...state, chats, read: marked.marks, candidates: [], pick: undefined };
+      return state.pick === undefined
+        ? step(listed, [], [{ kind: "chatList", entries: numbered(chats), showService: false }])
+        : pickLoaded(listed, state.pick);
     }
     case "messagesLoaded":
       return show(state, input.messages);

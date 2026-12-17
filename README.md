@@ -123,17 +123,20 @@ Like omo, Enter sends and Shift+Enter starts a new line; the lines go out as one
 
 Typing `/` lists the matching commands under the editor, like omo. The list filters on the word after `/`,
 Korean or English (`/ㅋ`, `/카` and `/ka` all find `/카톡`), and after a command word and a space it shows that
-command's usage instead.
+command's usage instead. After a service word and a space it lists that service's chats, newest first, whose
+names contain what follows (`/카톡 엄` finds `엄마`, `/kakao 대학` finds `대학동기방`). A service whose chats termsg has not seen yet
+is loaded once in the background and shows `불러오는 중…` until then, or `불러오지 못했어요`; after a failure only
+opening it with `/<service>` loads it again.
 
-| Key while the list is open | Does                                                                         |
-| -------------------------- | ---------------------------------------------------------------------------- |
-| ↑ / ↓                      | move the selection (it wraps at both ends)                                   |
-| Enter                      | run the selected command; a command that needs a word (`/검색`) is filled in |
-| Tab                        | fill in the selected command and a space                                     |
-| Esc                        | close the list until the text changes                                        |
+| Key while the list is open | Does                                                                                                   |
+| -------------------------- | ------------------------------------------------------------------------------------------------------ |
+| ↑ / ↓                      | move the selection (it wraps at both ends)                                                             |
+| Enter                      | run the selected command or open the selected chat; a command that needs a word (`/검색`) is filled in |
+| Tab                        | fill in the selected command and a space, or the selected chat's name                                  |
+| Esc                        | close the list until the text changes                                                                  |
 
 With the list closed, ↑ / ↓ recall your earlier lines. PageUp / PageDown always scroll the fullscreen
-transcript. Enter while the list shows `일치하는 명령 없음` sends the text as typed.
+transcript. Enter while the list shows `일치하는 명령 없음` or `일치하는 대화 없음` sends the text as typed.
 
 termsg turns on the kitty keyboard protocol in terminals that support it (kitty, Ghostty, WezTerm, iTerm2,
 foot, ...), which is what lets them report Shift+Enter, and turns it off again on every way out. A paste goes
@@ -141,14 +144,18 @@ into the editor with its line breaks and is sent only when you press Enter.
 
 ## Input rules
 
-| You type     | Meaning                                                           |
-| ------------ | ----------------------------------------------------------------- |
-| plain text   | in a chat: send it; in a list: pick the chat by number or name    |
-| `/<command>` | run a command (case-insensitive; Korean and English are the same) |
-| `//text`     | send the text `/text`                                             |
+| You type            | Meaning                                                                       |
+| ------------------- | ----------------------------------------------------------------------------- |
+| plain text          | in a chat: send it; in a list: pick the chat by number or name                |
+| `/<command>`        | run a command (case-insensitive; Korean and English are the same)             |
+| `/<service> <chat>` | open that chat (`/카톡 엄마`); several matches list them, none shows the list |
+| `//text`            | send the text `/text`                                                         |
 
 Text and `//text` may span several lines. A command must fit on one line; a command with a line break
 only shows `명령은 한 줄로 입력하세요`.
+
+In `/<service> <chat>` an exact chat name wins over a list number, so `/카톡 2024` opens the chat named `2024`,
+and KakaoTalk rooms sharing a name are told apart by the ` (2)`, ` (3)` … their rows show.
 
 | Command (Korean / English)                       | Does                           |
 | ------------------------------------------------ | ------------------------------ |

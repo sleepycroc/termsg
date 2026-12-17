@@ -4,12 +4,14 @@ import { AdapterError } from "../core/errors.ts";
 import { promptLabel } from "../core/labels.ts";
 import type { Effect, NavigatorInput, Output, Step, View } from "../core/navigation.ts";
 import { reduce, start } from "../core/navigator.ts";
+import { applyMarks } from "../core/read-marks.ts";
 import { goHome } from "../core/transitions.ts";
 import type { ServiceId } from "../core/types.ts";
 import { DEMO_ACCOUNT, NO_SERVICES } from "./account-texts.ts";
 import { createAccounts, type AccountsSetup, type FlowView } from "./accounts-flow.ts";
+import { createKnownChats } from "./known-chats.ts";
 import { liveAdapters } from "./live-adapters.ts";
-import type { ServiceStatus } from "./suggest.ts";
+import type { ChatsView, ServiceStatus } from "./suggest.ts";
 import {
   appendEntry,
   introEntry,
@@ -48,6 +50,10 @@ export interface Session {
   snapshot(): Snapshot;
   subscribe(listener: () => void): () => void;
   submit(line: string): void;
+  /** The latest chat list seen of a service, with the unread counts read here subtracted. */
+  knownChats(service: ServiceId): ChatsView;
+  /** Loads a service's list in the background, once, without transcript output. */
+  requestChats(service: ServiceId): void;
   /** Esc with no list open: leaves pick mode or cancels the flow; `false` when none runs. */
   cancel(): boolean;
   /** Unsubscribes from and closes every adapter; later effect results are dropped. */
@@ -104,10 +110,12 @@ export function createSession(services: SessionServices): Session {
     changed: () => publish(undefined),
     attach: (service, adapter) => adapters.attach(service, adapter),
     detach: (service) => adapters.detach(service),
-    connected: () => {
+    connected: (service) => {
+      known.forget(service);
       if (state.view.kind === "home") apply(goHome(state));
     },
     disconnected: (service) => {
+      known.forget(service);
       if (belongsTo(state.view, service)) apply(goHome(state));
       else publish(undefined);
     },
@@ -185,7 +193,16 @@ export function createSession(services: SessionServices): Session {
     return true;
   };
 
+  const known = createKnownChats(
+    () => [...adapters.current.keys()],
+    (service) => runEffect({ kind: "loadChats", service }, adapters.current),
+    () => {
+      if (!closed) publish(undefined);
+    },
+  );
+
   const dispatch = (input: NavigatorInput) => {
+    known.observe(input);
     const next = reduce(state, input);
     // The user block of the submitted line already shows what was sent, so its echo is dropped.
     const echo = input.kind === "sent" || echoOf(input);
@@ -212,6 +229,13 @@ export function createSession(services: SessionServices): Session {
       if (line.trim() !== "") entries = appendEntry(entries, { kind: "user", text: line });
       dispatch({ kind: "line", line });
     },
+    knownChats(service) {
+      const view = known.view(service);
+      return view.state === "ready"
+        ? { state: "ready", chats: applyMarks(state.read, view.chats).chats }
+        : view;
+    },
+    requestChats: (service) => known.request(service),
     cancel: () => !closed && accounts.cancel(),
     async close() {
       if (closed) return;

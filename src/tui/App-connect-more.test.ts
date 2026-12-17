@@ -135,6 +135,11 @@ describe("/연결해제", () => {
     await waitPrompt(tui, "[슬랙] >");
     expect(footer(tui)).toContain("슬랙");
 
+    tui.press("/슬랙 ");
+    await tui.waitFor(() => tui.live().list[0]?.includes("#general") === true, "known chats");
+    tui.press(KEYS.backspace.repeat(4));
+    await waitPrompt(tui, "[슬랙] >");
+
     tui.submit("/연결해제 슬랙");
     await waitPrompt(tui, "[슬랙 연결 해제: 예/아니오] >");
     tui.submit("예");
@@ -143,6 +148,9 @@ describe("/연결해제", () => {
     expect(footer(tui)).not.toContain("슬랙");
     expect(store.entries().size).toBe(0);
     expect((await readConfig(configDir)).services.size).toBe(0);
+    // The chats known of the service went with it.
+    tui.press("/슬랙 ");
+    await tui.waitFor(() => tui.live().list[0]?.trim() === "불러오지 못했어요", "no stale chats");
   });
 
   test("reconnecting closes the adapter it replaces", async () => {

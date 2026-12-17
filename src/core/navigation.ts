@@ -26,6 +26,8 @@ export interface NavigatorState {
   readonly hits: readonly SearchHit[];
   /** Candidates of an ambiguous name; the next number picks one. Empty when none are pending. */
   readonly candidates: readonly Chat[];
+  /** The chat name of `/<service> <name>`, picked once the service's list loads. */
+  readonly pick: string | undefined;
   /** Messages already printed in the open chat, so a send echo is not printed twice. */
   readonly seen: readonly MessageId[];
   /** Unread messages the owner already read here; kept across screens. */

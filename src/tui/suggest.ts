@@ -7,9 +7,11 @@
  * more provider and nothing else.
  */
 import { commandCatalogue, commandWords, type CatalogueEntry } from "../core/input.ts";
-import { serviceCommands, serviceNames } from "../core/services.ts";
+import { sortTimeline } from "../core/matching.ts";
+import { SERVICES, serviceCommands, serviceNames } from "../core/services.ts";
 import type { Chat, ServiceId } from "../core/types.ts";
 import { statusText } from "./account-texts.ts";
+import { MAX_ITEM_ROWS } from "./picker.ts";
 
 export interface SuggestionItem {
   /** The primary column, for example `/카톡`. */
@@ -60,8 +62,8 @@ export type SuggestionProvider = (
 ) => SuggestionView | undefined;
 
 /**
- * The context until #41 and #42 fill in their parts: no chats are known, and every service with
- * an adapter counts as connected to an account not known yet (`""`).
+ * A context with no chats known and no flow waiting, where every service in `connected` counts as
+ * connected to an account not known yet (`""`); the app builds its own from the session.
  */
 export function stubContext(connected: readonly ServiceId[]): SuggestContext {
   return {
@@ -172,8 +174,57 @@ export const serviceProvider: SuggestionProvider = (text, context) => {
   );
   return { items, emptyText: NO_SERVICE };
 };
-/** #41: chat names after a service command, from `context.knownChats()`. */
-export const chatProvider: SuggestionProvider = () => undefined;
+
+export const NO_CHAT = "일치하는 대화 없음";
+export const CHATS_LOADING = "불러오는 중…";
+export const CHATS_FAILED = "불러오지 못했어요";
+
+const chatItem =
+  (ko: string) =>
+  (chat: Chat): SuggestionItem => ({
+    label: chat.title,
+    description: [
+      chat.unread > 0 ? `(${chat.unread})` : "",
+      chat.lastMessage?.text.replace(/\s+/g, " ") ?? "",
+    ]
+      .filter(Boolean)
+      .join(" · "),
+    value: `/${ko} ${chat.title}`,
+    runs: true,
+  });
+
+/**
+ * `/<service word> <partial>` lists the service's known chats whose title contains `partial`,
+ * newest first. A service nothing is known about yet is asked for and shows the loading row.
+ */
+export const chatProvider: SuggestionProvider = (text, context) => {
+  if (!text.startsWith("/") || text.startsWith("//")) return undefined;
+  const body = text.slice(1);
+  const space = body.search(/\s/);
+  if (space === -1) return undefined;
+  const word = folded(body.slice(0, space));
+  const service = SERVICES.find(({ id }) => serviceCommands(id).some((w) => folded(w) === word));
+  if (service === undefined) return undefined;
+  const known = context.knownChats(service.id);
+  switch (known.state) {
+    case "unknown":
+      context.requestChats(service.id);
+      return { items: [], emptyText: CHATS_LOADING };
+    case "loading":
+      return { items: [], emptyText: CHATS_LOADING };
+    case "failed":
+      return { items: [], emptyText: CHATS_FAILED };
+    case "ready": {
+      const partial = body.slice(space).trim().toLowerCase();
+      const chats = sortTimeline(known.chats)
+        .filter((chat) => chat.title.toLowerCase().includes(partial))
+        .slice(0, MAX_ITEM_ROWS);
+      return { items: chats.map(chatItem(service.ko)), emptyText: NO_CHAT };
+    }
+    default:
+      return known satisfies never;
+  }
+};
 
 /** Fixed order: a waiting flow first, then service and chat arguments, then command words. */
 export const PROVIDERS: readonly SuggestionProvider[] = [

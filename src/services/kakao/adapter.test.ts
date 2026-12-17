@@ -54,6 +54,7 @@ describe("kakao adapter", () => {
     await withStateDir(async (dir) => {
       const first = await createKakaoAdapter(kakao.deps(dir)).listChats();
       expect(first.map((chat): string => chat.id)).toEqual(["엄마", "김팀장", "엄마 (2)"]);
+      expect(first.map((chat) => chat.title)).toEqual(["엄마", "김팀장", "엄마 (2)"]);
       const again = await createKakaoAdapter(kakao.deps(dir)).listChats();
       expect(again.map((chat) => chat.id)).toEqual(first.map((chat) => chat.id));
     });

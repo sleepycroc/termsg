@@ -19,6 +19,7 @@ everything it sees is what the app you are signed into shows.
   remembered while they stay open. When the chat list window cannot be found, termsg presses
   창 > 채팅 in KakaoTalk's menu bar to show it again.
 - **Chat ids** are local: the room title, with ` (2)`, ` (3)` … for later rows that share a title.
+  termsg shows those rooms with the same suffix, so `/카톡 X (2)` opens the second one.
   They are kept in `chat-ids.json` in this service's state directory. The suffixes follow the order
   of the rows in the chat list, which changes as chats get new messages, so `X (2)` names "the second
   `X` row" and can point at a different room after the list reorders.

@@ -84,10 +84,10 @@ export function App({ session, demo }: { readonly session: Session; readonly dem
   const { setCursorPosition } = useCursor();
   const latest = useRef(emptyComposer);
   const [{ editor, picker }, setComposer] = useState(emptyComposer);
-  const context = useMemo<SuggestContext>(
-    () => ({
-      knownChats: () => ({ state: "unknown" }),
-      requestChats: () => {},
+  const context = useMemo(
+    (): SuggestContext => ({
+      knownChats: (service) => session.knownChats(service),
+      requestChats: (service) => session.requestChats(service),
       services: () => session.snapshot().services,
       flowChoices: () => session.snapshot().flow?.choices,
     }),
