@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events";
-import type { FetchMessageObject, FetchQueryObject } from "imapflow";
+import type { FetchMessageObject, FetchQueryObject, ImapFlowOptions } from "imapflow";
 import type { ImapClient } from "./imap-client.ts";
 import { resolveAccount } from "./presets.ts";
 
@@ -31,6 +31,8 @@ export class FakeImapServer {
   readonly inbox: StoredMail[] = [];
   readonly sent: StoredMail[] = [];
   readonly clients: FakeImapClient[] = [];
+  /** The options each client was created with, to check the login it sends. */
+  readonly options: ImapFlowOptions[] = [];
   readonly fetches: FetchCall[] = [];
   /** Each connect takes the next failure; the client emits it as `error`, like imapflow. */
   readonly connectFailures: Error[] = [];
@@ -44,7 +46,8 @@ export class FakeImapServer {
   onFetch: (count: number) => void = () => {};
   readonly #openWaiters: ((client: FakeImapClient) => void)[] = [];
 
-  readonly createClient = (): ImapClient => {
+  readonly createClient = (options: ImapFlowOptions): ImapClient => {
+    this.options.push(options);
     const client = new FakeImapClient(this);
     this.clients.push(client);
     return client;
