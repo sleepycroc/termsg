@@ -10,6 +10,7 @@ import { resolveAccount } from "./presets.ts";
 import { createSmtpSender } from "./smtp.ts";
 
 const PASSWORD = "app-password";
+const FRESH_TOKEN = "access-fresh";
 
 interface Received {
   readonly mailFrom: string;
@@ -20,8 +21,12 @@ interface Received {
 const received: Received[] = [];
 const server = new SMTPServer({
   logger: false,
+  authMethods: ["PLAIN", "LOGIN", "XOAUTH2"],
   onAuth(auth, _session, callback) {
-    if (auth.username === ME && auth.password === PASSWORD) callback(null, { user: ME });
+    if (auth.method === "XOAUTH2") {
+      if (auth.username === ME && auth.accessToken === FRESH_TOKEN) callback(null, { user: ME });
+      else callback(null, { data: { status: "401", schemes: "bearer", scope: "mail" } });
+    } else if (auth.username === ME && auth.password === PASSWORD) callback(null, { user: ME });
     else callback(new Error("invalid credentials"));
   },
   onData(stream, session, callback) {
@@ -82,6 +87,25 @@ describe("SMTP send against a local smtp-server", () => {
     expect(last?.mail.text?.trim()).toBe("Friday noon, see you!");
   });
 
+  test("a browser-login account sends with XOAUTH2, renewing a refused token once", async () => {
+    const renews: boolean[] = [];
+    const sender = createSmtpSender({
+      ...account(PASSWORD),
+      auth: {
+        kind: "oauth",
+        async token(renew = false) {
+          renews.push(renew);
+          return renew ? FRESH_TOKEN : "access-stale";
+        },
+      },
+    });
+    const before = received.length;
+    await sender.send(Buffer.from("Subject: x\r\n\r\nx\r\n"), { from: ME, to: "a@example.com" });
+    sender.close();
+    expect(renews).toEqual([false, true]);
+    expect(received).toHaveLength(before + 1);
+  });
+
   test("a rejected login fails the send as an auth error", async () => {
     const sender = createSmtpSender(account("wrong"));
     const failure = await rejection(
@@ -89,6 +113,6 @@ describe("SMTP send against a local smtp-server", () => {
     );
     sender.close();
     expect(failure).toMatchObject({ kind: "auth" });
-    expect(received).toHaveLength(1);
+    expect(received).toHaveLength(2);
   });
 });

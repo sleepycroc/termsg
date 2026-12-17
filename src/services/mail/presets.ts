@@ -1,4 +1,4 @@
-import type { Credentials } from "../../core/adapter.ts";
+import type { Credentials, OAuthProvider } from "../../core/adapter.ts";
 import { AdapterError } from "../../core/errors.ts";
 
 /**
@@ -15,9 +15,26 @@ export interface Endpoint {
   readonly security: Security;
 }
 
+/** The OAuth providers whose mail a browser login reaches. */
+export type MailProvider = Extract<OAuthProvider, "google" | "microsoft">;
+
+export interface OAuthAuth {
+  readonly kind: "oauth";
+  /**
+   * A current access token. `renew` asks for a new one even when the cached one has not expired,
+   * after the server refused it. Rejects with an `AdapterError`.
+   */
+  token(renew?: boolean): Promise<string>;
+}
+
+export type MailAuth = { readonly kind: "password"; readonly password: string } | OAuthAuth;
+
+/** Makes the access-token source of a browser-login account from its stored refresh token. */
+export type OAuthTokens = (provider: MailProvider, refreshToken: string) => OAuthAuth;
+
 export interface MailAccount {
   readonly address: string;
-  readonly password: string;
+  readonly auth: MailAuth;
   readonly imap: Endpoint;
   readonly smtp: Endpoint;
 }
@@ -69,10 +86,27 @@ const PRESETS: ReadonlyMap<string, Preset> = new Map([
   ["outlook.com", OUTLOOK],
   ["hotmail.com", OUTLOOK],
   ["live.com", OUTLOOK],
+  ["msn.com", OUTLOOK],
   ["icloud.com", ICLOUD],
   ["me.com", ICLOUD],
   ["mac.com", ICLOUD],
 ]);
+
+/** Only these consumer domains log in through the browser; custom domains keep the app password. */
+const OAUTH_DOMAINS: ReadonlyMap<string, MailProvider> = new Map([
+  ["gmail.com", "google"],
+  ["googlemail.com", "google"],
+  ["outlook.com", "microsoft"],
+  ["hotmail.com", "microsoft"],
+  ["live.com", "microsoft"],
+  ["msn.com", "microsoft"],
+]);
+
+/** The provider a browser login for `address` uses, or `undefined` when it has none. */
+export function providerOf(address: string | undefined): MailProvider | undefined {
+  const domain = address?.trim().toLowerCase().split("@")[1];
+  return domain === undefined ? undefined : OAUTH_DOMAINS.get(domain);
+}
 
 const LOOPBACK_HOSTS: ReadonlySet<string> = new Set(["localhost", "127.0.0.1", "::1"]);
 
@@ -100,15 +134,41 @@ function endpoint(host: string, portNumber: number): Endpoint {
   return { host, port: portNumber, security: securityFor(host, portNumber) };
 }
 
-/** Reads the connect-form credentials; explicit hosts and ports win over the domain preset. */
-export function resolveAccount(credentials: Credentials): MailAccount {
+/** A config without `authMethod` predates browser logins and uses its password. */
+function authOf(credentials: Credentials, tokens: OAuthTokens | undefined): MailAuth {
+  const method = field(credentials, "authMethod") ?? "password";
+  if (method === "password") {
+    const password = field(credentials, "password");
+    if (password === undefined) throw new AdapterError("auth", "password is required");
+    return { kind: "password", password };
+  }
+  if (method !== "google" && method !== "microsoft") {
+    throw new AdapterError(
+      "auth",
+      `authMethod must be password, google or microsoft, got "${method}"`,
+    );
+  }
+  const refreshToken = field(credentials, "oauthRefreshToken");
+  if (refreshToken === undefined || tokens === undefined) {
+    throw new AdapterError(
+      "auth",
+      "the browser login is missing; connect mail again with /연결 메일",
+    );
+  }
+  return tokens(method, refreshToken);
+}
+
+/**
+ * Reads the connect-form credentials; explicit hosts and ports win over the domain preset.
+ * `tokens` serves the access tokens of a browser-login account.
+ */
+export function resolveAccount(credentials: Credentials, tokens?: OAuthTokens): MailAccount {
   const address = field(credentials, "address")?.toLowerCase();
-  const password = field(credentials, "password");
   const domain = address?.split("@")[1];
   if (address === undefined || domain === undefined || domain === "") {
     throw new AdapterError("auth", "address must be a full email address");
   }
-  if (password === undefined) throw new AdapterError("auth", "password is required");
+  const auth = authOf(credentials, tokens);
 
   const preset = PRESETS.get(domain);
   const imapHost = field(credentials, "imapHost") ?? preset?.imapHost;
@@ -124,7 +184,7 @@ export function resolveAccount(credentials: Credentials): MailAccount {
     (preset?.smtpHost === smtpHost ? preset.smtpPort : SMTPS_PORT);
   return {
     address,
-    password,
+    auth,
     imap: endpoint(imapHost, portField(credentials, "imapPort") ?? IMAPS_PORT),
     smtp: endpoint(smtpHost, smtpPort),
   };

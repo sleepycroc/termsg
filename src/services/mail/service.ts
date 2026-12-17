@@ -1,4 +1,4 @@
-import type { CredentialField, ServiceDefinition } from "../../core/adapter.ts";
+import type { AdapterContext, CredentialField, ServiceDefinition } from "../../core/adapter.ts";
 import { createMailAdapter } from "./adapter.ts";
 import {
   connectImap,
@@ -9,15 +9,33 @@ import {
 } from "./imap-client.ts";
 import { timerDelay } from "./imap-watch.ts";
 import { createImapStore } from "./imap.ts";
+import { mailLogin, PROVIDER_ENDPOINTS, tokensFor, type OAuthDeps } from "./login.ts";
 import { resolveAccount } from "./presets.ts";
-import { createSmtpSender } from "./smtp.ts";
+import { createSmtpSender, nodemailerTransport, type TransportFactory } from "./smtp.ts";
 
 const CREDENTIALS: readonly CredentialField[] = [
   { key: "address", label: "Email address", secret: false, help: "e.g. me@gmail.com" },
   {
+    key: "authMethod",
+    label: "Login method",
+    secret: false,
+    optional: true,
+    hidden: true,
+    help: "password, google or microsoft; set by the browser login",
+  },
+  {
+    key: "oauthRefreshToken",
+    label: "OAuth refresh token",
+    secret: true,
+    optional: true,
+    hidden: true,
+    help: "Set by the browser login",
+  },
+  {
     key: "password",
     label: "App password",
     secret: true,
+    optional: true,
     help: "An app password from your mail provider, not your login password (see docs/services/mail.md)",
   },
   {
@@ -44,12 +62,29 @@ const CREDENTIALS: readonly CredentialField[] = [
   },
 ];
 
-export function createMailService(createClient: ClientFactory): ServiceDefinition {
+export interface MailDeps extends OAuthDeps {
+  readonly createClient: ClientFactory;
+  readonly createTransport: TransportFactory;
+}
+
+const DEFAULT_DEPS: MailDeps = {
+  createClient: imapFlowClient,
+  createTransport: nodemailerTransport,
+  endpoints: PROVIDER_ENDPOINTS,
+  fetch: (input, init) => fetch(input, init),
+  now: () => Date.now(),
+};
+
+export function createMailService(overrides: Partial<MailDeps> = {}): ServiceDefinition {
+  const deps: MailDeps = { ...DEFAULT_DEPS, ...overrides };
+  const { createClient, createTransport } = deps;
+  const accountOf = (ctx: AdapterContext) => resolveAccount(ctx.credentials, tokensFor(deps, ctx));
   return {
     id: "mail",
     credentials: CREDENTIALS,
+    login: mailLogin(deps),
     create(ctx) {
-      const account = resolveAccount(ctx.credentials);
+      const account = accountOf(ctx);
       return createMailAdapter({
         address: account.address,
         store: createImapStore(account, {
@@ -57,11 +92,11 @@ export function createMailService(createClient: ClientFactory): ServiceDefinitio
           log: (message) => ctx.log(message),
           delay: timerDelay,
         }),
-        sender: createSmtpSender(account),
+        sender: createSmtpSender(account, createTransport),
       });
     },
     async verify(ctx) {
-      const account = resolveAccount(ctx.credentials);
+      const account = accountOf(ctx);
       const imap = await connectImap(account, createClient, (error) =>
         ctx.log(`mail: IMAP connection error: ${error.message}`),
       );
@@ -71,7 +106,7 @@ export function createMailService(createClient: ClientFactory): ServiceDefinitio
         await logoutImap(imap);
       }
       ctx.signal?.throwIfAborted();
-      const smtp = createSmtpSender(account);
+      const smtp = createSmtpSender(account, createTransport);
       try {
         await smtp.verify();
       } finally {
@@ -82,4 +117,4 @@ export function createMailService(createClient: ClientFactory): ServiceDefinitio
   };
 }
 
-export const mailService = createMailService(imapFlowClient);
+export const mailService = createMailService();
