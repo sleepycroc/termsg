@@ -10,7 +10,7 @@ import {
   type InstagramOptions,
 } from "./adapter.ts";
 import { igClient } from "./api.ts";
-import { igCookies } from "./profile.ts";
+import { igSession } from "./profile.ts";
 
 const SETUP_DOC = "docs/services/instagram.md";
 
@@ -82,7 +82,7 @@ export function createInstagramService(
     notice: () => NOTICE,
     create: (ctx) => createInstagramAdapter(ctx, options),
     async verify(ctx) {
-      const inbox = await fetchInbox(igClient(igCookies(ctx.credentials), options.fetch));
+      const inbox = await fetchInbox(igClient(igSession(ctx.credentials), options.fetch));
       if (inbox.viewer === undefined) {
         throw new AdapterError("auth", "Instagram returned the inbox without the viewer account");
       }

@@ -1,5 +1,6 @@
+import type { Credentials } from "../../core/adapter.ts";
 import { AdapterError } from "../../core/errors.ts";
-import { IG_PROFILE, profileHeaders, type IgCookies } from "./profile.ts";
+import { IG_PROFILE, profileHeaders, type IgSession } from "./profile.ts";
 import { isRecord, stringField, type JsonObject } from "./wire.ts";
 
 const REQUEST_TIMEOUT_MS = 20_000;
@@ -68,19 +69,60 @@ function classify(path: string, response: Response, body: JsonObject | undefined
   );
 }
 
+/** The session with the `csrftoken` and `rur` a response set, and the credentials that changed. */
+function rotated(
+  session: IgSession,
+  response: Response,
+): { readonly session: IgSession; readonly update: Credentials } | undefined {
+  const set = new Map(
+    response.headers.getSetCookie().map((line): [string, string] => {
+      const [pair = ""] = line.split(";");
+      const at = pair.indexOf("=");
+      return [pair.slice(0, at).trim(), pair.slice(at + 1).trim()];
+    }),
+  );
+  const csrftoken = set.get("csrftoken") ?? "";
+  const rur = set.get("rur") ?? "";
+  const update: Record<string, string> = {};
+  let next = session;
+  if (csrftoken !== "" && csrftoken !== session.csrftoken) {
+    next = { ...next, csrftoken };
+    update["csrftoken"] = csrftoken;
+  }
+  if (rur !== "" && rur !== session.device["rur"]) {
+    next = { ...next, device: { ...next.device, rur } };
+    update["deviceCookies"] = JSON.stringify(next.device);
+  }
+  return next === session ? undefined : { session: next, update };
+}
+
 /**
  * A Direct v2 client for one session. It never retries: polling backs off on
- * `rate_limited`, and a send must never be repeated automatically.
+ * `rate_limited`, and a send must never be repeated automatically. A response that rotates
+ * `csrftoken` or `rur` changes the next requests and is reported to `onRotate`.
  */
-export function igClient(cookies: IgCookies, fetcher: Fetch): IgClient {
-  const headers = profileHeaders(cookies);
+export function igClient(
+  session: IgSession,
+  fetcher: Fetch,
+  onRotate?: (update: Credentials) => void,
+): IgClient {
+  let current = session;
 
   const call = async (path: string, init: RequestInit): Promise<JsonObject> => {
     const url = new URL(path, IG_PROFILE.origin);
     const response = await exchange(
       fetcher,
-      new Request(url.href, { ...init, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) }),
+      new Request(url.href, {
+        ...init,
+        headers: profileHeaders(current),
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      }),
     );
+    const rotation = rotated(current, response);
+    if (rotation !== undefined) {
+      current = rotation.session;
+      onRotate?.(rotation.update);
+    }
     const body = await jsonBody(response);
     if (response.ok && body !== undefined && body["status"] === "ok") return body;
     throw classify(url.pathname, response, body);
@@ -89,8 +131,8 @@ export function igClient(cookies: IgCookies, fetcher: Fetch): IgClient {
   return {
     get: (path, query = {}) => {
       const search = encode(query).toString();
-      return call(search === "" ? path : `${path}?${search}`, { method: "GET", headers });
+      return call(search === "" ? path : `${path}?${search}`, { method: "GET" });
     },
-    post: (path, form) => call(path, { method: "POST", headers, body: encode(form) }),
+    post: (path, form) => call(path, { method: "POST", body: encode(form) }),
   };
 }

@@ -3,7 +3,7 @@ import { AdapterError } from "../../core/errors.ts";
 import type { AdapterEvent, ChatId, Message, MessageId } from "../../core/types.ts";
 import { igClient, type Fetch, type IgClient, type IgParams } from "./api.ts";
 import { realWait, runPolling, type PollSchedule, type PollTiming } from "./poller.ts";
-import { igCookies, installUuid } from "./profile.ts";
+import { igSession, installUuid } from "./profile.ts";
 import { sendFailure, sendForm, sentItem } from "./send.ts";
 import { createThreadStore } from "./store.ts";
 import { parseInbox, parseThread, type IgInbox, type IgThread } from "./wire.ts";
@@ -40,9 +40,7 @@ async function fetchThread(client: IgClient, id: ChatId, query: IgParams): Promi
 }
 
 export function createInstagramAdapter(ctx: AdapterContext, options: InstagramOptions): Adapter {
-  const cookies = igCookies(ctx.credentials);
-  const client = igClient(cookies, options.fetch);
-  const store = createThreadStore(cookies.dsUserId);
+  const session = igSession(ctx.credentials);
   /** The cursor for the items older than each page's oldest message; `null` once history ends. */
   const olderCursors = new Map<MessageId, string | null>();
   const listeners = new Set<(event: AdapterEvent) => void>();
@@ -53,6 +51,10 @@ export function createInstagramAdapter(ctx: AdapterContext, options: InstagramOp
     for (const listener of listeners) listener(event);
   };
   const report = (error: Error): void => emit({ type: "error", error });
+  const client = igClient(session, options.fetch, (update) => {
+    ctx.saveCredentials(update).catch(report);
+  });
+  const store = createThreadStore(session.dsUserId);
   const deliver = (messages: readonly Message[]): void => {
     for (const message of messages) emit({ type: "message", message });
   };
@@ -111,7 +113,7 @@ export function createInstagramAdapter(ctx: AdapterContext, options: InstagramOp
         .catch((error: unknown) => {
           throw sendFailure(error);
         });
-      return store.sent(id, sentItem(body, { viewerPk: cookies.dsUserId, text }));
+      return store.sent(id, sentItem(body, { viewerPk: session.dsUserId, text }));
     },
     async search(query: string) {
       return [...store.search(query)];
