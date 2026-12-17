@@ -32,6 +32,16 @@ const FIXED_WORDS: Readonly<Record<Fixed, readonly [ko: string, en: string]>> = 
   quit: ["종료", "quit"],
 };
 
+const FIXED_DESCRIPTIONS: Readonly<Record<Fixed, string>> = {
+  search: "메시지 검색",
+  back: "이전 화면",
+  home: "전체 대화 (홈)",
+  help: "도움말",
+  quit: "종료",
+};
+
+const SEARCH_ARG = "<검색어>";
+
 type Word = { readonly kind: "service"; readonly service: ServiceId } | { readonly kind: Fixed };
 
 const WORDS: ReadonlyMap<string, Word> = new Map<string, Word>([
@@ -89,6 +99,36 @@ export function commandHint(text: string): string | undefined {
   return [`/${ko}`, ...rest].join(" ");
 }
 
+/** Whether a command word is followed by an argument: `/검색` needs one, `/홈` takes none. */
+export type TakesArg = "none" | "optional" | "required";
+
+/** One real command: its Korean word, the other words that run it, and how it is used. */
+export interface CatalogueEntry {
+  readonly ko: string;
+  /** The English (and other) words, without the leading `/`. */
+  readonly aliases: readonly string[];
+  readonly description: string;
+  /** The Korean form with its argument, for example `/검색 <검색어>`. */
+  readonly usage: string;
+  readonly takesArg: TakesArg;
+}
+
+/** Every command, service words first in `helpEntries` order, then search, back, home, help, quit. */
+export function commandCatalogue(): readonly CatalogueEntry[] {
+  return [
+    ...SERVICES.map(({ id, ko }): CatalogueEntry => {
+      const [, ...aliases] = serviceCommands(id);
+      return { ko, aliases, description: `${ko} 대화 목록`, usage: `/${ko}`, takesArg: "none" };
+    }),
+    ...FIXED.map((kind): CatalogueEntry => {
+      const [ko, en] = FIXED_WORDS[kind];
+      const takesArg = kind === "search" ? "required" : "none";
+      const usage = takesArg === "required" ? `/${ko} ${SEARCH_ARG}` : `/${ko}`;
+      return { ko, aliases: [en], description: FIXED_DESCRIPTIONS[kind], usage, takesArg };
+    }),
+  ];
+}
+
 export interface HelpEntry {
   readonly commands: readonly string[];
   readonly description: string;
@@ -101,11 +141,10 @@ export function helpEntries(): readonly HelpEntry[] {
       commands: slash(serviceCommands(id)),
       description: `${ko} 대화 목록`,
     })),
-    { commands: slash(FIXED_WORDS.search).map((c) => `${c} <검색어>`), description: "메시지 검색" },
-    { commands: slash(FIXED_WORDS.back), description: "이전 화면" },
-    { commands: slash(FIXED_WORDS.home), description: "전체 대화 (홈)" },
-    { commands: slash(FIXED_WORDS.help), description: "도움말" },
-    { commands: slash(FIXED_WORDS.quit), description: "종료" },
+    ...FIXED.map((kind) => ({
+      commands: slash(FIXED_WORDS[kind]).map((c) => (kind === "search" ? `${c} ${SEARCH_ARG}` : c)),
+      description: FIXED_DESCRIPTIONS[kind],
+    })),
     { commands: ["//<내용>"], description: "/로 시작하는 메시지 보내기" },
     { commands: ["Shift+Enter"], description: "줄바꿈" },
   ];

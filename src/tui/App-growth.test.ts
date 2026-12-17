@@ -2,14 +2,9 @@ import { afterEach, describe, expect, test } from "bun:test";
 import type { TuiMode } from "../config/tui-mode.ts";
 import { createDemoAdapters } from "../services/demo/adapter.ts";
 import type { TerminalSize } from "./layout.ts";
-import { KEYS, runTui } from "./terminal.test-support.ts";
+import { INK_FULL_CLEAR, KEYS, runTui } from "./terminal.test-support.ts";
 import { graphemes } from "./wrap.ts";
 
-/**
- * Ink's full clear of the primary screen: cursor home, then erase down. It is
- * `homeAndEraseDown` in node_modules/ink/build/ink.js, which the package does not export.
- */
-const INK_FULL_CLEAR = "\u001b[1;1H\u001b[J";
 const LAST_HOME_ROW = "12. [메일] GitHub · Your pull request was merged";
 const rule = (columns: number) => "─".repeat(columns - 1);
 const lines = (count: number) => Array.from({ length: count }, (_, index) => `줄${index + 1}`);

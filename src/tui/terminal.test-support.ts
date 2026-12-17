@@ -19,8 +19,16 @@ export const KEYS = {
   home: "\u001b[H",
   end: "\u001b[F",
   ctrlC: "\u0003",
+  tab: "\t",
+  escape: "\u001b",
   shiftEnter: "\u001b[13;2u",
 } as const;
+
+/**
+ * Ink's full clear of the primary screen: cursor home, then erase down. It is
+ * `homeAndEraseDown` in node_modules/ink/build/ink.js, which the package does not export.
+ */
+export const INK_FULL_CLEAR = "\u001b[1;1H\u001b[J";
 
 /** What Ink writes to ask for kitty keyboard protocol support, and what a kitty-capable terminal answers. */
 export const KITTY_QUERY = "\u001b[?u";
@@ -75,15 +83,20 @@ export function fakeTerminal(size: TerminalSize, kitty = false) {
   };
 }
 
+/** The live region on screen: two borders around the editor, the suggestion list, two footer lines. */
 export function liveRegion(screen: XtermMirror) {
   const content = screen.content();
-  const bottom = content.length - 3;
-  const top = content.findLastIndex((line, index) => index < bottom && line.startsWith("─"));
+  const footer = content.length - 2;
+  const border = (below: number) =>
+    content.findLastIndex((line, index) => index < below && line.startsWith("─"));
+  const bottom = border(footer);
+  const top = border(bottom);
   return {
     top: content[top] ?? "",
     input: content.slice(top + 1, bottom),
     bottom: content[bottom] ?? "",
-    footer: content.slice(bottom + 1),
+    list: content.slice(bottom + 1, footer),
+    footer: content.slice(footer),
     transcript: content.slice(0, Math.max(top - 1, 0)),
   };
 }

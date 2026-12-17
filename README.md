@@ -102,6 +102,20 @@ Like omo, Enter sends and Shift+Enter starts a new line; the lines go out as one
 | Backspace at the start of a line      | join it with the line above                 |
 | Home / End, Ctrl+A / Ctrl+E           | start / end of the current line             |
 
+Typing `/` lists the matching commands under the editor, like omo. The list filters on the word after `/`,
+Korean or English (`/ㅋ`, `/카` and `/ka` all find `/카톡`), and after a command word and a space it shows that
+command's usage instead.
+
+| Key while the list is open | Does                                                                         |
+| -------------------------- | ---------------------------------------------------------------------------- |
+| ↑ / ↓                      | move the selection (it wraps at both ends)                                   |
+| Enter                      | run the selected command; a command that needs a word (`/검색`) is filled in |
+| Tab                        | fill in the selected command and a space                                     |
+| Esc                        | close the list until the text changes                                        |
+
+With the list closed, ↑ / ↓ recall your earlier lines. PageUp / PageDown always scroll the fullscreen
+transcript. Enter while the list shows `일치하는 명령 없음` sends the text as typed.
+
 termsg turns on the kitty keyboard protocol in terminals that support it (kitty, Ghostty, WezTerm, iTerm2,
 foot, ...), which is what lets them report Shift+Enter, and turns it off again on every way out. A paste goes
 into the editor with its line breaks and is sent only when you press Enter.
@@ -166,7 +180,7 @@ bun run fmt            # format the code
 PR evidence for the terminal UI:
 `bun scripts/qa/terminal-capture.ts --out <dir> --cols 100 --rows 30 --line /카톡 --resize 60x30 --resize 100x30 --quit /종료 -- bun src/main.ts --demo`
 runs the command in a real PTY of that size and plays the steps in the order given: `--line` (typed, then
-Enter), `--type` (typed only), `--key` (`pageup`, `pagedown`, `enter`, `shift-enter`), `--paste` (a bracketed
+Enter), `--type` (typed only), `--key` (`pageup`, `pagedown`, `enter`, `shift-enter`, `up`, `down`, `tab`, `esc`), `--paste` (a bracketed
 paste) and `--resize`. Then it types `--quit` and each `--after-quit` with Enter, and writes one
 `NN-<step>.png` and `.txt` per step, plus `exit-scrollback` with the whole buffer after the exit. `--kitty`
 answers the kitty keyboard protocol query like a supporting terminal and writes `kitty.txt` with how often the

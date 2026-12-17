@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { parseInput } from "./input.ts";
+import { commandCatalogue, parseInput } from "./input.ts";
 import type { ServiceId } from "./types.ts";
 
 const SERVICE_ALIASES: readonly (readonly [string, ServiceId])[] = [
@@ -20,6 +20,32 @@ const SERVICE_ALIASES: readonly (readonly [string, ServiceId])[] = [
   ["/instagram", "instagram"],
   ["/ig", "instagram"],
 ];
+
+describe("commandCatalogue", () => {
+  test("lists the service words first, then search, back, home, help and quit", () => {
+    expect(commandCatalogue().map(({ ko, takesArg }) => `${ko}:${takesArg}`)).toEqual([
+      "문자:none",
+      "슬랙:none",
+      "메일:none",
+      "디코:none",
+      "카톡:none",
+      "인스타:none",
+      "검색:required",
+      "뒤로:none",
+      "홈:none",
+      "도움:none",
+      "종료:none",
+    ]);
+  });
+
+  test("every word of an entry parses as its command", () => {
+    for (const { ko, aliases } of commandCatalogue()) {
+      const parsed = [ko, ...aliases].map((word) => parseInput(`/${word} x`));
+      expect(parsed.every((input) => input.kind === "command")).toBe(true);
+      expect(new Set(parsed.map((input) => JSON.stringify(input))).size).toBe(1);
+    }
+  });
+});
 
 describe("parseInput", () => {
   test.each(SERVICE_ALIASES)("%s opens %s", (line, service) => {

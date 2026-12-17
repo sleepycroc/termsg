@@ -194,7 +194,7 @@ function typed(editor: LineEditor, input: string): KeyAction {
  * Enter submits the whole text, unless a `\` is right before the cursor: for terminals without
  * Shift+Enter, that backslash becomes a line break instead.
  */
-function enter(editor: LineEditor): KeyAction {
+export function enter(editor: LineEditor): KeyAction {
   if (editor.chars[editor.cursor - 1] === "\\") return edit(insert(backspace(editor), "\n"));
   const text = textOf(editor);
   const history = remember(editor.history, text);
