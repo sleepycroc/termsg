@@ -3,6 +3,7 @@ import { AdapterError } from "../../core/errors.ts";
 import { createSlackAdapter } from "./adapter.ts";
 import { slackApi } from "./api.ts";
 import { DEFAULT_SLACK_OPTIONS, slackTokens, type SlackOptions } from "./config.ts";
+import { slackLogin } from "./login.ts";
 import { stringField } from "./wire.ts";
 
 const SETUP_DOC = "docs/services/slack.md";
@@ -27,6 +28,7 @@ export function createSlackService(
         help: `Basic Information > App-Level Tokens (connections:write) for realtime; without it termsg polls every 5 s`,
       },
     ],
+    login: slackLogin(options),
     create: (ctx) => createSlackAdapter(ctx, options),
     async verify(ctx) {
       const tokens = slackTokens(ctx.credentials);
