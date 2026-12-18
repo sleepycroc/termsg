@@ -19,6 +19,24 @@ export interface RecordedRequest {
 }
 
 type Reply = Response | Readonly<Record<string, unknown>>;
+
+const WEB_APP_ID = "936619743392459";
+const MISMATCH = { message: "useragent mismatch", status: "fail" } as const;
+
+/**
+ * Instagram's pairing of host and client, as the mock enforces it: the mobile host takes only the
+ * app's UA and never the web app id; the web host's `/api/v1/` takes only a browser UA with the
+ * web app id and a csrf header.
+ */
+function refused({ target, headers }: RecordedRequest): boolean {
+  const appUa = (headers.get("user-agent") ?? "").startsWith("Instagram ");
+  const appId = headers.get("x-ig-app-id");
+  if (target.hostname === "i.instagram.com") return !appUa || appId === WEB_APP_ID;
+  if (target.hostname === "www.instagram.com" && target.pathname.startsWith("/api/v1/")) {
+    return appUa || appId !== WEB_APP_ID || (headers.get("x-csrftoken") ?? "") === "";
+  }
+  return false;
+}
 type Handler = (request: RecordedRequest) => Reply;
 
 interface PendingWait {
@@ -102,6 +120,7 @@ export function startInstagramMock(): InstagramMock {
       const query = Object.fromEntries(target.searchParams);
       const recorded = { method: request.method, target, headers, query, form };
       requests.push(recorded);
+      if (refused(recorded)) return Response.json(MISMATCH, { status: 400 });
       const reply = handlers.get(`${request.method} ${target.pathname}`)?.(recorded) ?? {
         status: "fail",
         message: "no mock handler",

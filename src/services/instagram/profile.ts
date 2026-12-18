@@ -4,8 +4,8 @@ import { AdapterError } from "../../core/errors.ts";
 import { parseDeviceCookies, type DeviceCookies } from "./device.ts";
 
 /**
- * The mobile request profile termsg presents to Instagram. Everything the owner's
- * live test may need to adjust lives here.
+ * The mobile request profile termsg presents to Instagram for typed cookies. Everything the
+ * owner's live test may need to adjust lives here.
  */
 export const IG_PROFILE = {
   origin: "https://i.instagram.com",
@@ -16,6 +16,16 @@ export const IG_PROFILE = {
   connectionType: "WIFI",
 } as const;
 
+/** The web app's request profile, which a browser login's session presents with its own UA. */
+export const IG_WEB_PROFILE = {
+  origin: "https://www.instagram.com",
+  appId: "936619743392459",
+  asbdId: "129477",
+} as const;
+
+/** Which API a session talks to: `web` for a browser login's session, else `mobile`. */
+export type IgProfile = "web" | "mobile";
+
 /** The session cookies, the browser login's device cookies, and the UA requests present. */
 export interface IgSession {
   readonly sessionid: string;
@@ -23,6 +33,7 @@ export interface IgSession {
   readonly dsUserId: string;
   readonly device: DeviceCookies;
   readonly userAgent: string;
+  readonly profile: IgProfile;
 }
 
 function cookieValue(credentials: Credentials, key: string): string {
@@ -34,10 +45,10 @@ function cookieValue(credentials: Credentials, key: string): string {
   return value;
 }
 
-/** The UA of the browser that logged in, else the mobile profile's. */
-function userAgentOf(credentials: Credentials): string {
+/** The stored UA of the browser that logged in; one with a line break counts as none. */
+function storedUserAgent(credentials: Credentials): string | undefined {
   const stored = credentials["userAgent"]?.trim() ?? "";
-  return stored === "" || /[\r\n]/.test(stored) ? IG_PROFILE.userAgent : stored;
+  return stored === "" || /[\r\n]/.test(stored) ? undefined : stored;
 }
 
 export function igSession(credentials: Credentials): IgSession {
@@ -45,12 +56,14 @@ export function igSession(credentials: Credentials): IgSession {
   if (!/^\d+$/.test(dsUserId)) {
     throw new AdapterError("auth", "the Instagram ds_user_id cookie must be a number");
   }
+  const stored = storedUserAgent(credentials);
   return {
     sessionid: cookieValue(credentials, "sessionid"),
     csrftoken: cookieValue(credentials, "csrftoken"),
     dsUserId,
     device: parseDeviceCookies(credentials["deviceCookies"]),
-    userAgent: userAgentOf(credentials),
+    userAgent: stored ?? IG_PROFILE.userAgent,
+    profile: stored === undefined || stored.startsWith("Instagram ") ? "mobile" : "web",
   };
 }
 
@@ -64,7 +77,33 @@ export function cookieHeader(session: IgSession): string {
   ].join("; ");
 }
 
-export function profileHeaders(session: IgSession): Readonly<Record<string, string>> {
+export function originOf(session: IgSession): string {
+  return session.profile === "web" ? IG_WEB_PROFILE.origin : IG_PROFILE.origin;
+}
+
+/** The headers of the session's profile; `wwwClaim` is sent only on the web profile. */
+export function profileHeaders(
+  session: IgSession,
+  wwwClaim: string,
+): Readonly<Record<string, string>> {
+  if (session.profile === "web") {
+    const { origin } = IG_WEB_PROFILE;
+    return {
+      Accept: "*/*",
+      "User-Agent": session.userAgent,
+      "X-IG-App-ID": IG_WEB_PROFILE.appId,
+      "X-ASBD-ID": IG_WEB_PROFILE.asbdId,
+      "X-IG-WWW-Claim": wwwClaim,
+      "X-CSRFToken": session.csrftoken,
+      "X-Requested-With": "XMLHttpRequest",
+      Referer: `${origin}/`,
+      Origin: origin,
+      "Sec-Fetch-Dest": "empty",
+      "Sec-Fetch-Mode": "cors",
+      "Sec-Fetch-Site": "same-origin",
+      Cookie: cookieHeader(session),
+    };
+  }
   return {
     "User-Agent": session.userAgent,
     "X-IG-App-ID": IG_PROFILE.appId,

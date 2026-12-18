@@ -13,7 +13,7 @@ import { igSession } from "./profile.ts";
 const SETUP_DOC = "docs/services/instagram.md";
 
 const NOTICE =
-  "termsg reads and sends Instagram DMs through Instagram's unofficial mobile API using your " +
+  "termsg reads and sends Instagram DMs through Instagram's unofficial web and mobile APIs using your " +
   "browser session cookies. Instagram does not support this: it may ask you to log in again, " +
   "show a security challenge, or restrict the account. termsg polls slowly and never resends.";
 

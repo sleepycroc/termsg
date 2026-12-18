@@ -9,11 +9,14 @@ function offlineThreadingId(): string {
   return ((BigInt(Date.now()) << 22n) | BigInt(random & 0x3fffff)).toString();
 }
 
-/** One send's form. The idempotency token is generated here once and never reused. */
-export function sendForm(threadId: ChatId, text: string, uuid: string): IgParams {
+/**
+ * One send's form. The idempotency token is generated here once and never reused. The mobile
+ * profile adds the install's `_uuid`; the web profile has none.
+ */
+export function sendForm(threadId: ChatId, text: string, uuid: string | undefined): IgParams {
   const token = offlineThreadingId();
   return {
-    _uuid: uuid,
+    ...(uuid === undefined ? {} : { _uuid: uuid }),
     action: "send_item",
     thread_ids: JSON.stringify([threadId]),
     text,
