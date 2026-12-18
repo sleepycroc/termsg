@@ -7,11 +7,36 @@ It never asks for or stores your password: you type it into Instagram's own page
 
 - The official Instagram Messaging API serves only business and creator accounts after Meta review, so it cannot read a personal inbox.
 - Logging in to the private mobile API with a password triggers security checkpoints and would mean storing the password.
-- termsg instead sends your browser's session cookies to the Direct v2 REST endpoints on `https://i.instagram.com`,
-  presenting the Android app's request profile (user agent, `X-IG-App-ID`, `X-IG-Capabilities`, `X-IG-Connection-Type`).
-  The profile lives in one place, `src/services/instagram/profile.ts`, so it can be adjusted after the live test.
+- termsg instead sends your session cookies to Instagram's Direct v2 REST endpoints (`/api/v1/direct_v2/...`) with one
+  of two request profiles, chosen by how you connected (see [Request profiles](#request-profiles)). Both live in one
+  place, `src/services/instagram/profile.ts`, so they can be adjusted after the live test.
 - The browser itself does DMs through GraphQL with rotating `doc_id`s, which changes too often to depend on.
-  Whether browser cookies are accepted by the mobile profile is the first thing the live test checks.
+
+## Request profiles
+
+Instagram pairs each API host with one kind of client: `i.instagram.com` answers a browser user agent with
+`400 {"message":"useragent mismatch"}`, and public browser-session clients call `www.instagram.com` instead.
+
+| Login       | Profile | Host                        | User agent and headers                                                                                                                                                                                                                                         |
+| ----------- | ------- | --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `브라우저`  | web     | `https://www.instagram.com` | the browser's own user agent, `X-IG-App-ID: 936619743392459`, `X-CSRFToken`, `X-IG-WWW-Claim`, `X-ASBD-ID: 129477`, `X-Requested-With: XMLHttpRequest`, `Referer`/`Origin: https://www.instagram.com`, `Accept: */*`, `Sec-Fetch-*` (empty, cors, same-origin) |
+| `직접 입력` | mobile  | `https://i.instagram.com`   | the Android app's user agent, `X-IG-App-ID: 567067343352427`, `X-IG-Capabilities`, `X-IG-Connection-Type`, `X-CSRFToken`                                                                                                                                       |
+
+- A session is web when a browser user agent was stored with it: one that is not empty, has no line break and does
+  not start with `Instagram `. Anything else is mobile. A `직접 입력` reconnect stores no user agent, so an old
+  browser one never carries over.
+- Both profiles use the same paths and send the session and device cookies. A send posts the same form to
+  `/api/v1/direct_v2/threads/broadcast/text/`; the mobile profile adds the install's `_uuid`, the web one does not.
+  No public source confirms that this REST send works on the web host; sending over the realtime channel instead is
+  [#79](https://github.com/sleepycroc/termsg/issues/79).
+- `X-IG-WWW-Claim` starts at `0` and then follows the `x-ig-set-www-claim` header of Instagram's answers. It lives
+  only in memory, so the account check when you connect always sends `0`.
+- A headless QA run stores a `HeadlessChrome` user agent. That is fine against the local mock the tests use.
+
+When Instagram refuses a request, termsg shows its reason: the answer's `message`, `error_type`, `error_title` or
+`feedback_message`, else `HTTP <status>` and the first 200 characters of the answer, with every cookie and token value
+that was sent replaced by `[redacted]`. `useragent mismatch` shows
+`인스타가 요청 형식을 거절했어요 (useragent mismatch). /연결 인스타 를 다시 해 주세요`.
 
 ## Risk
 
@@ -82,11 +107,11 @@ follows that reading of the protocol, not that Instagram behaves the same; your 
 The browser login also keeps, when Instagram set them, the optional cookies `mid`, `ig_did`, `datr`, `shbid`,
 `shbts` and `rur` as one hidden secret, `deviceCookies` (JSON, in the credential store like the other secrets),
 and the browser's user agent as the hidden field `userAgent` in `config.json`. Every Instagram request then
-uses that user agent and sends the device cookies after the session cookies. When Instagram answers with a new
+uses that user agent and the web profile, and sends the device cookies after the session cookies. When Instagram answers with a new
 `csrftoken` or `rur` cookie, termsg saves it (`csrftoken` as its own secret, `rur` inside `deviceCookies`).
 The next browser login sets `mid`, `ig_did` and `datr` in the fresh profile before the login page opens, so
 Instagram sees a device it knows instead of a new one each time. `직접 입력` stores none of them and keeps the
-mobile app's user agent.
+mobile app's user agent and the mobile profile.
 
 While it waits, termsg prints `브라우저에서 로그인하세요.`. `/취소` (or Esc), or closing the login window before you
 have logged in, stops it with nothing saved; closing the window shows `로그인을 취소했어요`.
@@ -151,15 +176,17 @@ Run these once with your own account and report anything that fails, with the er
    page used the desktop layout, and whether the window closed by itself after the login.
    Connect with `브라우저` a second time and report whether Instagram treated it as a known device (no new-login
    mail or prompt).
-   - With the browser's user agent the mobile endpoints may answer differently from the app's. If `login_required`
-     appears only after a `브라우저` login, report it; `src/services/instagram/profile.ts` decides which user agent is sent.
-   - `login_required`: the mobile profile rejected the browser cookies. Report it; this is the main open question.
+   - A `브라우저` login talks to `www.instagram.com` with the web profile; `직접 입력` talks to `i.instagram.com`.
+     Report which login you used with any error; `src/services/instagram/profile.ts` decides the profile.
+   - `login_required`: Instagram rejected the cookies on that profile. Report it.
    - `checkpoint_required` or `challenge_required`: Instagram wants a security check. Open Instagram in the browser, pass the check, copy fresh cookies, reconnect, and report that it happened.
-   - HTTP `400` or `403`: report the status and the `message` text shown after it.
+   - HTTP `400` or `403`: report the status and the reason or body text shown after it (secrets are already
+     `[redacted]`).
 2. Open Instagram in termsg. Expect your recent DM threads with the right names, newest first. Report missing or misnamed threads.
 3. Open a long thread and page back. Expect older messages in order, photos and videos as `[사진]` / `[동영상]`.
    Report any item shown as `[지원하지 않는 메시지]` and what it really was.
 4. Send a short text to a test account or a friend who expects it. Expect it to appear once in the Instagram app.
+   After a `브라우저` login this is the first real test of the REST send on the web host; report any refusal text.
    If termsg reports the send as uncertain because the answer had no `payload.item_id`, report that and check the app before sending again.
 5. Have someone message you while the chat is open. Expect it within a second or two, in that chat and in any other.
    If it takes about 10 seconds (or about 40 in another chat), the realtime socket is not working and termsg is
