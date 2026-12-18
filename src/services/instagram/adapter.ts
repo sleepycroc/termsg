@@ -165,7 +165,8 @@ export function createInstagramAdapter(ctx: AdapterContext, options: InstagramOp
       return [...messages];
     },
     async send(id: ChatId, text: string) {
-      const form = sendForm(id, text, await installUuid(ctx.stateDir));
+      const uuid = session.profile === "web" ? undefined : await installUuid(ctx.stateDir);
+      const form = sendForm(id, text, uuid);
       const body = await client
         .post("/api/v1/direct_v2/threads/broadcast/text/", form)
         .catch((error: unknown) => {
