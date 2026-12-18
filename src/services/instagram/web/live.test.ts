@@ -109,6 +109,8 @@ describe("realtime with a browser login's session", () => {
 
   test("the owner's own pushed message is from the owner, through the page's IG_USER_EIMU", async () => {
     h = await startHarness(BROWSER);
+    const [first] = h.slide?.threads ?? [];
+    if (first !== undefined) h.slide?.threads.splice(0, 1, { ...first, noViewer: true });
     await h.openLive();
     const arrived = h.next();
 

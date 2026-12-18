@@ -27,6 +27,8 @@ export interface MockThread {
   readonly markedUnread?: boolean;
   /** The owner's read watermark; the last message's time when absent. */
   readonly readMs?: number;
+  /** Leaves out `viewer`, so only the page names the owner's interop id. */
+  readonly noViewer?: boolean;
 }
 
 export const OWNER: MockUser = { id: "111", fbid: "9111", username: "owner.ig", fullName: "Owner" };
@@ -67,7 +69,7 @@ export function thread(t: MockThread, messages: Json): Json {
     is_group: false,
     thread_title: t.title ?? "",
     users: t.users.map(user),
-    viewer: user(OWNER),
+    ...(t.noViewer === true ? {} : { viewer: user(OWNER) }),
     viewer_id: OWNER.id,
     last_activity_timestamp_ms: String(lastMs(t)),
     marked_as_unread: t.markedUnread === true,

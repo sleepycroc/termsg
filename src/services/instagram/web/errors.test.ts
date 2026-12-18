@@ -81,7 +81,7 @@ describe("a GraphQL error of a browser login's session", () => {
       "network",
       "Instagram /api/graphql answered HTTP 502",
     ],
-  ])("%s on the inbox is %s", async (_, reply, kind, message) => {
+  ])("%s on the inbox maps to its kind and text", async (_, reply, kind, message) => {
     s = await startWebSession();
     s.slide.inject(INBOX, reply);
     expect(await rejection(s.adapter().listChats())).toMatchObject({ kind, message });
@@ -199,7 +199,7 @@ describe("a send that may have left is never retried", () => {
     ["HTTP 500", new Response("oops", { status: 500 }), "uncertain"],
     ["HTTP 429", new Response("slow", { status: 429 }), "rate_limited"],
     ["a refusal", json(200, { errors: [{ message: "Thread is restricted" }] }), "not_sent"],
-  ])("%s is %s after one request", async (_, reply, kind) => {
+  ])("%s ends the send after one request", async (_, reply, kind) => {
     s = await startWebSession();
     s.slide.inject(SEND, reply);
 

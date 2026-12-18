@@ -76,6 +76,12 @@ describe("the chat list of a browser login's session", () => {
     expect(chat?.unread).toBe(unread);
   });
 
+  test("marks the owner's message as theirs through IG_USER_EIMU when the thread names no viewer", async () => {
+    s = await startWebSession([bobThread({ noViewer: true })]);
+    const [chat] = await s.adapter().listChats();
+    expect(chat?.lastMessage).toMatchObject({ text: "yo", fromMe: true });
+  });
+
   test("uses thread_title, and names Bob as the sender of his last message", async () => {
     s = await startWebSession([
       bobThread({ title: "Weekend", messages: [text("n1", BOB.fbid, 1_000, "hi")] }),
