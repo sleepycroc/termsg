@@ -10,7 +10,6 @@ import {
 } from "./mock.test-support.ts";
 
 const INBOX = "/api/v1/direct_v2/inbox/";
-const BROWSER_UA = "Mozilla/5.0 (Macintosh) Chrome/140.0.0.0 Safari/537.36";
 const DEVICE = { mid: "mid-1", ig_did: "did-1", rur: '"CLN\\054111\\0541:aa"' };
 
 let mock: InstagramMock;
@@ -23,7 +22,7 @@ beforeEach(async () => {
   const base = await tempContext();
   ctx = {
     ...base,
-    credentials: { ...COOKIES, userAgent: BROWSER_UA, deviceCookies: JSON.stringify(DEVICE) },
+    credentials: { ...COOKIES, deviceCookies: JSON.stringify(DEVICE) },
     saveCredentials: async (update) => {
       saved.push(update);
     },
@@ -41,13 +40,12 @@ const withCookies = (setCookies: readonly string[]) => {
   return Response.json(inbox([]), { headers });
 };
 
-describe("the Instagram adapter with a browser login's session", () => {
-  test("sends the stored browser UA and the device cookies after the session cookies", async () => {
+describe("the Instagram adapter with stored device cookies", () => {
+  test("sends the device cookies after the session cookies", async () => {
     mock.handle("GET", INBOX, () => inbox([]));
     await createInstagramAdapter(ctx, mock.options).listChats();
 
     const [request] = mock.requests;
-    expect(request?.headers.get("user-agent")).toBe(BROWSER_UA);
     expect(request?.headers.get("cookie")).toBe(
       `sessionid=${COOKIES.sessionid}; csrftoken=${COOKIES.csrftoken}; ds_user_id=111; ` +
         `mid=mid-1; ig_did=did-1; rur=${DEVICE.rur}`,

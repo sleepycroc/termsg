@@ -1,11 +1,13 @@
 import { AdapterError } from "../../../core/errors.ts";
-import type { Fetch } from "../api.ts";
 import type { PollTiming } from "../poller.ts";
 import { cookieHeader, type IgSession } from "../profile.ts";
-import { GATEWAY_URL, runSession, WEB_ORIGIN, type SessionEnd } from "./connection.ts";
+import type { GraphqlClient } from "../web/graphql.ts";
+import type { PageHolder } from "../web/page.ts";
+import { WEB_ENDPOINTS, type WebEndpoints } from "../web/protocol.ts";
+import { GATEWAY_URL, runSession, type SessionEnd, type SocketIds } from "./connection.ts";
 import type { LiveMessage } from "./deltas.ts";
 import { fetchSeqId } from "./mailbox.ts";
-import { parsePageConfig, type PageConfig } from "./page-config.ts";
+import type { PageConfig } from "./page-config.ts";
 
 export const RELOGIN_NOTICE = "인스타가 다시 로그인하래요. /연결 인스타 를 다시 해 주세요";
 const FIRST_BACKOFF_MS = 1_000;
@@ -13,17 +15,11 @@ const FAILURES_BEFORE_POLLING = 3;
 const RETRY_WHILE_POLLING_MS = 5 * 60_000;
 
 /** Where the realtime socket and its two web requests go; tests point them at 127.0.0.1. */
-export interface RealtimeEndpoints {
+export interface RealtimeEndpoints extends WebEndpoints {
   readonly gateway: string;
-  readonly page: string;
-  readonly graphql: string;
 }
 
-export const INSTAGRAM_REALTIME: RealtimeEndpoints = {
-  gateway: GATEWAY_URL,
-  page: `${WEB_ORIGIN}/direct/inbox/`,
-  graphql: `${WEB_ORIGIN}/api/graphql`,
-};
+export const INSTAGRAM_REALTIME: RealtimeEndpoints = { gateway: GATEWAY_URL, ...WEB_ENDPOINTS };
 
 export interface RealtimeHooks {
   /** The socket delivers updates now; polling must stop. */
@@ -35,44 +31,23 @@ export interface RealtimeHooks {
   deauth(): void;
 }
 
-const isLoginRedirect = (response: Response): boolean => {
-  const location = response.headers.get("location") ?? "";
-  return (
-    response.status >= 300 &&
-    response.status < 400 &&
-    /\/(accounts\/login|challenge)/.test(location)
-  );
-};
-
-async function loadPage(
-  endpoints: RealtimeEndpoints,
-  session: IgSession,
-  fetcher: Fetch,
-): Promise<PageConfig> {
-  const response = await fetcher(
-    new Request(endpoints.page, {
-      redirect: "manual",
-      headers: {
-        Cookie: cookieHeader(session),
-        "User-Agent": session.userAgent,
-        Accept: "text/html",
-      },
-      signal: AbortSignal.timeout(20_000),
-    }),
-  );
-  if (response.status === 401 || isLoginRedirect(response)) {
-    throw new AdapterError("auth", RELOGIN_NOTICE);
-  }
-  if (!response.ok) {
-    throw new AdapterError("network", `the Instagram inbox page answered HTTP ${response.status}`);
-  }
-  return parsePageConfig(await response.text(), () => crypto.randomUUID());
+/** The socket's ids from the page, or the names of the entries the page lacks. */
+function socketIds(page: PageConfig): SocketIds | string {
+  const { appId, viewerFbid, deviceId } = page;
+  if (appId !== undefined && viewerFbid !== undefined) return { appId, viewerFbid, deviceId };
+  const missing = [
+    ...(appId === undefined ? ["DGWWebConfig.appId"] : []),
+    ...(viewerFbid === undefined ? ["PolarisViewer.data.fbid"] : []),
+  ];
+  return `the Instagram inbox page lacks ${missing.join(", ")}`;
 }
 
 type Attempt = SessionEnd & { readonly wasLive: boolean };
 
+/** The page config and GraphQL client are the adapter's, shared with its web calls. */
 interface Deps {
-  readonly fetch: Fetch;
+  readonly pages: PageHolder;
+  readonly graphql: GraphqlClient;
   readonly timing: PollTiming;
   readonly hooks: RealtimeHooks;
 }
@@ -83,28 +58,31 @@ interface Cursor {
 }
 
 async function attempt(
-  endpoints: RealtimeEndpoints,
+  gateway: string,
   session: IgSession,
-  state: { readonly cursor: Cursor; readonly retries: number },
+  state: { readonly cursor: Cursor; readonly retries: number; readonly reconnect: boolean },
   deps: Deps,
   signal: AbortSignal,
 ): Promise<Attempt> {
   const { cursor } = state;
-  let page: PageConfig;
+  let page: SocketIds | string;
   try {
-    page = await loadPage(endpoints, session, deps.fetch);
-    cursor.seq ??= {
-      id: await fetchSeqId(endpoints.graphql, session, page, deps.fetch),
-      atMs: Date.now(),
-    };
+    page = socketIds(await (state.reconnect ? deps.pages.reload() : deps.pages.current()));
+    if (typeof page !== "string") {
+      cursor.seq ??= { id: await fetchSeqId(deps.graphql), atMs: Date.now() };
+    }
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
     const deauth = error instanceof AdapterError && error.kind === "auth";
     return { kind: deauth ? "deauth" : "dropped", reason, wasLive: false };
   }
+  if (typeof page === "string") return { kind: "dropped", reason: page, wasLive: false };
+  if (cursor.seq === undefined) {
+    return { kind: "dropped", reason: "no mailbox sequence id", wasLive: false };
+  }
   let wasLive = false;
   const setup = {
-    url: endpoints.gateway,
+    url: gateway,
     cookie: cookieHeader(session),
     userAgent: session.userAgent,
     page,
@@ -131,18 +109,22 @@ async function attempt(
 
 /**
  * Keeps the realtime socket connected until `signal` aborts: it reconnects after 1 s, then 2 s;
- * after three failures in a row it asks for polling and retries every 5 minutes.
+ * after three failures in a row it asks for polling and retries every 5 minutes. Every reconnect
+ * reloads the inbox page.
  */
 export async function runRealtime(
-  endpoints: RealtimeEndpoints,
+  gateway: string,
   session: IgSession,
   deps: Deps,
   signal: AbortSignal,
 ): Promise<void> {
   const cursor: Cursor = { seq: undefined };
   let failures = 0;
+  let reconnect = false;
   while (!signal.aborted) {
-    const end = await attempt(endpoints, session, { cursor, retries: failures }, deps, signal);
+    const state = { cursor, retries: failures, reconnect };
+    reconnect = true;
+    const end = await attempt(gateway, session, state, deps, signal);
     if (signal.aborted) return;
     if (end.kind === "deauth") {
       deps.hooks.deauth();

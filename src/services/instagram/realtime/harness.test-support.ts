@@ -1,5 +1,5 @@
 import type { Adapter, AdapterContext } from "../../../core/adapter.ts";
-import { chatId, type AdapterEvent, type Message } from "../../../core/types.ts";
+import { chatId, type AdapterEvent, type ChatId, type Message } from "../../../core/types.ts";
 import { createInstagramAdapter } from "../adapter.ts";
 import {
   inbox,
@@ -8,6 +8,7 @@ import {
   thread,
   type InstagramMock,
 } from "../mock.test-support.ts";
+import { BOB, installSlideMock, type SlideMock } from "../web/slide-mock.test-support.ts";
 import {
   inboxPage,
   mailboxAnswer,
@@ -26,6 +27,10 @@ export interface Harness {
   readonly gateway: FakeGateway;
   readonly ctx: AdapterContext & { cleanup(): Promise<void> };
   readonly adapter: Adapter;
+  /** The chat `openLive` opens: T1 over REST, its short id 17840001 over GraphQL. */
+  readonly chat: ChatId;
+  /** The GraphQL mock, for a session with a browser UA. */
+  readonly slide: SlideMock | undefined;
   readonly events: AdapterEvent[];
   next(): Promise<AdapterEvent>;
   /** Subscribes the listener that `events` and `next` read. */
@@ -58,6 +63,18 @@ export async function startHarness(
     () => new Response(inboxPage(), { headers: { "content-type": "text/html" } }),
   );
   mock.handle("POST", GRAPHQL, () => new Response(mailboxAnswer(MAILBOX_SEQ)));
+  const browser = stored["userAgent"]?.startsWith("Mozilla/") === true;
+  const slide = browser
+    ? installSlideMock(mock, [
+        {
+          id: "17840001",
+          longId: "340282366841710300949128100000000001",
+          users: [BOB],
+          messages: [{ id: "a1", messageId: "mid.old", sender: BOB.fbid, ms: 1_000, text: "old" }],
+        },
+      ])
+    : undefined;
+  const chat = chatId(browser ? "17840001" : "T1");
   const adapter = createInstagramAdapter(ctx, {
     ...mock.options,
     realtime: {
@@ -79,6 +96,8 @@ export async function startHarness(
     gateway,
     ctx,
     adapter,
+    chat,
+    slide,
     events,
     next: () => new Promise((resolve) => waiting.push(resolve)),
     subscribe: () => {
@@ -86,7 +105,7 @@ export async function startHarness(
     },
     async openLive() {
       await adapter.listChats();
-      await adapter.fetchMessages(chatId("T1"), { limit: 20 });
+      await adapter.fetchMessages(chat, { limit: 20 });
       adapter.subscribe(listener);
       await gateway.reached("sync", gateway.count("sync") + 1);
     },

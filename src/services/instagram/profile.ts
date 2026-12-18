@@ -16,14 +16,10 @@ export const IG_PROFILE = {
   connectionType: "WIFI",
 } as const;
 
-/** The web app's request profile, which a browser login's session presents with its own UA. */
-export const IG_WEB_PROFILE = {
-  origin: "https://www.instagram.com",
-  appId: "936619743392459",
-  asbdId: "129477",
-} as const;
-
-/** Which API a session talks to: `web` for a browser login's session, else `mobile`. */
+/**
+ * Which API a session talks to: `web` (GraphQL on www) for a browser login's session, else
+ * `mobile` (Direct v2 REST on the mobile host).
+ */
 export type IgProfile = "web" | "mobile";
 
 /** The session cookies, the browser login's device cookies, and the UA requests present. */
@@ -77,33 +73,8 @@ export function cookieHeader(session: IgSession): string {
   ].join("; ");
 }
 
-export function originOf(session: IgSession): string {
-  return session.profile === "web" ? IG_WEB_PROFILE.origin : IG_PROFILE.origin;
-}
-
-/** The headers of the session's profile; `wwwClaim` is sent only on the web profile. */
-export function profileHeaders(
-  session: IgSession,
-  wwwClaim: string,
-): Readonly<Record<string, string>> {
-  if (session.profile === "web") {
-    const { origin } = IG_WEB_PROFILE;
-    return {
-      Accept: "*/*",
-      "User-Agent": session.userAgent,
-      "X-IG-App-ID": IG_WEB_PROFILE.appId,
-      "X-ASBD-ID": IG_WEB_PROFILE.asbdId,
-      "X-IG-WWW-Claim": wwwClaim,
-      "X-CSRFToken": session.csrftoken,
-      "X-Requested-With": "XMLHttpRequest",
-      Referer: `${origin}/`,
-      Origin: origin,
-      "Sec-Fetch-Dest": "empty",
-      "Sec-Fetch-Mode": "cors",
-      "Sec-Fetch-Site": "same-origin",
-      Cookie: cookieHeader(session),
-    };
-  }
+/** The mobile profile's headers. */
+export function profileHeaders(session: IgSession): Readonly<Record<string, string>> {
   return {
     "User-Agent": session.userAgent,
     "X-IG-App-ID": IG_PROFILE.appId,

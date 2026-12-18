@@ -1,11 +1,10 @@
 import type { Wait } from "../poller.ts";
+import { WEB_ORIGIN } from "../web/protocol.ts";
 import { DeltaError, parseFrame, type Operation } from "./deltas.ts";
 import { decodeFrames, FrameError, joinFrames, type DgwFrame } from "./frames.ts";
-import type { PageConfig } from "./page-config.ts";
 import { ProtobufError } from "./protobuf.ts";
 
 export const GATEWAY_URL = "wss://gateway.instagram.com/ws/lightspeed";
-export const WEB_ORIGIN = "https://www.instagram.com";
 const PING_EVERY_MS = 10_000;
 /** Three pings without a pong is the 30 s pong timeout. */
 const MAX_MISSED_PONGS = 3;
@@ -16,11 +15,17 @@ const FIRST_REQUEST_ID = 4;
 const WEB_SYNC_USER_AGENT = "WMI Web";
 const DELTA_PROCESSOR_DOC_ID = "27931342966497053";
 
+export interface SocketIds {
+  readonly appId: string;
+  readonly viewerFbid: string;
+  readonly deviceId: string;
+}
+
 export interface SocketSetup {
   readonly url: string;
   readonly cookie: string;
   readonly userAgent: string;
-  readonly page: PageConfig;
+  readonly page: SocketIds;
   /** The mailbox sequence id to subscribe from, and when termsg learned it. */
   readonly seqId: bigint;
   readonly seqAtMs: number;

@@ -1,9 +1,8 @@
 import type { Adapter, AdapterContext, MessagePage } from "../../core/adapter.ts";
 import { AdapterError } from "../../core/errors.ts";
 import type { AdapterEvent, ChatId, Message, MessageId } from "../../core/types.ts";
-import { igClient, type Fetch, type IgClient, type IgParams } from "./api.ts";
+import type { Fetch } from "./api.ts";
 import { realWait, runPolling, type PollSchedule, type PollTiming } from "./poller.ts";
-import { igSession, installUuid } from "./profile.ts";
 import type { LiveMessage } from "./realtime/deltas.ts";
 import {
   INSTAGRAM_REALTIME,
@@ -11,14 +10,10 @@ import {
   runRealtime,
   type RealtimeEndpoints,
 } from "./realtime/supervisor.ts";
-import { sendFailure, sendForm, sentItem } from "./send.ts";
 import { createThreadStore } from "./store.ts";
-import { parseInbox, parseThread, type IgInbox, type IgThread } from "./wire.ts";
+import { openTransport, type Snapshot, type TransportOptions } from "./transport.ts";
 
-export const INBOX_PATH = "/api/v1/direct_v2/inbox/";
-const MAX_INBOX_PAGES = 5;
-const INBOX_PAGE = { limit: 20, thread_message_limit: 5 } as const;
-const THREAD_POLL_LIMIT = 20;
+const LIVE_PAGE_ATTEMPTS = 2;
 
 export interface InstagramOptions extends PollTiming {
   readonly fetch: Fetch;
@@ -37,20 +32,14 @@ export const DEFAULT_INSTAGRAM_OPTIONS: InstagramOptions = {
   realtime: INSTAGRAM_REALTIME,
 };
 
-export async function fetchInbox(client: IgClient, cursor?: string): Promise<IgInbox> {
-  return parseInbox(
-    await client.get(INBOX_PATH, cursor === undefined ? INBOX_PAGE : { ...INBOX_PAGE, cursor }),
-  );
-}
-
-async function fetchThread(client: IgClient, id: ChatId, query: IgParams): Promise<IgThread> {
-  return parseThread(
-    await client.get(`/api/v1/direct_v2/threads/${encodeURIComponent(id)}/`, query),
-  );
-}
+export const transportOptions = (options: InstagramOptions): TransportOptions => ({
+  fetch: options.fetch,
+  inbox: options.inbox,
+  thread: options.thread,
+  web: options.realtime,
+});
 
 export function createInstagramAdapter(ctx: AdapterContext, options: InstagramOptions): Adapter {
-  const session = igSession(ctx.credentials);
   /** The cursor for the items older than each page's oldest message; `null` once history ends. */
   const olderCursors = new Map<MessageId, string | null>();
   const listeners = new Set<(event: AdapterEvent) => void>();
@@ -62,29 +51,26 @@ export function createInstagramAdapter(ctx: AdapterContext, options: InstagramOp
     for (const listener of listeners) listener(event);
   };
   const report = (error: Error): void => emit({ type: "error", error });
-  const client = igClient(session, options.fetch, (update) => {
-    ctx.saveCredentials(update).catch(report);
-  });
+  const { session, transport, pages, graphql } = openTransport(
+    ctx,
+    transportOptions(options),
+    LIVE_PAGE_ATTEMPTS,
+    report,
+  );
   const store = createThreadStore(session.dsUserId);
   const deliver = (messages: readonly Message[]): void => {
     for (const message of messages) emit({ type: "message", message });
   };
+  const absorb = (snapshot: Snapshot | undefined): void => {
+    if (snapshot === undefined) return;
+    store.viewer(snapshot.viewer);
+    deliver(store.fresh(snapshot.threads));
+  };
 
   const startPolling = (): AbortController => {
     const controller = new AbortController();
-    const pollInbox = async (): Promise<void> => {
-      const inbox = await fetchInbox(client);
-      store.viewer(inbox.viewer);
-      deliver(store.fresh(inbox.threads));
-    };
-    const pollThread = async (): Promise<void> => {
-      if (openThread === undefined) return;
-      deliver(store.fresh([await fetchThread(client, openThread, { limit: THREAD_POLL_LIMIT })]));
-    };
-    for (const job of [
-      { schedule: options.inbox, tick: pollInbox, report },
-      { schedule: options.thread, tick: pollThread, report },
-    ]) {
+    for (const poll of transport.polls(() => openThread)) {
+      const job = { schedule: poll.schedule, tick: async () => absorb(await poll.tick()), report };
       runPolling(job, options, controller.signal).catch(report);
     }
     return controller;
@@ -98,12 +84,7 @@ export function createInstagramAdapter(ctx: AdapterContext, options: InstagramOp
     const results = pushed.map((message) => store.live(message));
     deliver(results.flatMap((result) => (result.kind === "new" ? [result.message] : [])));
     if (results.some((result) => result.kind === "unknown")) {
-      fetchInbox(client)
-        .then((inbox) => {
-          store.viewer(inbox.viewer);
-          deliver(store.fresh(inbox.threads));
-        })
-        .catch(report);
+      transport.refresh().then(absorb).catch(report);
     }
   };
 
@@ -121,9 +102,9 @@ export function createInstagramAdapter(ctx: AdapterContext, options: InstagramOp
       },
     };
     runRealtime(
-      endpoints,
+      endpoints.gateway,
       session,
-      { fetch: options.fetch, timing: options, hooks },
+      { pages, graphql, timing: options, hooks },
       controller.signal,
     ).catch(report);
     return controller;
@@ -136,16 +117,9 @@ export function createInstagramAdapter(ctx: AdapterContext, options: InstagramOp
 
   return {
     async listChats() {
-      const threads: IgThread[] = [];
-      let cursor: string | undefined;
-      for (let page = 0; page < MAX_INBOX_PAGES; page += 1) {
-        const inbox = await fetchInbox(client, cursor);
-        store.viewer(inbox.viewer);
-        threads.push(...inbox.threads);
-        cursor = inbox.olderCursor;
-        if (cursor === undefined) break;
-      }
-      return [...store.chats(threads)];
+      const snapshot = await transport.listThreads();
+      store.viewer(snapshot.viewer);
+      return [...store.chats(snapshot.threads)];
     },
     async fetchMessages(id: ChatId, page: MessagePage) {
       const cursor = page.before === undefined ? undefined : olderCursors.get(page.before);
@@ -153,11 +127,7 @@ export function createInstagramAdapter(ctx: AdapterContext, options: InstagramOp
       if (page.before !== undefined && cursor === undefined) {
         throw new AdapterError("unavailable", "reopen the Instagram chat to load older messages");
       }
-      const thread = await fetchThread(
-        client,
-        id,
-        cursor === undefined ? { limit: page.limit } : { limit: page.limit, cursor },
-      );
+      const thread = await transport.thread(id, page.limit, cursor);
       const messages = store.page(thread);
       const oldest = messages[0];
       if (oldest !== undefined) olderCursors.set(oldest.id, thread.olderCursor ?? null);
@@ -165,14 +135,7 @@ export function createInstagramAdapter(ctx: AdapterContext, options: InstagramOp
       return [...messages];
     },
     async send(id: ChatId, text: string) {
-      const uuid = session.profile === "web" ? undefined : await installUuid(ctx.stateDir);
-      const form = sendForm(id, text, uuid);
-      const body = await client
-        .post("/api/v1/direct_v2/threads/broadcast/text/", form)
-        .catch((error: unknown) => {
-          throw sendFailure(error);
-        });
-      return store.sent(id, sentItem(body, { viewerPk: session.dsUserId, text }));
+      return store.sent(id, await transport.send(id, text));
     },
     async search(query: string) {
       return [...store.search(query)];

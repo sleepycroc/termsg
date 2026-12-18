@@ -3,20 +3,17 @@ import { assertNever, type ChatId } from "../../core/types.ts";
 import type { IgParams } from "./api.ts";
 import { isRecord, stringField, type IgItem, type JsonObject } from "./wire.ts";
 
-/** A mobile-style offline threading id: milliseconds shifted left 22 bits plus 22 random bits. */
-function offlineThreadingId(): string {
+/** An offline threading id: milliseconds shifted left 22 bits plus 22 random bits. */
+export function offlineThreadingId(): string {
   const [random = 0] = crypto.getRandomValues(new Uint32Array(1));
   return ((BigInt(Date.now()) << 22n) | BigInt(random & 0x3fffff)).toString();
 }
 
-/**
- * One send's form. The idempotency token is generated here once and never reused. The mobile
- * profile adds the install's `_uuid`; the web profile has none.
- */
-export function sendForm(threadId: ChatId, text: string, uuid: string | undefined): IgParams {
+/** One REST send's form, with the install's `_uuid`. Its token is generated once, never reused. */
+export function sendForm(threadId: ChatId, text: string, uuid: string): IgParams {
   const token = offlineThreadingId();
   return {
-    ...(uuid === undefined ? {} : { _uuid: uuid }),
+    _uuid: uuid,
     action: "send_item",
     thread_ids: JSON.stringify([threadId]),
     text,
