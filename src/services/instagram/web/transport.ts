@@ -52,7 +52,8 @@ export function webTransport(deps: {
   const { session, graphql } = deps;
   const people = new Map<string, string>();
   const known = new Map<string, WebThread>();
-  const activity = new Map<string, number>();
+  /** Last activity per thread as of its last full read; inbox reads never move it. */
+  const fullyRead = new Map<string, number>();
 
   const learn = (thread: WebThread): void => {
     for (const user of thread.viewer === undefined
@@ -85,7 +86,6 @@ export function webTransport(deps: {
     const name = page.username ?? named?.name ?? session.dsUserId;
     const viewer =
       fbid === undefined ? { pk: session.dsUserId, name } : { pk: session.dsUserId, name, fbid };
-    for (const thread of threads) activity.set(thread.id, thread.activityMs);
     return { viewer, threads };
   };
 
@@ -98,6 +98,7 @@ export function webTransport(deps: {
     const thread = slideThread(child(data, DETAIL), people);
     if (thread === undefined) throw new AdapterError("unavailable", "Instagram returned no thread");
     learn(thread);
+    fullyRead.set(thread.id, thread.activityMs);
     return thread;
   };
   const older = async (id: ChatId, cursor: string): Promise<IgThread> => {
@@ -138,12 +139,11 @@ export function webTransport(deps: {
     },
     polls(openThread) {
       const tick = async (): Promise<Snapshot> => {
-        const before = new Map(activity);
         const snapshot = await refresh();
         const open = openThread();
         const threads = await Promise.all(
           snapshot.threads.map(async (thread) => {
-            const seen = before.get(thread.id);
+            const seen = fullyRead.get(thread.id);
             const moved = seen !== undefined && thread.activityMs > seen;
             return thread.id === open && moved ? detail(open) : thread;
           }),

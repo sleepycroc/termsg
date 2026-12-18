@@ -52,6 +52,25 @@ describe("polling a browser login's session", () => {
     expect(s.slide.names().filter((name) => name === "IGDThreadDetailQuery")).toHaveLength(2);
   });
 
+  test("an inbox read between polls does not hide the open thread's move from the next poll", async () => {
+    s = await startWebSession();
+    const adapter = s.adapter();
+    await adapter.listChats();
+    await adapter.fetchMessages(chatId(BOB_THREAD), { limit: 20 });
+    const log = eventLog();
+    adapter.subscribe(log.listener);
+    await s.mock.waits.tick(INBOX_MS);
+    const burst = Array.from({ length: 7 }, (_, n) => text(`c${n}`, BOB.fbid, 3_000 + n, `c${n}`));
+    s.slide.threads[0]?.messages.push(...burst);
+
+    await adapter.listChats();
+    await s.mock.waits.tick(INBOX_MS);
+
+    // The list read took in the inbox's five newest stubs; only the full read brings the older two.
+    expect(log.seen.map(textOf)).toEqual(["c0", "c1"]);
+    expect(s.slide.names().at(-1)).toBe("IGDThreadDetailQuery");
+  });
+
   test("a thread that is not open yields the inbox's up-to-five newest messages", async () => {
     s = await startWebSession();
     const adapter = s.adapter();
