@@ -29,6 +29,10 @@ export interface MockThread {
   readonly readMs?: number;
   /** Leaves out `viewer`, so only the page names the owner's interop id. */
   readonly noViewer?: boolean;
+  /** Leaves out the owner's read receipt. */
+  readonly noReceipt?: boolean;
+  /** Also listed in `pinned_threads_v2`, as Instagram does for a pinned thread. */
+  readonly pinned?: boolean;
 }
 
 export const OWNER: MockUser = { id: "111", fbid: "9111", username: "owner.ig", fullName: "Owner" };
@@ -73,9 +77,10 @@ export function thread(t: MockThread, messages: Json): Json {
     viewer_id: OWNER.id,
     last_activity_timestamp_ms: String(lastMs(t)),
     marked_as_unread: t.markedUnread === true,
-    slide_read_receipts: [
-      { participant_fbid: OWNER.fbid, watermark_timestamp_ms: String(t.readMs ?? lastMs(t)) },
-    ],
+    slide_read_receipts:
+      t.noReceipt === true
+        ? []
+        : [{ participant_fbid: OWNER.fbid, watermark_timestamp_ms: String(t.readMs ?? lastMs(t)) }],
     slide_messages: messages,
   };
 }

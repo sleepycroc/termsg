@@ -70,10 +70,17 @@ describe("the chat list of a browser login's session", () => {
     ["marked unread", { markedUnread: true }, 1],
     ["read up to an older message", { readMs: 1_000 }, 1],
     ["read up to the last activity", { readMs: 2_000 }, 0],
+    ["the owner has no read receipt", { noReceipt: true }, 1],
   ])("is unread when %s", async (_, more, unread) => {
     s = await startWebSession([bobThread(more)]);
     const [chat] = await s.adapter().listChats();
     expect(chat?.unread).toBe(unread);
+  });
+
+  test("lists a pinned thread once, though it is in both the folder and the pinned list", async () => {
+    s = await startWebSession([bobThread({ pinned: true })]);
+    const chats = await s.adapter().listChats();
+    expect(chats.map((chat): string => chat.id)).toEqual([BOB_THREAD]);
   });
 
   test("marks the owner's message as theirs through IG_USER_EIMU when the thread names no viewer", async () => {

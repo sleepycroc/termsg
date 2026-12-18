@@ -97,7 +97,9 @@ export function installSlideMock(mock: InstagramMock, threads: MockThread[]): Sl
             get_slide_mailbox_for_iris_subscription: {
               ...mailbox,
               threads_by_folder: folder,
-              pinned_threads_v2: [],
+              pinned_threads_v2: sorted
+                .filter((t) => t.pinned === true)
+                .map((t) => ({ id: t.id, as_ig_direct_thread: thread(t, messagePage(t, 0, 5)) })),
             },
           },
         };
