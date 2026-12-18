@@ -51,6 +51,7 @@ describe("an Instagram refusal names its reason", () => {
   });
 
   test.each([
+    ["message", { message: "Blocked", error_type: "some_type" }, "Blocked"],
     ["error_type", { error_type: "invalid_request", error_title: "t" }, "invalid_request"],
     ["error_title", { message: "", error_title: "Not allowed" }, "Not allowed"],
     ["feedback_message", { feedback_message: "Try later" }, "Try later"],
