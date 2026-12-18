@@ -242,7 +242,7 @@ export function inboxPage(): string {
     '["PolarisViewer",[],{"data":{"fbid":"17841400000000111","username":"owner.ig"},"id":"111"},7001]',
     '["LSD",[],{"token":"lsd-qa"},323]',
     '["DTSGInitData",[],{"token":"dtsg-qa","async_get_token":"x"},258]',
-    '["CurrentUserInitialData",[],{"APP_ID":"936619743392459","USER_ID":"111"},270]',
+    '["CurrentUserInitialData",[],{"APP_ID":"936619743392459","USER_ID":"111","NON_FACEBOOK_USER_ID":"17841400000000111","IG_USER_EIMU":"9111"},270]',
   ];
   return `<!doctype html><script>require([${entries.join(",")}]);</script>`;
 }

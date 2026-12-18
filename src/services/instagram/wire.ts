@@ -12,17 +12,17 @@ export function stringField(object: JsonObject, key: string): string | undefined
 }
 
 /** Instagram sends ids and microsecond timestamps as strings or as numbers. */
-function idField(object: JsonObject, key: string): string | undefined {
+export function idField(object: JsonObject, key: string): string | undefined {
   const value = object[key];
   if (typeof value === "number" && Number.isSafeInteger(value)) return String(value);
   return typeof value === "string" && /^\d+$/.test(value) ? value : undefined;
 }
 
-function records(value: unknown): readonly JsonObject[] {
+export function records(value: unknown): readonly JsonObject[] {
   return Array.isArray(value) ? value.filter(isRecord) : [];
 }
 
-function child(object: JsonObject, key: string): JsonObject {
+export function child(object: JsonObject, key: string): JsonObject {
   const value = object[key];
   return isRecord(value) ? value : {};
 }
@@ -60,10 +60,31 @@ export interface IgInbox {
   readonly olderCursor?: string;
 }
 
+/** What a message that is not plain text shows, whichever API it came from. */
+export const PLACEHOLDER = {
+  link: "[링크]",
+  photo: "[사진]",
+  video: "[동영상]",
+  viewOnce: "[사라지는 사진/동영상]",
+  post: "[게시물]",
+  reel: "[릴스]",
+  story: "[스토리]",
+  voice: "[음성 메시지]",
+  gif: "[GIF]",
+  sticker: "[스티커]",
+  like: "[좋아요]",
+  notice: "[알림]",
+  unsupported: "[지원하지 않는 메시지]",
+} as const;
+
+export const withLink = (text: string | undefined): string =>
+  text === undefined ? PLACEHOLDER.link : `${PLACEHOLDER.link} ${text}`;
+
 function linkText(item: JsonObject): string {
   const link = child(item, "link");
-  const text = stringField(link, "text") ?? stringField(child(link, "link_context"), "link_url");
-  return text === undefined ? "[링크]" : `[링크] ${text}`;
+  return withLink(
+    stringField(link, "text") ?? stringField(child(link, "link_context"), "link_url"),
+  );
 }
 
 export function itemText(item: JsonObject): string {
@@ -74,27 +95,27 @@ export function itemText(item: JsonObject): string {
     case "link":
       return linkText(item);
     case "media":
-      return child(item, "media")["media_type"] === 2 ? "[동영상]" : "[사진]";
+      return child(item, "media")["media_type"] === 2 ? PLACEHOLDER.video : PLACEHOLDER.photo;
     case "raven_media":
     case "visual_media":
-      return "[사라지는 사진/동영상]";
+      return PLACEHOLDER.viewOnce;
     case "media_share":
-      return "[게시물]";
+      return PLACEHOLDER.post;
     case "clip":
-      return "[릴스]";
+      return PLACEHOLDER.reel;
     case "story_share":
     case "reel_share":
-      return "[스토리]";
+      return PLACEHOLDER.story;
     case "voice_media":
-      return "[음성 메시지]";
+      return PLACEHOLDER.voice;
     case "animated_media":
-      return "[GIF]";
+      return PLACEHOLDER.gif;
     case "like":
-      return "[좋아요]";
+      return PLACEHOLDER.like;
     case "action_log":
-      return stringField(child(item, "action_log"), "description") ?? "[알림]";
+      return stringField(child(item, "action_log"), "description") ?? PLACEHOLDER.notice;
     default:
-      return "[지원하지 않는 메시지]";
+      return PLACEHOLDER.unsupported;
   }
 }
 

@@ -23,20 +23,19 @@ type Reply = Response | Readonly<Record<string, unknown>>;
 const WEB_APP_ID = "936619743392459";
 const MISMATCH = { message: "useragent mismatch", status: "fail" } as const;
 
-/**
- * Instagram's pairing of host and client, as the mock enforces it: the mobile host takes only the
- * app's UA and never the web app id; the web host's `/api/v1/` takes only a browser UA with the
- * web app id and a csrf header.
- */
+/** The mobile host takes only the app's UA and never the web app id, as Instagram does. */
 function refused({ target, headers }: RecordedRequest): boolean {
   const appUa = (headers.get("user-agent") ?? "").startsWith("Instagram ");
   const appId = headers.get("x-ig-app-id");
-  if (target.hostname === "i.instagram.com") return !appUa || appId === WEB_APP_ID;
-  if (target.hostname === "www.instagram.com" && target.pathname.startsWith("/api/v1/")) {
-    return appUa || appId !== WEB_APP_ID || (headers.get("x-csrftoken") ?? "") === "";
-  }
-  return false;
+  return target.hostname === "i.instagram.com" && (!appUa || appId === WEB_APP_ID);
 }
+
+/** What www answered the owner for `/api/v1/direct_v2/inbox/`, which exists only on the mobile host. */
+export const NOT_FOUND_PAGE =
+  '<!DOCTYPE html><html lang="en" class="no-js not-logged-in"><head><title>Page not found • Instagram</title></head><body></body></html>';
+
+const missingOnWww = ({ target }: RecordedRequest): boolean =>
+  target.hostname === "www.instagram.com" && target.pathname.startsWith("/api/v1/direct_v2/");
 type Handler = (request: RecordedRequest) => Reply;
 
 interface PendingWait {
@@ -121,6 +120,12 @@ export function startInstagramMock(): InstagramMock {
       const recorded = { method: request.method, target, headers, query, form };
       requests.push(recorded);
       if (refused(recorded)) return Response.json(MISMATCH, { status: 400 });
+      if (missingOnWww(recorded)) {
+        return new Response(NOT_FOUND_PAGE, {
+          status: 404,
+          headers: { "content-type": "text/html; charset=utf-8" },
+        });
+      }
       const reply = handlers.get(`${request.method} ${target.pathname}`)?.(recorded) ?? {
         status: "fail",
         message: "no mock handler",

@@ -1,7 +1,7 @@
 import type { Credentials } from "../../core/adapter.ts";
 import { AdapterError } from "../../core/errors.ts";
 import { answerOf, classify } from "./failure.ts";
-import { originOf, profileHeaders, type IgSession } from "./profile.ts";
+import { IG_PROFILE, profileHeaders, type IgSession } from "./profile.ts";
 import type { JsonObject } from "./wire.ts";
 
 const REQUEST_TIMEOUT_MS = 20_000;
@@ -21,7 +21,7 @@ function encode(params: IgParams): URLSearchParams {
   );
 }
 
-async function exchange(fetcher: Fetch, request: Request): Promise<Response> {
+export async function exchange(fetcher: Fetch, request: Request): Promise<Response> {
   try {
     return await fetcher(request);
   } catch (error) {
@@ -31,19 +31,13 @@ async function exchange(fetcher: Fetch, request: Request): Promise<Response> {
   }
 }
 
-/** Every cookie and token value a request carries, for redacting a response shown in an error. */
-function sentSecrets(session: IgSession, wwwClaim: string): readonly string[] {
-  return [
-    session.sessionid,
-    session.csrftoken,
-    session.dsUserId,
-    ...Object.values(session.device),
-    ...(wwwClaim === "0" ? [] : [wwwClaim]),
-  ];
+/** Every cookie value a request carries, for redacting a response shown in an error. */
+export function sentSecrets(session: IgSession): readonly string[] {
+  return [session.sessionid, session.csrftoken, session.dsUserId, ...Object.values(session.device)];
 }
 
 /** The session with the `csrftoken` and `rur` a response set, and the credentials that changed. */
-function rotated(
+export function rotated(
   session: IgSession,
   response: Response,
 ): { readonly session: IgSession; readonly update: Credentials } | undefined {
@@ -70,10 +64,9 @@ function rotated(
 }
 
 /**
- * A Direct v2 client for one session, on the session's profile. It never retries: polling backs
- * off on `rate_limited`, and a send must never be repeated automatically. A response that rotates
- * `csrftoken` or `rur` changes the next requests and is reported to `onRotate`; the web profile's
- * `X-IG-WWW-Claim` starts at `0` and follows `x-ig-set-www-claim`, in memory only.
+ * A Direct v2 client for one manual-entry session, on the mobile host. It never retries: polling
+ * backs off on `rate_limited`, and a send must never be repeated automatically. A response that
+ * rotates `csrftoken` or `rur` changes the next requests and is reported to `onRotate`.
  */
 export function igClient(
   session: IgSession,
@@ -81,16 +74,15 @@ export function igClient(
   onRotate?: (update: Credentials) => void,
 ): IgClient {
   let current = session;
-  let wwwClaim = "0";
 
   const call = async (path: string, init: RequestInit): Promise<JsonObject> => {
-    const url = new URL(path, originOf(current));
-    const secrets = sentSecrets(current, wwwClaim);
+    const url = new URL(path, IG_PROFILE.origin);
+    const secrets = sentSecrets(current);
     const response = await exchange(
       fetcher,
       new Request(url.href, {
         ...init,
-        headers: profileHeaders(current, wwwClaim),
+        headers: profileHeaders(current),
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       }),
     );
@@ -99,7 +91,6 @@ export function igClient(
       current = rotation.session;
       onRotate?.(rotation.update);
     }
-    wwwClaim = response.headers.get("x-ig-set-www-claim") || wwwClaim;
     const answer = await answerOf(response);
     const { body } = answer;
     if (response.ok && body !== undefined && body["status"] === "ok") return body;

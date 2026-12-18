@@ -14,9 +14,7 @@ import {
 
 const INBOX = "/api/v1/direct_v2/inbox/";
 const SEND = "/api/v1/direct_v2/threads/broadcast/text/";
-const BROWSER_UA = "Mozilla/5.0 (Macintosh) AppleWebKit/537.36 Chrome/140.0.0.0 Safari/537.36";
 const DEVICE = { mid: "mid-secret-1", ig_did: "did-secret-2" };
-const CLAIM = "hmac.AR-claim-secret";
 
 let mock: InstagramMock;
 let ctx: AdapterContext & { cleanup(): Promise<void> };
@@ -27,7 +25,7 @@ beforeEach(async () => {
   const base = await tempContext();
   ctx = {
     ...base,
-    credentials: { ...COOKIES, userAgent: BROWSER_UA, deviceCookies: JSON.stringify(DEVICE) },
+    credentials: { ...COOKIES, deviceCookies: JSON.stringify(DEVICE) },
   };
   adapter = createInstagramAdapter(ctx, mock.options);
 });
@@ -73,15 +71,13 @@ describe("an Instagram refusal names its reason", () => {
     let calls = 0;
     mock.handle("GET", INBOX, () => {
       calls += 1;
-      if (calls === 1)
-        return Response.json(inbox([]), { headers: { "x-ig-set-www-claim": CLAIM } });
+      if (calls === 1) return Response.json(inbox([]));
       const echoed = [
         COOKIES.sessionid,
         decodeURIComponent(COOKIES.sessionid),
         COOKIES.csrftoken,
         DEVICE.mid,
         DEVICE.ig_did,
-        CLAIM,
       ].join(" ");
       return answer(400, JSON.stringify({ status: "fail", echo: echoed, pad: "x".repeat(300) }));
     });
@@ -96,7 +92,6 @@ describe("an Instagram refusal names its reason", () => {
       COOKIES.csrftoken,
       DEVICE.mid,
       DEVICE.ig_did,
-      CLAIM,
     ]) {
       expect(shown).not.toContain(secret);
     }
@@ -114,7 +109,7 @@ describe("an Instagram refusal names its reason", () => {
     expect(await rejection(adapter.listChats())).toMatchObject({ kind: "network" });
   });
 
-  test("a refused send on the web profile is not_sent with Instagram's reason", async () => {
+  test("a refused send is not_sent with Instagram's reason", async () => {
     mock.handle("POST", SEND, () =>
       answer(400, JSON.stringify({ message: "Thread is restricted", status: "fail" })),
     );
