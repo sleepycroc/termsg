@@ -7,31 +7,72 @@ It never asks for or stores your password: you type it into Instagram's own page
 
 - The official Instagram Messaging API serves only business and creator accounts after Meta review, so it cannot read a personal inbox.
 - Logging in to the private mobile API with a password triggers security checkpoints and would mean storing the password.
-- termsg instead sends your session cookies to Instagram's Direct v2 REST endpoints (`/api/v1/direct_v2/...`) with one
-  of two request profiles, chosen by how you connected (see [Request profiles](#request-profiles)). Both live in one
-  place, `src/services/instagram/profile.ts`, so they can be adjusted after the live test.
-- The browser itself does DMs through GraphQL with rotating `doc_id`s, which changes too often to depend on.
+- termsg instead reuses your session cookies on the API that matches how you connected (see
+  [Which API each login uses](#which-api-each-login-uses)).
 
-## Request profiles
+Nothing here has been verified against live Instagram. Everything below follows the public source of the
+open-source bridge [mautrix-meta](https://github.com/mautrix/meta) (commit `3fd0a30`), and termsg's tests run
+against local mocks written from that reading; your first real session is the real test.
 
-Instagram pairs each API host with one kind of client: `i.instagram.com` answers a browser user agent with
-`400 {"message":"useragent mismatch"}`, and public browser-session clients call `www.instagram.com` instead.
+## Which API each login uses
 
-| Login       | Profile | Host                        | User agent and headers                                                                                                                                                                                                                                         |
-| ----------- | ------- | --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `브라우저`  | web     | `https://www.instagram.com` | the browser's own user agent, `X-IG-App-ID: 936619743392459`, `X-CSRFToken`, `X-IG-WWW-Claim`, `X-ASBD-ID: 129477`, `X-Requested-With: XMLHttpRequest`, `Referer`/`Origin: https://www.instagram.com`, `Accept: */*`, `Sec-Fetch-*` (empty, cors, same-origin) |
-| `직접 입력` | mobile  | `https://i.instagram.com`   | the Android app's user agent, `X-IG-App-ID: 567067343352427`, `X-IG-Capabilities`, `X-IG-Connection-Type`, `X-CSRFToken`                                                                                                                                       |
+| Login       | API                                      | Host                        |
+| ----------- | ---------------------------------------- | --------------------------- |
+| `브라우저`  | the web app's GraphQL (`/api/graphql`)   | `https://www.instagram.com` |
+| `직접 입력` | Direct v2 REST (`/api/v1/direct_v2/...`) | `https://i.instagram.com`   |
 
-- A session is web when a browser user agent was stored with it: one that is not empty, has no line break and does
-  not start with `Instagram `. Anything else is mobile. A `직접 입력` reconnect stores no user agent, so an old
-  browser one never carries over.
-- Both profiles use the same paths and send the session and device cookies. A send posts the same form to
-  `/api/v1/direct_v2/threads/broadcast/text/`; the mobile profile adds the install's `_uuid`, the web one does not.
-  No public source confirms that this REST send works on the web host; sending over the realtime channel instead is
-  [#79](https://github.com/sleepycroc/termsg/issues/79).
-- `X-IG-WWW-Claim` starts at `0` and then follows the `x-ig-set-www-claim` header of Instagram's answers. It lives
-  only in memory, so the account check when you connect always sends `0`.
-- A headless QA run stores a `HeadlessChrome` user agent. That is fine against the local mock the tests use.
+- A session is a browser login's when a browser user agent was stored with it: one that is not empty, has no line
+  break and does not start with `Instagram `. Anything else is a manual-entry session. A `직접 입력` reconnect
+  stores no user agent, so an old browser one never carries over.
+- Direct v2 REST exists only on the mobile host, which answers a browser user agent with
+  `400 {"message":"useragent mismatch"}`; `www.instagram.com/api/v1/direct_v2/inbox/` answers its logged-out
+  `404` page. So a browser login's session never calls `/api/v1/direct_v2/`.
+
+### Browser login: web GraphQL
+
+termsg loads `https://www.instagram.com/direct/inbox/` once and reads the request tokens (`DTSGInitData`, `LSD`), the
+device id, the web app id and the viewer (`PolarisViewer`) from its config entries. A page without `PolarisViewer`
+means the session is logged out. Every call is then a form `POST` to `/api/graphql` with `__a=1`, `__d=www`, `__user`,
+`fb_dtsg`, `lsd`, `fb_api_caller_class=RelayModern`, the operation's `fb_api_req_friendly_name` and `doc_id`,
+`variables` (JSON) and `server_timestamps=true`, and the headers `X-CSRFToken`, `X-FB-LSD`, `X-FB-Friendly-Name`,
+`X-IG-App-ID` (the page's, else `936619743392459`), `X-ASBD-ID: 129477`, `X-IG-WWW-Claim`, `Origin`, `Referer`
+(`/direct/inbox/`), `Sec-Fetch-*` (empty, cors, same-origin) and `Accept: */*`, with the browser's user agent and
+the session and device cookies.
+
+| What                 | Operation                    |
+| -------------------- | ---------------------------- |
+| check, list and poll | `PolarisDirectInboxQuery`    |
+| open a chat          | `IGDThreadDetailQuery`       |
+| older messages       | `IGDMessageListOffMsysQuery` |
+| send text            | `IGDirectTextSendMutation`   |
+
+- Each operation has a `doc_id`, a hash of the web app's current bundle. Instagram can retire one with any web
+  deploy; the error then names the operation. All four live in `src/services/instagram/web/protocol.ts`.
+- A chat's id is the thread's short id, the same id the realtime socket names it by.
+- `X-IG-WWW-Claim` starts at `0` and follows the `x-ig-set-www-claim` header of Instagram's answers, in memory only.
+- termsg sends the smaller request envelope above, without `jazoest`, `__dyn`, `__csr` or `__req`, which mautrix marks
+  as not required. A send may need more than reads do; that is unverified.
+- Threads with end-to-end encryption may not appear in these queries at all. They are unsupported and unverified.
+
+| Instagram answers                                       | termsg shows                                                                    |
+| ------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| code `1675004`, or HTTP `429`                           | `rate_limited`; polling backs off                                               |
+| code `1357001`, a login redirect, a cleared `sessionid` | `인스타 로그인이 풀렸어요. /연결 인스타 를 다시 해 주세요`                      |
+| a `/challenge/` or `/checkpoint/` redirect              | `인스타가 본인 확인을 원해요. 창을 다시 열게요`                                 |
+| code `1357004` (reload the page)                        | termsg loads the page again and retries once; a second `1357004` is unavailable |
+| code `1357031`                                          | `인스타가 이 내용을 보여 주지 않았어요`                                         |
+| any other error without usable data                     | `Instagram <operation>: <message>`                                              |
+| HTTP `4xx` without JSON, or `5xx`                       | as for Direct v2 below, or a network error                                      |
+
+Partial errors beside usable data are ignored. Page reloads happen only on `1357004` and on a realtime reconnect,
+and concurrent ones share one request; a live session loads a page without the viewer once more before it counts as
+logged out.
+
+### Manual entry: Direct v2 REST
+
+The mobile profile: the Android app's user agent, `X-IG-App-ID: 567067343352427`, `X-IG-Capabilities`,
+`X-IG-Connection-Type` and `X-CSRFToken`, with the session cookies. It lives in `src/services/instagram/profile.ts`.
+A send posts `/api/v1/direct_v2/threads/broadcast/text/` with the install's `_uuid`.
 
 When Instagram refuses a request, termsg shows its reason: the answer's `message`, `error_type`, `error_title` or
 `feedback_message`, else `HTTP <status>` and the first 200 characters of the answer, with every cookie and token value
@@ -42,8 +83,11 @@ that was sent replaced by `[redacted]`. `useragent mismatch` shows
 
 This is unofficial. Instagram may ask you to log in again, show a security challenge, or restrict the account.
 termsg receives new messages over Instagram's web realtime socket (see [Real-time messages](#real-time-messages)) and
-polls only while that socket is down: slowly (inbox every 30 s plus jitter, the open chat every 10 s, doubling the
-delay after a `429`). It never resends a message by itself.
+polls only while that socket is down: slowly (inbox every 30 s plus jitter, doubling the delay after a `429`). A
+manual-entry session also reads the open chat every 10 s. A browser login's session reads only the inbox; when the
+open chat's last activity moved it reads that chat in full, and any other chat shows at most the inbox's five newest
+messages per poll, the rest when you open it. termsg never resends a message by itself; a browser login's send
+refused with `1357004` is sent once more with the same offline threading id, as mautrix does.
 
 ## Real-time messages
 
@@ -52,12 +96,16 @@ While a chat list or chat is open, termsg keeps one connection to the socket tha
 [mautrix-meta](https://github.com/mautrix/meta) (`pkg/instameow`) does; the protocol is undocumented by Meta.
 
 1. termsg loads `https://www.instagram.com/direct/inbox/` with your cookies and user agent and reads the app id,
-   the device id, your account's Meta-side id and the two request tokens that page carries.
+   the device id, your account's Meta-side id and the two request tokens that page carries. A browser login's
+   session shares this page with its GraphQL calls; every reconnect loads it again. A page without the socket's
+   ids leaves termsg polling.
 2. It asks Instagram's web API (`/api/graphql`, the inbox query the web app uses) for your mailbox's current
    sequence id.
 3. It opens the socket with the same cookies and subscribes to your mailbox from that sequence id.
 4. Instagram pushes changes as protobuf messages; every new message in them is matched to a chat by the thread's
-   `thread_v2_id` and to a sender by `interop_messaging_user_fbid`, then shown at once. A message in a chat termsg
+   short id (`thread_v2_id` over REST, the chat id itself over GraphQL) and to a sender by
+   `interop_messaging_user_fbid`, then shown at once. Your own id comes from a thread's `viewer`, else from the
+   page's `IG_USER_EIMU`. A message in a chat termsg
    has not loaded yet makes termsg read the inbox once to find that chat. termsg remembers the newest sequence id it
    saw and resubscribes from there after a reconnect, so nothing pushed in between is lost; when Instagram says that
    id is too old, termsg asks for a fresh one.
@@ -107,11 +155,11 @@ follows that reading of the protocol, not that Instagram behaves the same; your 
 The browser login also keeps, when Instagram set them, the optional cookies `mid`, `ig_did`, `datr`, `shbid`,
 `shbts` and `rur` as one hidden secret, `deviceCookies` (JSON, in the credential store like the other secrets),
 and the browser's user agent as the hidden field `userAgent` in `config.json`. Every Instagram request then
-uses that user agent and the web profile, and sends the device cookies after the session cookies. When Instagram answers with a new
+uses that user agent and web GraphQL, and sends the device cookies after the session cookies. When Instagram answers with a new
 `csrftoken` or `rur` cookie, termsg saves it (`csrftoken` as its own secret, `rur` inside `deviceCookies`).
 The next browser login sets `mid`, `ig_did` and `datr` in the fresh profile before the login page opens, so
 Instagram sees a device it knows instead of a new one each time. `직접 입력` stores none of them and keeps the
-mobile app's user agent and the mobile profile.
+mobile app's user agent and Direct v2 REST.
 
 While it waits, termsg prints `브라우저에서 로그인하세요.`. `/취소` (or Esc), or closing the login window before you
 have logged in, stops it with nothing saved; closing the window shows `로그인을 취소했어요`.
@@ -156,16 +204,21 @@ Paste them into termsg's Instagram connect screen. Keep `sessionid` exactly as s
 Logging out of Instagram in that browser ends the session, so later reconnect with fresh cookies.
 
 termsg checks the cookies by loading the first page of your inbox and shows your username as the account.
+After `브라우저` that is the page's `PolarisViewer` username, else a thread's viewer, else `ds_user_id`; an empty
+inbox still passes.
 A stable random device id (`_uuid`) is created once and kept in termsg's Instagram state directory.
 
 ## What termsg shows
 
-- Chats: the newest inbox threads (up to 100), titled by the thread name or the other person's username.
-  Unread is shown as 1 for a thread Instagram marks unread.
+- Chats: the newest inbox threads, titled by the thread name or the other people's names. Manual entry lists up to
+  100; a browser login lists the inbox's first page only. Unread is shown as 1 for a thread Instagram marks unread,
+  and after a browser login also when your read mark is older than the thread's last activity.
 - Messages: text as written; other items as labels such as `[사진]`, `[동영상]`, `[링크] ...`, `[게시물]`, `[릴스]`,
-  `[스토리]`, `[음성 메시지]`, `[GIF]`, `[좋아요]`, and `[지원하지 않는 메시지]` for anything unknown.
+  `[스토리]`, `[음성 메시지]`, `[GIF]`, `[스티커]`, `[좋아요]`, and `[지원하지 않는 메시지]` for anything
+  unknown. A browser login pages history 20 messages at a time.
 - Search: matches the titles and recent message text of chats termsg has already loaded; there is no server search.
-- Send: text only. A send counts as sent only when Instagram answers `status=ok` with a `payload.item_id`.
+- Send: text only. Over REST a send counts as sent only when Instagram answers `status=ok` with a `payload.item_id`;
+  over GraphQL, only with the sent message's id.
 
 ## Owner live-test checklist
 
@@ -176,8 +229,9 @@ Run these once with your own account and report anything that fails, with the er
    page used the desktop layout, and whether the window closed by itself after the login.
    Connect with `브라우저` a second time and report whether Instagram treated it as a known device (no new-login
    mail or prompt).
-   - A `브라우저` login talks to `www.instagram.com` with the web profile; `직접 입력` talks to `i.instagram.com`.
-     Report which login you used with any error; `src/services/instagram/profile.ts` decides the profile.
+   - A `브라우저` login talks to `www.instagram.com/api/graphql`; `직접 입력` talks to `i.instagram.com`.
+     Report which login you used with any error. An error naming an operation such as
+     `IGDThreadDetailQuery` may mean its `doc_id` was retired.
    - `login_required`: Instagram rejected the cookies on that profile. Report it.
    - `checkpoint_required` or `challenge_required`: Instagram wants a security check. Open Instagram in the browser, pass the check, copy fresh cookies, reconnect, and report that it happened.
    - HTTP `400` or `403`: report the status and the reason or body text shown after it (secrets are already
@@ -186,8 +240,8 @@ Run these once with your own account and report anything that fails, with the er
 3. Open a long thread and page back. Expect older messages in order, photos and videos as `[사진]` / `[동영상]`.
    Report any item shown as `[지원하지 않는 메시지]` and what it really was.
 4. Send a short text to a test account or a friend who expects it. Expect it to appear once in the Instagram app.
-   After a `브라우저` login this is the first real test of the REST send on the web host; report any refusal text.
-   If termsg reports the send as uncertain because the answer had no `payload.item_id`, report that and check the app before sending again.
+   After a `브라우저` login this is the first real test of `IGDirectTextSendMutation`; report any refusal text.
+   If termsg reports the send as uncertain, report that and check the app before sending again.
 5. Have someone message you while the chat is open. Expect it within a second or two, in that chat and in any other.
    If it takes about 10 seconds (or about 40 in another chat), the realtime socket is not working and termsg is
    polling: report it, with any error line termsg showed.
