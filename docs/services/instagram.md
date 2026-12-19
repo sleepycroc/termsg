@@ -30,14 +30,35 @@ against local mocks written from that reading; your first real session is the re
 
 ### Browser login: web GraphQL
 
-termsg loads `https://www.instagram.com/direct/inbox/` once and reads the request tokens (`DTSGInitData`, `LSD`), the
-device id, the web app id and the viewer (`PolarisViewer`) from its config entries. A page without `PolarisViewer`
-means the session is logged out. Every call is then a form `POST` to `/api/graphql` with `__a=1`, `__d=www`, `__user`,
+GraphQL needs the request tokens (`DTSGInitData`, else `DTSGInitialData`, and `LSD`), the device id, the web app id
+and, when the page has it, the viewer (`PolarisViewer`, `CurrentUserInitialData`) from the inbox page's config
+entries. The browser login reads that page in its own browser and stores what it found as `pageConfig` (see
+[Log in with a browser](#log-in-with-a-browser)), so a session normally never loads the page itself.
+
+- **Reading the page.** termsg takes every `<script type="application/json">`, decodes it as JSON and walks
+  `require` → `ScheduledServerJS` `handle` → `__bbox` (`require` and `define`), reading each define entry
+  `[name, deps, value, id]` by position, as mautrix does. A page without the viewer is no logout: the GraphQL inbox
+  query decides that. A page without the two tokens is an error that describes the page (see below).
+- **Loading it over HTTP** happens only when no `pageConfig` is stored (a login from before this change), once, and
+  when GraphQL answers code `1357004`. The request looks like a Chrome navigation: the full navigation `Accept`,
+  `Sec-Fetch-Dest: document`, `Sec-Fetch-Mode: navigate`, `Sec-Fetch-Site: none`, `Sec-Fetch-User: ?1`,
+  `Upgrade-Insecure-Requests: 1`, `Accept-Language`, `dpr`, `viewport-width`, `x-asbd-id` and the client hints, with no
+  API headers. termsg follows at most 5 redirects itself, only to https on `instagram.com`, and judges each one (see
+  below). A reload keeps the viewer fields the new page lacks. After a failed load termsg waits 1 minute before the
+  next one, doubling up to 15; it keeps using the config it has meanwhile. A realtime reconnect never loads the page.
+- **Cookies.** Every request sends the whole `instagram.com` cookie jar of the browser login (`cookieJar`), and every
+  cookie Instagram sets is merged into it and saved; an expired one is dropped. Older logins send the session and
+  device cookies instead.
+- **Client hints.** `sec-ch-ua`, `sec-ch-ua-mobile` and `sec-ch-ua-platform` come from the browser's
+  `navigator.userAgentData` (`clientHints`), else from the user agent; `sec-ch-prefers-color-scheme: light` is sent
+  too. The full version list and platform version are not, because the stored data cannot give them.
+
+Every call is then a form `POST` to `/api/graphql` with `__a=1`, `__d=www`, `__user`,
 `fb_dtsg`, `lsd`, `fb_api_caller_class=RelayModern`, the operation's `fb_api_req_friendly_name` and `doc_id`,
 `variables` (JSON) and `server_timestamps=true`, and the headers `X-CSRFToken`, `X-FB-LSD`, `X-FB-Friendly-Name`,
-`X-IG-App-ID` (the page's, else `936619743392459`), `X-ASBD-ID: 129477`, `X-IG-WWW-Claim`, `Origin`, `Referer`
-(`/direct/inbox/`), `Sec-Fetch-*` (empty, cors, same-origin) and `Accept: */*`, with the browser's user agent and
-the session and device cookies.
+`X-IG-App-ID` (the page's, else `936619743392459`), `X-ASBD-ID: 359341`, `X-IG-WWW-Claim`, `Origin`, `Referer`
+(`/direct/inbox/`), `Sec-Fetch-*` (empty, cors, same-origin) and `Accept: */*`, with the browser's user agent, the
+client hints and the cookie jar.
 
 | What                 | Operation                    |
 | -------------------- | ---------------------------- |
@@ -54,19 +75,35 @@ the session and device cookies.
   as not required. A send may need more than reads do; that is unverified.
 - Threads with end-to-end encryption may not appear in these queries at all. They are unsupported and unverified.
 
-| Instagram answers                                       | termsg shows                                                                    |
-| ------------------------------------------------------- | ------------------------------------------------------------------------------- |
-| code `1675004`, or HTTP `429`                           | `rate_limited`; polling backs off                                               |
-| code `1357001`, a login redirect, a cleared `sessionid` | `인스타 로그인이 풀렸어요. /연결 인스타 를 다시 해 주세요`                      |
-| a `/challenge/` or `/checkpoint/` redirect              | `인스타가 본인 확인을 원해요. 창을 다시 열게요`                                 |
-| code `1357004` (reload the page)                        | termsg loads the page again and retries once; a second `1357004` is unavailable |
-| code `1357031`                                          | `인스타가 이 내용을 보여 주지 않았어요`                                         |
-| any other error without usable data                     | `Instagram <operation>: <message>`                                              |
-| HTTP `4xx` without JSON, or `5xx`                       | as for Direct v2 below, or a network error                                      |
+| Instagram answers                                                                                                      | termsg shows |
+| ---------------------------------------------------------------------------------------------------------------------- | ------------ |
+| Each failure says what happened, in the page load and in GraphQL alike. Redirect targets are judged in mautrix's order |
+| (challenge, suspended, consent, checkpoint, login).                                                                    |
 
-Partial errors beside usable data are ignored. Page reloads happen only on `1357004` and on a realtime reconnect,
-and concurrent ones share one request; a live session loads a page without the viewer once more before it counts as
-logged out.
+| Instagram answers                                                                                                                       | termsg shows                                                                                         |
+| --------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| code `1675004`, or HTTP `429`                                                                                                           | `rate_limited`; polling backs off                                                                    |
+| a redirect to `/accounts/login/` or `/login.php`, or HTTP `401`                                                                         | `인스타가 로그인 화면으로 보냈어요 (로그인 만료). /연결 인스타 를 다시 해 주세요`                    |
+| a `Set-Cookie` that clears `sessionid`                                                                                                  | `인스타가 세션 쿠키를 지웠어요. /연결 인스타 를 다시 해 주세요`                                      |
+| a redirect to `/challenge/`, `/auth_platform/`, `/accounts/scraping_warning/`, `/accounts/update_risky_contactpoint/` or `/checkpoint/` | `인스타가 본인 확인을 원해요. /연결 인스타 를 다시 해 주세요`                                        |
+| a redirect to `/accounts/suspended/` or `/accounts/disabled/`                                                                           | `계정이 제한됐어요.`                                                                                 |
+| a redirect to `/consent/`, `/terms/unblock/` or `/privacy/consent/...`                                                                  | `인스타가 동의 화면을 띄웠어요. 브라우저로 인스타에 들어가 동의한 뒤 /연결 인스타 를 다시 해 주세요` |
+| a redirect to another host (the page load)                                                                                              | `인스타가 다른 주소(<host>)로 보냈어요`; nothing is sent there                                       |
+| a page without the two tokens                                                                                                           | `인스타 페이지에서 토큰을 찾지 못했어요 [...]`                                                       |
+| code `1357001`                                                                                                                          | `인스타 GraphQL 이 로그인이 필요하다고 했어요. /연결 인스타 를 다시 해 주세요`                       |
+| code `1357004` (reload the page)                                                                                                        | termsg loads the page again and retries once; a second `1357004` is unavailable                      |
+| code `1357004` and the reload finds no tokens, or must wait                                                                             | `인스타 페이지 토큰을 새로 받지 못했어요. 잠시 후 다시 시도해요 (계속되면 /연결 인스타) [...]`       |
+| a GraphQL redirect no rule names                                                                                                        | `인스타 GraphQL 이 <path>로 보냈어요`                                                                |
+| a GraphQL answer that is not JSON (an HTML page)                                                                                        | `인스타 GraphQL 이 JSON 대신 <content-type> 을 줬어요 [HTTP <status>; <size> B; title "..."]`        |
+| code `1357031`                                                                                                                          | `인스타가 이 내용을 보여 주지 않았어요`                                                              |
+| any other error without usable data                                                                                                     | `Instagram <operation>: <message>`                                                                   |
+| HTTP `5xx`                                                                                                                              | a network error                                                                                      |
+
+`[...]` is the page's fingerprint: where the page came from (the login browser's received document, its DOM, or an
+HTTP load), the HTTP status, the final path, its size, how many JSON and `data-sjs` scripts it had, which config
+entries it held, whether the request was a navigation, the first 60 characters of its title, and for a reload the age
+of the stored config. It never holds a cookie, token or id value. Each page termsg reads also writes its fingerprint to
+`termsg.log`. Partial errors beside usable data are ignored, and concurrent reloads share one request.
 
 ### Manual entry: Direct v2 REST
 
@@ -95,10 +132,10 @@ While a chat list or chat is open, termsg keeps one connection to the socket tha
 (`wss://gateway.instagram.com/ws/lightspeed`). This follows what the Instagram side of the open-source bridge
 [mautrix-meta](https://github.com/mautrix/meta) (`pkg/instameow`) does; the protocol is undocumented by Meta.
 
-1. termsg loads `https://www.instagram.com/direct/inbox/` with your cookies and user agent and reads the app id,
-   the device id, your account's Meta-side id and the two request tokens that page carries. A browser login's
-   session shares this page with its GraphQL calls; every reconnect loads it again. A page without the socket's
-   ids leaves termsg polling.
+1. termsg takes the app id, the device id, your account's Meta-side id and the two request tokens from the inbox page
+   config it holds (see [Browser login: web GraphQL](#browser-login-web-graphql)); a reconnect uses the same config and
+   never loads the page. When the page named no viewer, the Meta-side id comes from the first inbox thread's
+   `viewer`; when that is missing too, termsg only polls.
 2. It asks Instagram's web API (`/api/graphql`, the inbox query the web app uses) for your mailbox's current
    sequence id.
 3. It opens the socket with the same cookies and subscribes to your mailbox from that sequence id.
@@ -118,10 +155,9 @@ A message seen both ways (by polling first or by the socket first) is shown once
 When Instagram ends the session (a deauth frame, close code `4003`, or the inbox page sending termsg to the login),
 termsg stops receiving and shows `인스타가 다시 로그인하래요. /연결 인스타 를 다시 해 주세요`.
 Reconnect with `/연결 인스타`. Bun does not tell termsg the HTTP status of a refused upgrade, so an upgrade refused with
-`401` counts as a drop at first; the inbox page termsg loads before the next attempt then shows whether the session
-ended.
+`401` counts as a drop; after three, termsg polls, and the GraphQL inbox query then shows whether the session ended.
 
-The socket gets the web cookies and the user agent stored with them. After `직접 입력`, that user agent is the mobile
+The socket gets the same cookie jar and the user agent stored with it. After `직접 입력`, that user agent is the mobile
 app's, which the web inbox may refuse; then termsg simply keeps polling.
 
 termsg's tests run against a local fake of this socket written from the bridge's source. They prove that termsg
@@ -143,7 +179,15 @@ follows that reading of the protocol, not that Instagram behaves the same; your 
    `sessionid`, `csrftoken` and `ds_user_id` are all set for `instagram.com`. The cookies alone do not end it.
 4. termsg then opens `https://www.instagram.com/direct/inbox/` once with those cookies and the browser's own
    user agent, while the window is still open:
-   - the inbox page: the login is done;
+   - the inbox page: termsg reads that page in the login window itself. It opens `/direct/inbox/` there (unless it is already there),
+     waits for the page's load event, and reads the document the browser received (else the page's JSON scripts).
+     It keeps the page's request tokens and ids (`pageConfig`), every `instagram.com` cookie of the browser at that
+     moment (`cookieJar`) and the browser's `navigator.userAgentData` (`clientHints`). Where the window lands decides
+     the rest: a challenge or checkpoint is handled as below, `/accounts/onetap/` opens the inbox once more, a second
+     one stops with `인스타가 로그인 확인 화면에서 넘어가지 않았어요`, the login page, a suspended account, a consent
+     screen or another host stop with the texts above, a page without the two tokens stops with
+     `인스타 페이지에서 토큰을 찾지 못했어요 [...]`, and a page that has not loaded after 30 checks (about 30 seconds) stops with
+     `인스타 받은편지함 페이지가 열리지 않았어요 [...]`. A page without the viewer does not stop the login;
    - a redirect to a challenge or checkpoint: termsg shows `인스타가 본인 확인을 원해요. 창을 다시 열게요`, sends
      the open window to that page and keeps waiting. Pass the check there; once Instagram leads back to a
      logged-in page, termsg checks the inbox one more time;
@@ -152,13 +196,14 @@ follows that reading of the protocol, not that Instagram behaves the same; your 
 5. termsg closes the window, deletes the temporary profile, and continues exactly as with typed cookies
    (the account check and the risk notice).
 
-The browser login also keeps, when Instagram set them, the optional cookies `mid`, `ig_did`, `datr`, `shbid`,
-`shbts` and `rur` as one hidden secret, `deviceCookies` (JSON, in the credential store like the other secrets),
-and the browser's user agent as the hidden field `userAgent` in `config.json`. Every Instagram request then
-uses that user agent and web GraphQL, and sends the device cookies after the session cookies. When Instagram answers with a new
-`csrftoken` or `rur` cookie, termsg saves it (`csrftoken` as its own secret, `rur` inside `deviceCookies`).
-The next browser login sets `mid`, `ig_did` and `datr` in the fresh profile before the login page opens, so
-Instagram sees a device it knows instead of a new one each time. `직접 입력` stores none of them and keeps the
+The browser login keeps `pageConfig` and `cookieJar` as hidden secrets (JSON, in the credential store like the other
+secrets; a realistic jar is well under 2 KB), and the browser's user agent and `clientHints` as hidden fields in
+`config.json`. It also keeps, as before, the optional cookies `mid`, `ig_did`, `datr`, `shbid`, `shbts` and `rur` as
+`deviceCookies`, which older logins rely on. Every Instagram request then uses that user agent and web GraphQL, and
+sends the whole jar. When Instagram sets a cookie, termsg merges it into the jar and saves the jar (and `csrftoken`
+as its own secret); saves happen one at a time and always end with the latest state. The next browser login sets
+`mid`, `ig_did` and `datr` (from the jar, else from `deviceCookies`) in the fresh profile before the login page opens,
+so Instagram sees a device it knows instead of a new one each time. `직접 입력` stores none of them and keeps the
 mobile app's user agent and Direct v2 REST.
 
 While it waits, termsg prints `브라우저에서 로그인하세요.`. `/취소` (or Esc), or closing the login window before you
@@ -203,7 +248,8 @@ Paste them into termsg's Instagram connect screen. Keep `sessionid` exactly as s
 `sessionid` and `csrftoken` are secrets: anyone holding them is logged in as you.
 Logging out of Instagram in that browser ends the session, so later reconnect with fresh cookies.
 
-termsg checks the cookies by loading the first page of your inbox and shows your username as the account.
+termsg checks the cookies by loading the first page of your inbox and shows your username as the account; after
+`브라우저` it uses the stored page config and loads no page first.
 After `브라우저` that is the page's `PolarisViewer` username, else a thread's viewer, else `ds_user_id`; an empty
 inbox still passes.
 A stable random device id (`_uuid`) is created once and kept in termsg's Instagram state directory.
@@ -246,4 +292,6 @@ Run these once with your own account and report anything that fails, with the er
    If it takes about 10 seconds (or about 40 in another chat), the realtime socket is not working and termsg is
    polling: report it, with any error line termsg showed.
    Also report whether `인스타가 다시 로그인하래요` ever appears while the session still works in the browser.
+   Any error that ends in `[...]` carries the page's fingerprint: report it as shown, it holds no secret. termsg's
+   log has the same lines for every page it read.
 6. Leave termsg running for an hour. Report any `rate_limited` errors, a `checkpoint_required` / `login_required` that appears later, or warnings from Instagram in the app.
