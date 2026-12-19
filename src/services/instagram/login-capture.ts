@@ -6,14 +6,7 @@ import { evaluate } from "./login-page.ts";
 import { htmlScripts, type PageScripts } from "./realtime/page-parse.ts";
 import { parseClientHints } from "./web/browser-headers.ts";
 import { jarOf } from "./web/cookie-jar.ts";
-import {
-  fingerprintText,
-  notable,
-  logLine,
-  readPage,
-  type Fingerprint,
-  type PageSource,
-} from "./web/fingerprint.ts";
+import { fingerprintText, readPage, type Fingerprint, type PageSource } from "./web/fingerprint.ts";
 import { noTokens, otherHost, verdictError, verdictOf } from "./web/verdicts.ts";
 import { isRecord } from "./wire.ts";
 
@@ -44,7 +37,6 @@ export interface CaptureOptions {
   readonly inboxUrl: string;
   /** The login's cookie domain; the inbox must stay on it. */
   readonly domain: string;
-  log(line: string): void;
   readonly now: () => number;
   readonly randomId: () => string;
 }
@@ -165,13 +157,6 @@ export function inboxCapture(session: CdpSession, options: CaptureOptions) {
     const origin = { source, path: url.pathname, status: undefined, navigation: true };
     const { config, fingerprint } = readPage(scripts, origin, options.randomId);
     const jar = jarOf(state.cookies, options.domain);
-    const secrets = [
-      ...Object.values(jar),
-      ...(config === undefined ? [] : [config.dtsg, config.lsd]),
-    ];
-    if (notable(fingerprint)) {
-      options.log(logLine(`instagram login inbox page ${fingerprintText(fingerprint)}`, secrets));
-    }
     if (config === undefined) throw noTokens(fingerprint);
     const hintsText = await evaluate(session, CLIENT_HINTS);
     const hints = parseClientHints(typeof hintsText === "string" ? hintsText : undefined);

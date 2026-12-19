@@ -55,8 +55,8 @@ describe("the login reads the inbox page in its own browser", () => {
       platform: "macOS",
       mobile: false,
     });
-    // A complete page is the normal case: nothing about it reaches the log (the screen on connect).
-    expect(run.logs.join("\n")).not.toContain("inbox page");
+    // During a connect the log is the owner's screen: a successful capture leaves it empty.
+    expect(run.logs).toEqual([]);
   });
 
   test("reads the received document even when its scripts left the DOM after load", async () => {
@@ -70,45 +70,42 @@ describe("the login reads the inbox page in its own browser", () => {
       page: page(undefined, htmlScripts(slidePage({ tokens: TOKENS, viewer: false })).json),
     });
     expect(JSON.parse(filledOf(run)["pageConfig"] ?? "")).toMatchObject({ lsd: "lsd-qa" });
-    expect(run.logs.join("\n")).toContain("[source dom;");
   });
 
-  test("a viewerless document still logs in, without viewer fields, and logs its fingerprint without secrets", async () => {
-    const viewerless = slidePage({ tokens: TOKENS, viewer: false });
-    const run = await runLogin({ navigations: FROM_HOME, page: page(viewerless) });
+  test("a viewerless document still logs in, without viewer fields", async () => {
+    const run = await runLogin({
+      navigations: FROM_HOME,
+      page: page(slidePage({ tokens: TOKENS, viewer: false })),
+    });
     const config = JSON.parse(filledOf(run)["pageConfig"] ?? "");
     expect(config).toMatchObject({ dtsg: "dtsg-qa" });
     expect(Object.keys(config)).not.toContain("viewerFbid");
-    const logged = run.logs.join("\n");
-    expect(logged).toContain("instagram login inbox page [source resource;");
-    expect(logged).toContain(`; ${Buffer.byteLength(viewerless)} B;`);
-    for (const secret of ["111%3Aabc", "csrf-1", "dtsg-qa", "lsd-qa"]) {
-      expect(logged).not.toContain(secret);
-    }
+    expect(run.logs).toEqual([]);
   });
 
   test("a browser without userAgentData stores no client hints", async () => {
     const run = await runLogin({ navigations: FROM_HOME, page: { hints: null } });
     expect(Object.keys(filledOf(run))).not.toContain("clientHints");
   });
-
-  test("logs a HeadlessChrome user agent", async () => {
-    const userAgent = "Mozilla/5.0 (Macintosh) HeadlessChrome/141.0.0.0 Safari/537.36";
-    const run = await runLogin({ navigations: FROM_HOME, page: { userAgent } });
-    expect(run.logs).toContain("instagram login: the browser reports a HeadlessChrome user agent");
-  });
 });
 
 describe("the login's inbox capture fails with its own reason", () => {
-  test("a document without tokens, with the fingerprint", async () => {
-    const run = await runLogin({
-      navigations: FROM_HOME,
-      page: page(slidePage({ tokens: undefined, viewer: true })),
-    });
+  test("a document without tokens, with the fingerprint and no secret", async () => {
+    const tokenless = slidePage({ tokens: undefined, viewer: true });
+    const run = await runLogin({ navigations: FROM_HOME, page: page(tokenless) });
     expect(run.error).toMatchObject({ kind: "unavailable" });
-    expect(messageOf(run.error)).toStartWith(
-      `${NO_TOKENS_TEXT} [source resource; HTTP -; path /direct/inbox/;`,
-    );
+    const message = messageOf(run.error);
+    expect(message).toStartWith(`${NO_TOKENS_TEXT} [source resource; HTTP -; path /direct/inbox/;`);
+    expect(message).toContain(`; ${Buffer.byteLength(tokenless)} B;`);
+    for (const secret of ["111%3Aabc", "csrf-1", ...Object.values(DEVICE)]) {
+      expect(message).not.toContain(secret);
+    }
+  });
+
+  test("a DOM without tokens, after the resource could not be read, names the DOM", async () => {
+    const tokenless = htmlScripts(slidePage({ tokens: undefined, viewer: true })).json;
+    const run = await runLogin({ navigations: FROM_HOME, page: page(undefined, tokenless) });
+    expect(messageOf(run.error)).toStartWith(`${NO_TOKENS_TEXT} [source dom;`);
   });
 
   test("a load that never finishes, after 30 ticks", async () => {

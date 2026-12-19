@@ -102,8 +102,8 @@ client hints and the cookie jar.
 `[...]` is the page's fingerprint: where the page came from (the login browser's received document, its DOM, or an
 HTTP load), the HTTP status, the final path, its size, how many JSON and `data-sjs` scripts it had, which config
 entries it held, whether the request was a navigation, the first 60 characters of its title, and for a reload the age
-of the stored config. It never holds a cookie, token or id value. Each page termsg reads also writes its fingerprint to
-`termsg.log`. Partial errors beside usable data are ignored, and concurrent reloads share one request.
+of the stored config. It never holds a cookie, token or id value, and it appears only in these failure messages: a
+successful connect prints nothing about the page. Partial errors beside usable data are ignored, and concurrent reloads share one request.
 
 ### Manual entry: Direct v2 REST
 
@@ -292,6 +292,5 @@ Run these once with your own account and report anything that fails, with the er
    If it takes about 10 seconds (or about 40 in another chat), the realtime socket is not working and termsg is
    polling: report it, with any error line termsg showed.
    Also report whether `인스타가 다시 로그인하래요` ever appears while the session still works in the browser.
-   Any error that ends in `[...]` carries the page's fingerprint: report it as shown, it holds no secret. termsg's
-   log has the same lines for every page it read.
+   Any error that ends in `[...]` carries the page's fingerprint: report it as shown, it holds no secret.
 6. Leave termsg running for an hour. Report any `rate_limited` errors, a `checkpoint_required` / `login_required` that appears later, or warnings from Instagram in the app.

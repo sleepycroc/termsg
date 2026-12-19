@@ -62,7 +62,6 @@ function loginWatch(login: InstagramLogin, ctx: LoginContext) {
     capture ??= inboxCapture(session, {
       inboxUrl: new URL("/direct/inbox/", login.url).href,
       domain: login.domain,
-      log: (line) => ctx.log(line),
       now: Date.now,
       randomId: () => crypto.randomUUID(),
     });
@@ -88,9 +87,6 @@ function loginWatch(login: InstagramLogin, ctx: LoginContext) {
       });
       await requestDesktopLayout(session);
       userAgent = (await pageUserAgent(session)) ?? userAgent;
-      if (userAgent.includes("HeadlessChrome")) {
-        ctx.log("instagram login: the browser reports a HeadlessChrome user agent");
-      }
     },
     async done(state: LoginState, session: CdpSession): Promise<Credentials | undefined> {
       if (capture !== undefined) return captured(state, session);

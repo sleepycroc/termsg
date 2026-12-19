@@ -1,4 +1,3 @@
-import { redact } from "../failure.ts";
 import { parsePageConfig, type PageConfig } from "../realtime/page-config.ts";
 import type { PageScripts } from "../realtime/page-parse.ts";
 
@@ -16,7 +15,7 @@ export interface PageOrigin {
 
 /**
  * What a diagnostic says about a page document. It holds no cookie, token or id value, so it can
- * go into an error and the log as it is.
+ * go into a failure's message as it is.
  */
 export interface Fingerprint extends PageOrigin {
   readonly bytes: number;
@@ -24,15 +23,6 @@ export interface Fingerprint extends PageOrigin {
   readonly sjsScripts: number;
   readonly found: readonly string[];
   readonly title: string | undefined;
-}
-
-/**
- * Whether a page is worth a log line: one without the viewer or a token. A complete page is the
- * normal case, and logging it would only add noise (during a connect the log is the screen).
- */
-export function notable(print: Fingerprint): boolean {
-  const has = (name: string) => print.found.includes(name);
-  return !has("PolarisViewer") || !has("LSD") || !(has("DTSGInitData") || has("DTSGInitialData"));
 }
 
 export function fingerprintText(print: Fingerprint, ageMs?: number): string {
@@ -50,18 +40,6 @@ export function fingerprintText(print: Fingerprint, ageMs?: number): string {
   ];
   return `[${parts.join("; ")}]`;
 }
-
-const SHORTEST_LOGGED_SECRET = 8;
-
-/**
- * A log line with the session's secrets redacted. Values shorter than 8 characters (a cookie set to
- * `1`, a numeric user id) are left alone: they guard nothing and would garble the counts.
- */
-export const logLine = (text: string, secrets: readonly string[]): string =>
-  redact(
-    text,
-    secrets.filter((secret) => secret.length >= SHORTEST_LOGGED_SECRET),
-  );
 
 export interface PageRead {
   readonly config: PageConfig | undefined;

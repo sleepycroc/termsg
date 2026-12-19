@@ -46,6 +46,15 @@ describe("verify with a browser login's session", () => {
     expect(await s.verify()).toEqual({ account: COOKIES.ds_user_id });
   });
 
+  test("a successful first load writes nothing to the log (the owner's screen during a connect)", async () => {
+    s = await startWebSession();
+    await s.verify();
+    await s.adapter().listChats();
+
+    expect(s.mock.requestsTo(PAGE_PATH)).toHaveLength(2);
+    expect(s.logs).toEqual([]);
+  });
+
   test("an empty inbox still verifies", async () => {
     s = await startWebSession([]);
     expect(await s.verify()).toEqual({ account: "owner.ig" });

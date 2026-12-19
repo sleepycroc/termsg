@@ -29,7 +29,6 @@ const HELD: StoredPage = {
 let mock: InstagramMock;
 let slide: SlideMock;
 let persisted: StoredPage[];
-let logs: string[];
 let now: number;
 let fetchFails: boolean;
 
@@ -37,7 +36,6 @@ beforeEach(() => {
   mock = startInstagramMock();
   slide = installSlideMock(mock, []);
   persisted = [];
-  logs = [];
   now = START;
   fetchFails = false;
 });
@@ -54,7 +52,6 @@ const holder = (stored?: StoredPage) =>
       fetchFails ? Promise.reject(new TypeError("socket hang up")) : mock.options.fetch(request),
     stored,
     persist: (page) => persisted.push(page),
-    log: (line) => logs.push(line),
     now: () => now,
     randomId: () => "random",
   });
@@ -67,7 +64,7 @@ describe("the held page config", () => {
     expect(pageGets()).toBe(0);
   });
 
-  test("an old credential's first load goes over HTTP, is persisted, and a complete page logs nothing", async () => {
+  test("an old credential's first load goes over HTTP and is persisted", async () => {
     const pages = holder();
     const page = await pages.current();
     await pages.current();
@@ -75,20 +72,6 @@ describe("the held page config", () => {
     expect(page).toMatchObject({ dtsg: "dtsg-qa", viewerId: "111", capturedAt: START });
     expect(persisted).toEqual([page]);
     expect(pageGets()).toBe(1);
-    expect(logs).toEqual([]);
-  });
-
-  test("a page without the viewer is logged with its fingerprint and without secrets", async () => {
-    slide.pageViewer = false;
-    await holder().current();
-
-    expect(logs).toHaveLength(1);
-    expect(logs[0]).toStartWith("instagram inbox page [source http; HTTP 200;");
-    const bytes = Buffer.byteLength(slidePage({ tokens: slide.tokens, viewer: false }));
-    expect(logs[0]).toContain(`; ${bytes} B;`);
-    for (const secret of [...Object.values(COOKIES), "dtsg-qa", "lsd-qa"]) {
-      expect(logs[0]).not.toContain(secret);
-    }
   });
 
   test("a viewerless reload takes the new tokens and keeps the held viewer fields", async () => {
@@ -133,13 +116,19 @@ describe("a reload that fails", () => {
     expect(await rejection(holder(HELD).reload())).toMatchObject({ kind: "network" });
   });
 
-  test("without tokens is the stale-token error with the fingerprint and the config's age", async () => {
+  test("without tokens is the stale-token error with the fingerprint, the config's age and no secret", async () => {
     slide.pageTokens = false;
     const error = await rejection(holder(HELD).reload());
 
     expect(error).toMatchObject({ kind: "unavailable" });
-    expect(messageOf(error)).toStartWith(`${STALE_TEXT} [source http; HTTP 200;`);
-    expect(messageOf(error)).toEndWith("; config age 5 min]");
+    const message = messageOf(error);
+    expect(message).toStartWith(`${STALE_TEXT} [source http; HTTP 200;`);
+    expect(message).toEndWith("; config age 5 min]");
+    const bytes = Buffer.byteLength(slidePage({ tokens: undefined, viewer: true }));
+    expect(message).toContain(`; ${bytes} B;`);
+    for (const secret of [...Object.values(COOKIES), HELD.dtsg, HELD.lsd]) {
+      expect(message).not.toContain(secret);
+    }
   });
 
   test("blocks the next reload for 1 minute, then 2, and keeps the held config meanwhile", async () => {

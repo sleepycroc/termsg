@@ -72,7 +72,6 @@ export function openTransport(
     fetch: options.fetch,
     stored: storedPage(ctx.credentials["pageConfig"]),
     persist: (page) => save({ pageConfig: JSON.stringify(page) }),
-    log: (line) => ctx.log(line),
     now: Date.now,
     randomId: () => crypto.randomUUID(),
   });

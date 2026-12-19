@@ -1,14 +1,8 @@
 import { AdapterError } from "../../../core/errors.ts";
-import { sentSecrets, type Fetch, type SessionCell } from "../api.ts";
+import type { Fetch, SessionCell } from "../api.ts";
 import { mergePage, type StoredPage } from "../realtime/page-config.ts";
 import { loadDocument } from "./document-request.ts";
-import {
-  fingerprintText,
-  logLine,
-  notable,
-  type Fingerprint,
-  type PageRead,
-} from "./fingerprint.ts";
+import { fingerprintText, type Fingerprint, type PageRead } from "./fingerprint.ts";
 import { noTokens } from "./verdicts.ts";
 
 export const STALE_TEXT =
@@ -33,8 +27,6 @@ export interface PageDeps {
   readonly stored: StoredPage | undefined;
   /** Saves a loaded (and merged) config as `pageConfig`. */
   persist(page: StoredPage): void;
-  /** The adapter's log; it gets each load's fingerprint. */
-  log(line: string): void;
   readonly now: () => number;
   readonly randomId: () => string;
 }
@@ -69,15 +61,6 @@ export function pageHolder(deps: PageDeps): PageHolder {
     lastError = error;
     throw error;
   };
-  const record = (read: PageRead): void => {
-    lastPrint = read.fingerprint;
-    if (!notable(read.fingerprint)) return;
-    const secrets = [
-      ...sentSecrets(deps.cell.get()),
-      ...(held === undefined ? [] : [held.dtsg, held.lsd]),
-    ];
-    deps.log(logLine(`instagram inbox page ${fingerprintText(read.fingerprint)}`, secrets));
-  };
 
   const load = async (): Promise<StoredPage> => {
     const first = held === undefined;
@@ -88,7 +71,7 @@ export function pageHolder(deps: PageDeps): PageHolder {
     } catch (error) {
       return fail(error);
     }
-    record(read);
+    lastPrint = read.fingerprint;
     if (read.config === undefined) return fail(first ? noTokens(read.fingerprint) : stale());
     const page = { ...mergePage(held, read.config), capturedAt: deps.now() };
     held = page;
