@@ -2,7 +2,13 @@ import { AdapterError } from "../../../core/errors.ts";
 import { sentSecrets, type Fetch, type SessionCell } from "../api.ts";
 import { mergePage, type StoredPage } from "../realtime/page-config.ts";
 import { loadDocument } from "./document-request.ts";
-import { fingerprintText, logLine, type Fingerprint, type PageRead } from "./fingerprint.ts";
+import {
+  fingerprintText,
+  logLine,
+  notable,
+  type Fingerprint,
+  type PageRead,
+} from "./fingerprint.ts";
 import { noTokens } from "./verdicts.ts";
 
 export const STALE_TEXT =
@@ -65,6 +71,7 @@ export function pageHolder(deps: PageDeps): PageHolder {
   };
   const record = (read: PageRead): void => {
     lastPrint = read.fingerprint;
+    if (!notable(read.fingerprint)) return;
     const secrets = [
       ...sentSecrets(deps.cell.get()),
       ...(held === undefined ? [] : [held.dtsg, held.lsd]),

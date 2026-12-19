@@ -26,6 +26,15 @@ export interface Fingerprint extends PageOrigin {
   readonly title: string | undefined;
 }
 
+/**
+ * Whether a page is worth a log line: one without the viewer or a token. A complete page is the
+ * normal case, and logging it would only add noise (during a connect the log is the screen).
+ */
+export function notable(print: Fingerprint): boolean {
+  const has = (name: string) => print.found.includes(name);
+  return !has("PolarisViewer") || !has("LSD") || !(has("DTSGInitData") || has("DTSGInitialData"));
+}
+
 export function fingerprintText(print: Fingerprint, ageMs?: number): string {
   const parts = [
     `source ${print.source}`,

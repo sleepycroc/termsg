@@ -67,7 +67,7 @@ describe("the held page config", () => {
     expect(pageGets()).toBe(0);
   });
 
-  test("an old credential's first load goes over HTTP, is persisted and logged without secrets", async () => {
+  test("an old credential's first load goes over HTTP, is persisted, and a complete page logs nothing", async () => {
     const pages = holder();
     const page = await pages.current();
     await pages.current();
@@ -75,9 +75,16 @@ describe("the held page config", () => {
     expect(page).toMatchObject({ dtsg: "dtsg-qa", viewerId: "111", capturedAt: START });
     expect(persisted).toEqual([page]);
     expect(pageGets()).toBe(1);
+    expect(logs).toEqual([]);
+  });
+
+  test("a page without the viewer is logged with its fingerprint and without secrets", async () => {
+    slide.pageViewer = false;
+    await holder().current();
+
     expect(logs).toHaveLength(1);
     expect(logs[0]).toStartWith("instagram inbox page [source http; HTTP 200;");
-    const bytes = Buffer.byteLength(slidePage({ tokens: slide.tokens, viewer: true }));
+    const bytes = Buffer.byteLength(slidePage({ tokens: slide.tokens, viewer: false }));
     expect(logs[0]).toContain(`; ${bytes} B;`);
     for (const secret of [...Object.values(COOKIES), "dtsg-qa", "lsd-qa"]) {
       expect(logs[0]).not.toContain(secret);

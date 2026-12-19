@@ -8,6 +8,7 @@ import { parseClientHints } from "./web/browser-headers.ts";
 import { jarOf } from "./web/cookie-jar.ts";
 import {
   fingerprintText,
+  notable,
   logLine,
   readPage,
   type Fingerprint,
@@ -168,7 +169,9 @@ export function inboxCapture(session: CdpSession, options: CaptureOptions) {
       ...Object.values(jar),
       ...(config === undefined ? [] : [config.dtsg, config.lsd]),
     ];
-    options.log(logLine(`instagram login inbox page ${fingerprintText(fingerprint)}`, secrets));
+    if (notable(fingerprint)) {
+      options.log(logLine(`instagram login inbox page ${fingerprintText(fingerprint)}`, secrets));
+    }
     if (config === undefined) throw noTokens(fingerprint);
     const hintsText = await evaluate(session, CLIENT_HINTS);
     const hints = parseClientHints(typeof hintsText === "string" ? hintsText : undefined);

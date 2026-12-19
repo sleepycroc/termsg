@@ -55,11 +55,8 @@ describe("the login reads the inbox page in its own browser", () => {
       platform: "macOS",
       mobile: false,
     });
-    expect(run.logs.join("\n")).toContain("instagram login inbox page [source resource;");
-    expect(run.logs.join("\n")).toContain(`; ${Buffer.byteLength(DOCUMENT)} B;`);
-    for (const secret of ["111%3Aabc", "csrf-1", "dtsg-qa", "lsd-qa"]) {
-      expect(run.logs.join("\n")).not.toContain(secret);
-    }
+    // A complete page is the normal case: nothing about it reaches the log (the screen on connect).
+    expect(run.logs.join("\n")).not.toContain("inbox page");
   });
 
   test("reads the received document even when its scripts left the DOM after load", async () => {
@@ -70,20 +67,24 @@ describe("the login reads the inbox page in its own browser", () => {
   test("falls back to the DOM's JSON scripts when the resource cannot be read", async () => {
     const run = await runLogin({
       navigations: FROM_HOME,
-      page: page(undefined, htmlScripts(DOCUMENT).json),
+      page: page(undefined, htmlScripts(slidePage({ tokens: TOKENS, viewer: false })).json),
     });
     expect(JSON.parse(filledOf(run)["pageConfig"] ?? "")).toMatchObject({ lsd: "lsd-qa" });
     expect(run.logs.join("\n")).toContain("[source dom;");
   });
 
-  test("a viewerless document still logs in, without viewer fields", async () => {
-    const run = await runLogin({
-      navigations: FROM_HOME,
-      page: page(slidePage({ tokens: TOKENS, viewer: false })),
-    });
+  test("a viewerless document still logs in, without viewer fields, and logs its fingerprint without secrets", async () => {
+    const viewerless = slidePage({ tokens: TOKENS, viewer: false });
+    const run = await runLogin({ navigations: FROM_HOME, page: page(viewerless) });
     const config = JSON.parse(filledOf(run)["pageConfig"] ?? "");
     expect(config).toMatchObject({ dtsg: "dtsg-qa" });
     expect(Object.keys(config)).not.toContain("viewerFbid");
+    const logged = run.logs.join("\n");
+    expect(logged).toContain("instagram login inbox page [source resource;");
+    expect(logged).toContain(`; ${Buffer.byteLength(viewerless)} B;`);
+    for (const secret of ["111%3Aabc", "csrf-1", "dtsg-qa", "lsd-qa"]) {
+      expect(logged).not.toContain(secret);
+    }
   });
 
   test("a browser without userAgentData stores no client hints", async () => {
