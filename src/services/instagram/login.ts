@@ -10,6 +10,7 @@ import {
 import type { Credentials, LoginContext, LoginMethod } from "../../core/adapter.ts";
 import type { Fetch } from "./api.ts";
 import { deviceCookiesOf, preloadCookies } from "./device.ts";
+import { inboxCapture } from "./login-capture.ts";
 import { CHALLENGE_TEXT, checkInbox } from "./login-check.ts";
 import {
   DECLINE_COOKIES_SCRIPT,
@@ -23,6 +24,8 @@ import {
 export type InstagramLogin = Pick<CookieLoginOptions<unknown>, "url"> & {
   readonly domain: string;
   readonly fetch?: Fetch;
+  /** Tests only: stands in for the login page's document calls on its CDP session. */
+  readonly page?: (session: CdpSession) => CdpSession;
 } & Partial<Pick<CookieLoginOptions<unknown>, "launch" | "tick">>;
 
 export const INSTAGRAM_LOGIN: InstagramLogin = {
@@ -34,14 +37,45 @@ export const SESSION_COOKIES = ["sessionid", "csrftoken", "ds_user_id"];
 
 /**
  * Follows the login page and decides when the login is done: on a logged-in page with the three
- * session cookies, once the inbox opens with them. The inbox is checked once per login, and again
- * only after a challenge it sent the page to has led back to a logged-in page.
+ * session cookies, once the inbox opens with them and the browser has read the inbox page. The
+ * inbox is checked once per login, and again only after a challenge it sent the page to has led
+ * back to a logged-in page.
  */
 function loginWatch(login: InstagramLogin, ctx: LoginContext) {
   let url = "";
   let checkDue = true;
   let inChallenge = false;
   let userAgent = ctx.userAgent;
+  let capture: ReturnType<typeof inboxCapture> | undefined;
+  let filled: Credentials | undefined;
+
+  const challenge = async (session: CdpSession, target: string | undefined): Promise<undefined> => {
+    inChallenge = true;
+    ctx.show({ kind: "text", text: CHALLENGE_TEXT });
+    if (target !== undefined) await session.call("Page.navigate", { url: target });
+    return undefined;
+  };
+  const captured = async (
+    state: LoginState,
+    session: CdpSession,
+  ): Promise<Credentials | undefined> => {
+    capture ??= inboxCapture(session, {
+      inboxUrl: new URL("/direct/inbox/", login.url).href,
+      domain: login.domain,
+      log: (line) => ctx.log(line),
+      now: Date.now,
+      randomId: () => crypto.randomUUID(),
+    });
+    const step = await capture.step(state);
+    if (step.kind === "wait") return undefined;
+    capture.stop();
+    capture = undefined;
+    if (step.kind === "challenge") return challenge(session, undefined);
+    const device = deviceCookiesOf(state.cookies, login.domain);
+    const deviceField =
+      Object.keys(device).length === 0 ? {} : { deviceCookies: JSON.stringify(device) };
+    return { ...filled, ...deviceField, ...step.fields };
+  };
 
   return {
     async onPage(session: CdpSession) {
@@ -54,31 +88,28 @@ function loginWatch(login: InstagramLogin, ctx: LoginContext) {
       });
       await requestDesktopLayout(session);
       userAgent = (await pageUserAgent(session)) ?? userAgent;
+      if (userAgent.includes("HeadlessChrome")) {
+        ctx.log("instagram login: the browser reports a HeadlessChrome user agent");
+      }
     },
-    async done({ cookies }: LoginState, session: CdpSession): Promise<Credentials | undefined> {
-      const filled = cookiesNamed(cookies, login.domain, SESSION_COOKIES);
-      if (!checkDue || filled === undefined || !isLoggedInUrl(url, login.url)) {
+    async done(state: LoginState, session: CdpSession): Promise<Credentials | undefined> {
+      if (capture !== undefined) return captured(state, session);
+      const named = cookiesNamed(state.cookies, login.domain, SESSION_COOKIES);
+      if (!checkDue || named === undefined || !isLoggedInUrl(url, login.url)) {
         return undefined;
       }
       checkDue = false;
       const check = await checkInbox({
         loginUrl: login.url,
         domain: login.domain,
-        cookies,
+        cookies: state.cookies,
         userAgent,
         fetch: login.fetch ?? ((request) => fetch(request)),
         signal: ctx.signal,
       });
-      if (check.kind === "challenge") {
-        inChallenge = true;
-        ctx.show({ kind: "text", text: CHALLENGE_TEXT });
-        await session.call("Page.navigate", { url: check.url });
-        return undefined;
-      }
-      const device = deviceCookiesOf(cookies, login.domain);
-      return Object.keys(device).length === 0
-        ? filled
-        : { ...filled, deviceCookies: JSON.stringify(device) };
+      if (check.kind === "challenge") return challenge(session, check.url);
+      filled = named;
+      return captured(state, session);
     },
   };
 }
@@ -87,12 +118,20 @@ export function browserLogin(login: InstagramLogin): LoginMethod {
   return {
     id: "browser",
     label: "브라우저",
-    fills: [...SESSION_COOKIES, "deviceCookies", "userAgent"],
+    fills: [
+      ...SESSION_COOKIES,
+      "deviceCookies",
+      "userAgent",
+      "pageConfig",
+      "cookieJar",
+      "clientHints",
+    ],
     skips: [],
     provider: () => undefined,
     available: () => true,
     async run(ctx) {
       const watch = loginWatch(login, ctx);
+      const page = login.page ?? ((session: CdpSession) => session);
       const { value, userAgent } = await cookieLogin({
         url: login.url,
         ...(login.launch === undefined ? {} : { launch: login.launch }),
@@ -103,8 +142,8 @@ export function browserLogin(login: InstagramLogin): LoginMethod {
         waiting: () => ctx.waiting(),
         initScripts: [DECLINE_COOKIES_SCRIPT],
         preloadCookies: preloadCookies(ctx.previous, login),
-        onPage: (session) => watch.onPage(session),
-        done: (state, session) => watch.done(state, session),
+        onPage: (session) => watch.onPage(page(session)),
+        done: (state, session) => watch.done(state, page(session)),
       });
       return userAgent === "" ? value : { ...value, userAgent };
     },

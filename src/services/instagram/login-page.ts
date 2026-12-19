@@ -43,7 +43,7 @@ export const DECLINE_COOKIES_SCRIPT = `(() => {
 /** Instagram switches to its narrow mobile layout below this width. */
 const DESKTOP_WIDTH = 1280;
 
-async function evaluate(session: CdpSession, expression: string): Promise<unknown> {
+export async function evaluate(session: CdpSession, expression: string): Promise<unknown> {
   const result = await session.call("Runtime.evaluate", { expression, returnByValue: true });
   const inner = isRecord(result) ? result["result"] : undefined;
   return isRecord(inner) ? inner["value"] : undefined;

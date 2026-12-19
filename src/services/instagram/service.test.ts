@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { createInstagramService } from "./service.ts";
 
 describe("the Instagram service definition", () => {
-  test("offers one login, 브라우저, always, filling the cookies, device cookies and UA", () => {
+  test("offers one login, 브라우저, always, filling the cookies, UA and the captured page", () => {
     const logins = createInstagramService().logins ?? [];
     expect(logins.map((method) => method.label)).toEqual(["브라우저"]);
     const [login] = logins;
@@ -12,6 +12,9 @@ describe("the Instagram service definition", () => {
       "ds_user_id",
       "deviceCookies",
       "userAgent",
+      "pageConfig",
+      "cookieJar",
+      "clientHints",
     ]);
     expect(login?.skips).toEqual([]);
     expect(login?.available({})).toBe(true);
