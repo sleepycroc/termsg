@@ -1,3 +1,4 @@
+import { redact } from "../failure.ts";
 import { parsePageConfig, type PageConfig } from "../realtime/page-config.ts";
 import type { PageScripts } from "../realtime/page-parse.ts";
 
@@ -40,6 +41,18 @@ export function fingerprintText(print: Fingerprint, ageMs?: number): string {
   ];
   return `[${parts.join("; ")}]`;
 }
+
+const SHORTEST_LOGGED_SECRET = 8;
+
+/**
+ * A log line with the session's secrets redacted. Values shorter than 8 characters (a cookie set to
+ * `1`, a numeric user id) are left alone: they guard nothing and would garble the counts.
+ */
+export const logLine = (text: string, secrets: readonly string[]): string =>
+  redact(
+    text,
+    secrets.filter((secret) => secret.length >= SHORTEST_LOGGED_SECRET),
+  );
 
 export interface PageRead {
   readonly config: PageConfig | undefined;

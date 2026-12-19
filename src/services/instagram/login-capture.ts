@@ -2,12 +2,17 @@ import type { CdpSession } from "../../auth/cdp.ts";
 import type { LoginState } from "../../auth/cookie-login.ts";
 import type { Credentials } from "../../core/adapter.ts";
 import { AdapterError } from "../../core/errors.ts";
-import { redact } from "./failure.ts";
 import { evaluate } from "./login-page.ts";
 import { htmlScripts, type PageScripts } from "./realtime/page-parse.ts";
 import { parseClientHints } from "./web/browser-headers.ts";
 import { jarOf } from "./web/cookie-jar.ts";
-import { fingerprintText, readPage, type Fingerprint, type PageSource } from "./web/fingerprint.ts";
+import {
+  fingerprintText,
+  logLine,
+  readPage,
+  type Fingerprint,
+  type PageSource,
+} from "./web/fingerprint.ts";
 import { noTokens, otherHost, verdictError, verdictOf } from "./web/verdicts.ts";
 import { isRecord } from "./wire.ts";
 
@@ -163,7 +168,7 @@ export function inboxCapture(session: CdpSession, options: CaptureOptions) {
       ...Object.values(jar),
       ...(config === undefined ? [] : [config.dtsg, config.lsd]),
     ];
-    options.log(redact(`instagram login inbox page ${fingerprintText(fingerprint)}`, secrets));
+    options.log(logLine(`instagram login inbox page ${fingerprintText(fingerprint)}`, secrets));
     if (config === undefined) throw noTokens(fingerprint);
     const hintsText = await evaluate(session, CLIENT_HINTS);
     const hints = parseClientHints(typeof hintsText === "string" ? hintsText : undefined);

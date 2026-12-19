@@ -1,9 +1,8 @@
 import { AdapterError } from "../../../core/errors.ts";
 import { sentSecrets, type Fetch, type SessionCell } from "../api.ts";
-import { redact } from "../failure.ts";
 import { mergePage, type StoredPage } from "../realtime/page-config.ts";
 import { loadDocument } from "./document-request.ts";
-import { fingerprintText, type Fingerprint, type PageRead } from "./fingerprint.ts";
+import { fingerprintText, logLine, type Fingerprint, type PageRead } from "./fingerprint.ts";
 import { noTokens } from "./verdicts.ts";
 
 export const STALE_TEXT =
@@ -70,7 +69,7 @@ export function pageHolder(deps: PageDeps): PageHolder {
       ...sentSecrets(deps.cell.get()),
       ...(held === undefined ? [] : [held.dtsg, held.lsd]),
     ];
-    deps.log(redact(`instagram inbox page ${fingerprintText(read.fingerprint)}`, secrets));
+    deps.log(logLine(`instagram inbox page ${fingerprintText(read.fingerprint)}`, secrets));
   };
 
   const load = async (): Promise<StoredPage> => {

@@ -6,9 +6,11 @@ import { igSession } from "../profile.ts";
 import type { StoredPage } from "../realtime/page-config.ts";
 import { pageHolder, STALE_TEXT } from "./page.ts";
 import { BROWSER_UA } from "./session.test-support.ts";
+import { slidePage } from "./slide-fixtures.test-support.ts";
 import { installSlideMock, PAGE_PATH, type SlideMock } from "./slide-mock.test-support.ts";
 import { LOGIN_REDIRECT_TEXT, NO_TOKENS_TEXT } from "./verdicts.ts";
 
+const JAR = JSON.stringify({ ...COOKIES, ig_nrcb: "1" });
 const START = Date.parse("2026-12-19T00:00:00Z");
 const MINUTE = 60_000;
 const HELD: StoredPage = {
@@ -47,7 +49,7 @@ afterEach(async () => {
 const holder = (stored?: StoredPage) =>
   pageHolder({
     url: `https://www.instagram.com${PAGE_PATH}`,
-    cell: sessionCell(igSession({ ...COOKIES, userAgent: BROWSER_UA })),
+    cell: sessionCell(igSession({ ...COOKIES, userAgent: BROWSER_UA, cookieJar: JAR })),
     fetch: (request) =>
       fetchFails ? Promise.reject(new TypeError("socket hang up")) : mock.options.fetch(request),
     stored,
@@ -75,6 +77,8 @@ describe("the held page config", () => {
     expect(pageGets()).toBe(1);
     expect(logs).toHaveLength(1);
     expect(logs[0]).toStartWith("instagram inbox page [source http; HTTP 200;");
+    const bytes = Buffer.byteLength(slidePage({ tokens: slide.tokens, viewer: true }));
+    expect(logs[0]).toContain(`; ${bytes} B;`);
     for (const secret of [...Object.values(COOKIES), "dtsg-qa", "lsd-qa"]) {
       expect(logs[0]).not.toContain(secret);
     }

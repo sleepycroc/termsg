@@ -56,6 +56,7 @@ describe("the login reads the inbox page in its own browser", () => {
       mobile: false,
     });
     expect(run.logs.join("\n")).toContain("instagram login inbox page [source resource;");
+    expect(run.logs.join("\n")).toContain(`; ${Buffer.byteLength(DOCUMENT)} B;`);
     for (const secret of ["111%3Aabc", "csrf-1", "dtsg-qa", "lsd-qa"]) {
       expect(run.logs.join("\n")).not.toContain(secret);
     }
