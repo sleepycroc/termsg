@@ -16,6 +16,22 @@ export interface RecordedRequest {
   readonly headers: Headers;
   readonly query: Readonly<Record<string, string>>;
   readonly form: Readonly<Record<string, string>>;
+  readonly cookieNames: readonly string[];
+}
+
+const SECRET_HEADERS = new Set(["cookie", "x-csrftoken", "x-fb-lsd", "x-ig-www-claim"]);
+
+/** One request as the mock log shows it: every header (secret ones masked) and the cookie names. */
+export function requestLog(r: RecordedRequest): string {
+  const name = r.form["fb_api_req_friendly_name"];
+  const headers = [...r.headers]
+    .filter(([key]) => !["host", "connection", "content-length"].includes(key))
+    .map(([key, value]) => `    ${key}: ${SECRET_HEADERS.has(key) ? "[masked]" : value}`);
+  return [
+    `${r.method} ${r.target.host}${r.target.pathname}${name === undefined ? "" : ` ${name}`}`,
+    `    cookie names: ${r.cookieNames.join(", ")}`,
+    ...headers,
+  ].join("\n");
 }
 
 type Reply = Response | Readonly<Record<string, unknown>>;
@@ -117,7 +133,11 @@ export function startInstagramMock(): InstagramMock {
           ? Object.fromEntries(new URLSearchParams(await request.text()))
           : {};
       const query = Object.fromEntries(target.searchParams);
-      const recorded = { method: request.method, target, headers, query, form };
+      const cookieNames = (headers.get("cookie") ?? "")
+        .split(";")
+        .map((pair) => pair.split("=")[0]?.trim() ?? "")
+        .filter((name) => name !== "");
+      const recorded = { method: request.method, target, headers, query, form, cookieNames };
       requests.push(recorded);
       if (refused(recorded)) return Response.json(MISMATCH, { status: 400 });
       if (missingOnWww(recorded)) {

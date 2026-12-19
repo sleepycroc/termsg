@@ -1,7 +1,9 @@
 import { join } from "node:path";
 import type { Credentials } from "../../core/adapter.ts";
 import { AdapterError } from "../../core/errors.ts";
-import { parseDeviceCookies, type DeviceCookies } from "./device.ts";
+import { DEVICE_COOKIES, parseDeviceCookies, type DeviceCookies } from "./device.ts";
+import { parseClientHints, type ClientHints } from "./web/browser-headers.ts";
+import { jarHeader, parseJar, type CookieJar } from "./web/cookie-jar.ts";
 
 /**
  * The mobile request profile termsg presents to Instagram for typed cookies. Everything the
@@ -22,15 +24,30 @@ export const IG_PROFILE = {
  */
 export type IgProfile = "web" | "mobile";
 
-/** The session cookies, the browser login's device cookies, and the UA requests present. */
+/** The session cookies, the jar every request sends, and the UA and client hints requests present. */
 export interface IgSession {
   readonly sessionid: string;
   readonly csrftoken: string;
   readonly dsUserId: string;
+  /** The device cookies among `jar`. */
   readonly device: DeviceCookies;
+  /**
+   * The browser login's `cookieJar` with the session cookies as stored; for older credentials
+   * and manual entry, the session cookies and then `deviceCookies`.
+   */
+  readonly jar: CookieJar;
   readonly userAgent: string;
+  readonly hints: ClientHints | undefined;
   readonly profile: IgProfile;
 }
+
+export const deviceOf = (jar: CookieJar): DeviceCookies =>
+  Object.fromEntries(
+    DEVICE_COOKIES.flatMap((name): [string, string][] => {
+      const value = jar[name];
+      return value === undefined ? [] : [[name, value]];
+    }),
+  );
 
 function cookieValue(credentials: Credentials, key: string): string {
   const value = credentials[key]?.trim() ?? "";
@@ -53,25 +70,28 @@ export function igSession(credentials: Credentials): IgSession {
     throw new AdapterError("auth", "the Instagram ds_user_id cookie must be a number");
   }
   const stored = storedUserAgent(credentials);
+  const sessionid = cookieValue(credentials, "sessionid");
+  const csrftoken = cookieValue(credentials, "csrftoken");
+  const own = { sessionid, csrftoken, ds_user_id: dsUserId };
+  const browserJar = parseJar(credentials["cookieJar"]);
+  const jar =
+    browserJar === undefined
+      ? { ...own, ...parseDeviceCookies(credentials["deviceCookies"]) }
+      : { ...browserJar, ...own };
   return {
-    sessionid: cookieValue(credentials, "sessionid"),
-    csrftoken: cookieValue(credentials, "csrftoken"),
+    sessionid,
+    csrftoken,
     dsUserId,
-    device: parseDeviceCookies(credentials["deviceCookies"]),
+    device: deviceOf(jar),
+    jar,
     userAgent: stored ?? IG_PROFILE.userAgent,
+    hints: parseClientHints(credentials["clientHints"]),
     profile: stored === undefined || stored.startsWith("Instagram ") ? "mobile" : "web",
   };
 }
 
-/** The session cookies, then the device cookies, as one `Cookie` header value. */
-export function cookieHeader(session: IgSession): string {
-  return [
-    `sessionid=${session.sessionid}`,
-    `csrftoken=${session.csrftoken}`,
-    `ds_user_id=${session.dsUserId}`,
-    ...Object.entries(session.device).map(([name, value]) => `${name}=${value}`),
-  ].join("; ");
-}
+/** The jar as one `Cookie` header value. */
+export const cookieHeader = (session: IgSession): string => jarHeader(session.jar);
 
 /** The mobile profile's headers. */
 export function profileHeaders(session: IgSession): Readonly<Record<string, string>> {

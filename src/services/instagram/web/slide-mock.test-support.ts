@@ -31,7 +31,14 @@ type Reply = Response | Json;
 export interface SlideMock {
   readonly threads: MockThread[];
   tokens: { dtsg: string; lsd: string };
+  /**
+   * Whether the inbox document carries `PolarisViewer` (and the viewer's `USER_ID`) to a
+   * navigation-shaped request (`sec-fetch-site` set, `sec-fetch-mode: navigate`). Any other
+   * request always gets the viewerless shell, as Instagram is reported to serve one.
+   */
   pageViewer: boolean;
+  /** Whether the inbox document carries `DTSGInitData` and `LSD`. */
+  pageTokens: boolean;
   now: number;
   /** The next request of `name` gets `reply` instead. */
   inject(name: string, reply: Reply): void;
@@ -70,6 +77,7 @@ export function installSlideMock(mock: InstagramMock, threads: MockThread[]): Sl
     threads,
     tokens: { dtsg: "dtsg-qa", lsd: "lsd-qa" },
     pageViewer: true,
+    pageTokens: true,
     now: 100_000,
     inject: (name, reply) => injected.set(name, [...(injected.get(name) ?? []), reply]),
     names: () => graphql().map((r) => r.form["fb_api_req_friendly_name"] ?? ""),
@@ -201,13 +209,14 @@ export function installSlideMock(mock: InstagramMock, threads: MockThread[]): Sl
   };
 
   mock.handle("POST", GRAPHQL_PATH, handle);
-  mock.handle(
-    "GET",
-    PAGE_PATH,
-    () =>
-      new Response(slidePage({ tokens: state.tokens, viewer: state.pageViewer }), {
-        headers: { "content-type": "text/html" },
-      }),
-  );
+  mock.handle("GET", PAGE_PATH, (r) => {
+    const navigation =
+      r.headers.has("sec-fetch-site") && r.headers.get("sec-fetch-mode") === "navigate";
+    const shape = {
+      tokens: state.pageTokens ? state.tokens : undefined,
+      viewer: state.pageViewer && navigation,
+    };
+    return new Response(slidePage(shape), { headers: { "content-type": "text/html" } });
+  });
   return state;
 }

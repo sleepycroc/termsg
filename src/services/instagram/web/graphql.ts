@@ -1,18 +1,13 @@
-import type { Credentials } from "../../../core/adapter.ts";
 import { AdapterError } from "../../../core/errors.ts";
-import { exchange, rotated, sentSecrets, type Fetch } from "../api.ts";
+import { exchange, sentSecrets, type Fetch, type SessionCell } from "../api.ts";
 import { classify } from "../failure.ts";
-import { cookieHeader, type IgSession } from "../profile.ts";
 import type { PageConfig } from "../realtime/page-config.ts";
+import { titleOf } from "../realtime/page-parse.ts";
 import { isRecord, stringField, type JsonObject } from "../wire.ts";
-import { LOGGED_OUT_TEXT, sessionEnded, type PageHolder } from "./page.ts";
-import {
-  ASBD_ID,
-  WEB_APP_ID,
-  WEB_ORIGIN,
-  type GraphqlOperation,
-  type Variables,
-} from "./protocol.ts";
+import { browserHeaders } from "./browser-headers.ts";
+import type { PageHolder } from "./page.ts";
+import { WEB_APP_ID, WEB_ORIGIN, type GraphqlOperation, type Variables } from "./protocol.ts";
+import { GRAPHQL_LOGIN_TEXT, sessionEnded, verdictError, verdictOf } from "./verdicts.ts";
 
 export const HIDDEN_TEXT = "인스타가 이 내용을 보여 주지 않았어요";
 const REQUEST_TIMEOUT_MS = 20_000;
@@ -86,7 +81,7 @@ function settle(
       `Instagram asked termsg to slow down (${operation.name})`,
     );
   }
-  if (codes.includes(CODE.logIn)) return new AdapterError("auth", LOGGED_OUT_TEXT);
+  if (codes.includes(CODE.logIn)) return new AdapterError("auth", GRAPHQL_LOGIN_TEXT);
   if (codes.includes(CODE.hidden)) return new AdapterError("unavailable", HIDDEN_TEXT);
   if (codes.includes(CODE.reload)) {
     return new AdapterError(
@@ -102,19 +97,43 @@ function settle(
   );
 }
 
+/** The error for an answer that is not JSON: a redirect, else what Instagram sent instead. */
+function notJson(response: Response, text: string): AdapterError {
+  const location = response.headers.get("location");
+  if (response.status >= 300 && response.status < 400 && location !== null) {
+    const path = new URL(location, WEB_ORIGIN).pathname;
+    const verdict = verdictOf(path);
+    return verdict === undefined
+      ? new AdapterError("unavailable", `인스타 GraphQL 이 ${path}로 보냈어요`)
+      : verdictError(verdict);
+  }
+  const type = response.headers.get("content-type")?.split(";")[0]?.trim() || "빈 답";
+  const title = titleOf(text);
+  const details = [
+    `HTTP ${response.status}`,
+    `${Buffer.byteLength(text)} B`,
+    ...(title === undefined ? [] : [`title "${title}"`]),
+  ];
+  return new AdapterError(
+    "unavailable",
+    `인스타 GraphQL 이 JSON 대신 ${type} 을 줬어요 [${details.join("; ")}]`,
+  );
+}
+
 /**
  * The web GraphQL client of one session: `POST /api/graphql`, form-encoded, with the inbox page's
- * tokens. `X-IG-WWW-Claim` starts at `0` and follows `x-ig-set-www-claim`; a rotated `csrftoken`
- * or `rur` changes the next requests and is reported to `onRotate`.
+ * tokens and a browser's headers. `X-IG-WWW-Claim` starts at `0` and follows
+ * `x-ig-set-www-claim`; every cookie an answer sets goes into the session's jar.
  */
 export function graphqlClient(deps: {
   readonly url: string;
-  readonly session: IgSession;
+  readonly cell: SessionCell;
   readonly pages: PageHolder;
   readonly fetch: Fetch;
-  readonly onRotate?: (update: Credentials) => void;
+  readonly now?: () => number;
 }): GraphqlClient {
-  let current = deps.session;
+  const { cell } = deps;
+  const now = deps.now ?? Date.now;
   let claim = "0";
 
   const request = (operation: GraphqlOperation, variables: Variables, page: PageConfig) =>
@@ -124,7 +143,7 @@ export function graphqlClient(deps: {
       body: new URLSearchParams({
         __a: "1",
         __d: "www",
-        __user: current.dsUserId,
+        __user: cell.get().dsUserId,
         fb_dtsg: page.dtsg,
         lsd: page.lsd,
         fb_api_caller_class: "RelayModern",
@@ -134,15 +153,13 @@ export function graphqlClient(deps: {
         doc_id: operation.docId,
       }),
       headers: {
+        ...browserHeaders(cell.get()),
         Accept: "*/*",
         "Content-Type": "application/x-www-form-urlencoded",
-        Cookie: cookieHeader(current),
-        "User-Agent": current.userAgent,
-        "X-CSRFToken": current.csrftoken,
+        "X-CSRFToken": cell.get().csrftoken,
         "X-FB-LSD": page.lsd,
         "X-FB-Friendly-Name": operation.name,
         "X-IG-App-ID": page.webAppId ?? WEB_APP_ID,
-        "X-ASBD-ID": ASBD_ID,
         "X-IG-WWW-Claim": claim,
         Origin: WEB_ORIGIN,
         Referer: `${WEB_ORIGIN}/direct/inbox/`,
@@ -155,25 +172,22 @@ export function graphqlClient(deps: {
 
   const once = async (operation: GraphqlOperation, variables: Variables, page: PageConfig) => {
     const secrets = [
-      ...sentSecrets(current),
+      ...sentSecrets(cell.get()),
       page.dtsg,
       page.lsd,
       ...(claim === "0" ? [] : [claim]),
     ];
     const response = await exchange(deps.fetch, request(operation, variables, page));
-    const rotation = rotated(current, response);
-    if (rotation !== undefined) {
-      current = rotation.session;
-      deps.onRotate?.(rotation.update);
-    }
-    claim = response.headers.get("x-ig-set-www-claim") || claim;
-    const ended = sessionEnded(response);
+    const ended = sessionEnded(response, now());
     if (ended !== undefined) throw ended;
+    cell.absorb(response);
+    claim = response.headers.get("x-ig-set-www-claim") || claim;
     const text = await response.text().catch(() => "");
     const body = parseBody(text);
-    if (response.status === 429 || response.status >= 500 || body === undefined) {
+    if (response.status === 429 || response.status >= 500) {
       throw classify(new URL(deps.url).pathname, response, { text, body }, secrets);
     }
+    if (body === undefined) throw notJson(response, text);
     const answer = answerOf(body);
     if (!response.ok && answer.reasons.length === 0) {
       throw classify(new URL(deps.url).pathname, response, { text, body }, secrets);

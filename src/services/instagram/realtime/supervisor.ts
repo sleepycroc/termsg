@@ -1,6 +1,7 @@
 import { AdapterError } from "../../../core/errors.ts";
 import type { PollTiming } from "../poller.ts";
-import { cookieHeader, type IgSession } from "../profile.ts";
+import type { SessionCell } from "../api.ts";
+import { cookieHeader } from "../profile.ts";
 import type { GraphqlClient } from "../web/graphql.ts";
 import type { PageHolder } from "../web/page.ts";
 import { WEB_ENDPOINTS, type WebEndpoints } from "../web/protocol.ts";
@@ -46,6 +47,7 @@ type Attempt = SessionEnd & { readonly wasLive: boolean };
 
 /** The page config and GraphQL client are the adapter's, shared with its web calls. */
 interface Deps {
+  readonly cell: SessionCell;
   readonly pages: PageHolder;
   readonly graphql: GraphqlClient;
   readonly timing: PollTiming;
@@ -59,7 +61,6 @@ interface Cursor {
 
 async function attempt(
   gateway: string,
-  session: IgSession,
   state: { readonly cursor: Cursor; readonly retries: number; readonly reconnect: boolean },
   deps: Deps,
   signal: AbortSignal,
@@ -83,8 +84,8 @@ async function attempt(
   let wasLive = false;
   const setup = {
     url: gateway,
-    cookie: cookieHeader(session),
-    userAgent: session.userAgent,
+    cookie: cookieHeader(deps.cell.get()),
+    userAgent: deps.cell.get().userAgent,
     page,
     seqId: cursor.seq.id,
     seqAtMs: cursor.seq.atMs,
@@ -112,19 +113,14 @@ async function attempt(
  * after three failures in a row it asks for polling and retries every 5 minutes. Every reconnect
  * reloads the inbox page.
  */
-export async function runRealtime(
-  gateway: string,
-  session: IgSession,
-  deps: Deps,
-  signal: AbortSignal,
-): Promise<void> {
+export async function runRealtime(gateway: string, deps: Deps, signal: AbortSignal): Promise<void> {
   const cursor: Cursor = { seq: undefined };
   let failures = 0;
   let reconnect = false;
   while (!signal.aborted) {
     const state = { cursor, retries: failures, reconnect };
     reconnect = true;
-    const end = await attempt(gateway, session, state, deps, signal);
+    const end = await attempt(gateway, state, deps, signal);
     if (signal.aborted) return;
     if (end.kind === "deauth") {
       deps.hooks.deauth();

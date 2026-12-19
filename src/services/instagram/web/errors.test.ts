@@ -1,11 +1,19 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { rejection } from "../../../core/fixtures.test-support.ts";
 import { chatId } from "../../../core/types.ts";
-import { CHALLENGE_TEXT } from "../login-check.ts";
+import { SUSPENDED_TEXT } from "../login-check.ts";
 import { COOKIES } from "../mock.test-support.ts";
+import { sessionCell } from "../api.ts";
 import { igSession } from "../profile.ts";
 import { HIDDEN_TEXT } from "./graphql.ts";
 import { LOGGED_OUT_TEXT, pageHolder } from "./page.ts";
+import {
+  CLEARED_SESSION_TEXT,
+  CONSENT_TEXT,
+  GRAPHQL_LOGIN_TEXT,
+  LOGIN_REDIRECT_TEXT,
+  VERIFY_CHALLENGE_TEXT,
+} from "./verdicts.ts";
 import { BOB_THREAD, startWebSession, type WebSession } from "./session.test-support.ts";
 import { GRAPHQL_PATH, PAGE_PATH } from "./slide-mock.test-support.ts";
 
@@ -13,6 +21,8 @@ const INBOX = "PolarisDirectInboxQuery";
 const SEND = "IGDirectTextSendMutation";
 const BOB_CHAT = chatId(BOB_THREAD);
 const json = (status: number, body: unknown) => Response.json(body, { status });
+const LOGIN_HTML = "<html><head><title>Log in • Instagram</title></head></html>";
+const redirect = (location: string) => new Response(null, { status: 302, headers: { location } });
 
 let s: WebSession;
 
@@ -34,33 +44,35 @@ describe("a GraphQL error of a browser login's session", () => {
       "rate_limited",
       `Instagram asked termsg to slow down (${INBOX})`,
     ],
-    ["1357001", { error: 1357001 }, "auth", LOGGED_OUT_TEXT],
-    [
-      "a login redirect",
-      new Response(null, { status: 302, headers: { location: "/accounts/login/" } }),
-      "auth",
-      LOGGED_OUT_TEXT,
-    ],
-    [
-      "a challenge redirect",
-      new Response(null, { status: 302, headers: { location: "/challenge/AbC/" } }),
-      "auth",
-      CHALLENGE_TEXT,
-    ],
+    ["1357001", { error: 1357001 }, "auth", GRAPHQL_LOGIN_TEXT],
+    ["a login redirect", redirect("/accounts/login/?next=x"), "auth", LOGIN_REDIRECT_TEXT],
+    ["HTTP 401", new Response("{}", { status: 401 }), "auth", LOGIN_REDIRECT_TEXT],
+    ["a challenge redirect", redirect("/challenge/AbC/"), "auth", VERIFY_CHALLENGE_TEXT],
     [
       "a checkpoint redirect",
-      new Response(null, {
-        status: 302,
-        headers: { location: "https://www.instagram.com/checkpoint/1/" },
-      }),
+      redirect("https://www.instagram.com/checkpoint/1/"),
       "auth",
-      CHALLENGE_TEXT,
+      VERIFY_CHALLENGE_TEXT,
+    ],
+    ["a consent redirect", redirect("/privacy/consent/lightswitch/"), "auth", CONSENT_TEXT],
+    ["a suspended redirect", redirect("/accounts/suspended/"), "auth", SUSPENDED_TEXT],
+    [
+      "a redirect no rule names",
+      redirect("/somewhere/else/"),
+      "unavailable",
+      "인스타 GraphQL 이 /somewhere/else/로 보냈어요",
+    ],
+    [
+      "an HTML answer",
+      new Response(LOGIN_HTML, { headers: { "content-type": "text/html; charset=utf-8" } }),
+      "unavailable",
+      `인스타 GraphQL 이 JSON 대신 text/html 을 줬어요 [HTTP 200; ${Buffer.byteLength(LOGIN_HTML)} B; title "Log in • Instagram"]`,
     ],
     [
       "a cleared sessionid",
       new Response("{}", { headers: { "set-cookie": 'sessionid=""; Max-Age=0; Path=/' } }),
       "auth",
-      LOGGED_OUT_TEXT,
+      CLEARED_SESSION_TEXT,
     ],
     ["1357031", { error: 1357031 }, "unavailable", HIDDEN_TEXT],
     [
@@ -87,19 +99,15 @@ describe("a GraphQL error of a browser login's session", () => {
     expect(await rejection(s.adapter().listChats())).toMatchObject({ kind, message });
   });
 
-  test("an HTTP 4xx without JSON shows its start with the sent secrets redacted", async () => {
+  test("an HTTP 4xx without JSON names its type, status and size, never its body", async () => {
     s = await startWebSession();
-    s.slide.inject(
-      INBOX,
-      new Response(`<html>${COOKIES.sessionid} lsd-qa dtsg-qa ${"x".repeat(300)}`, { status: 403 }),
-    );
+    const body = `<html>${COOKIES.sessionid} lsd-qa dtsg-qa ${"x".repeat(300)}`;
+    s.slide.inject(INBOX, new Response(body, { status: 403 }));
     const shown = String(await rejection(s.adapter().listChats()));
 
-    expect(shown).toContain(
-      "Instagram /api/graphql answered HTTP 403: <html>[redacted] [redacted] [redacted] xxx",
+    expect(shown).toBe(
+      `AdapterError: 인스타 GraphQL 이 JSON 대신 text/plain 을 줬어요 [HTTP 403; ${body.length} B]`,
     );
-    expect(shown).not.toContain(COOKIES.sessionid);
-    expect(shown).not.toContain("lsd-qa");
   });
 
   test("partial errors beside a usable thread are ignored", async () => {
@@ -172,7 +180,7 @@ describe("code 1357004 reloads the inbox page and retries once", () => {
     s = await startWebSession();
     const holder = pageHolder(
       "https://www.instagram.com/direct/inbox/",
-      igSession(s.ctx.credentials),
+      sessionCell(igSession(s.ctx.credentials)),
       s.mock.options.fetch,
       2,
     );
@@ -239,7 +247,12 @@ describe("the GraphQL session state", () => {
     await rejection(adapter.listChats());
     await adapter.listChats();
 
-    expect(s.saved).toEqual([{ csrftoken: "csrf-new" }]);
+    expect(s.saved).toEqual([
+      {
+        csrftoken: "csrf-new",
+        cookieJar: JSON.stringify({ ...COOKIES, mid: "mid-1", csrftoken: "csrf-new" }),
+      },
+    ]);
     const second = s.mock.requestsTo(GRAPHQL_PATH)[1]?.headers;
     expect(second?.get("x-csrftoken")).toBe("csrf-new");
     expect(second?.get("x-ig-www-claim")).toBe("hmac.AR-1");

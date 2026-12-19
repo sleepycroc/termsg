@@ -18,8 +18,11 @@ const SJS = /(?:^|\s)data-sjs(?=[\s=]|$)/i;
 const TITLE = /<title\b[^>]*>([\s\S]*?)<\/title\s*>/i;
 const TITLE_LENGTH = 60;
 
-export const shortTitle = (title: string): string =>
-  title.replace(/\s+/g, " ").trim().slice(0, TITLE_LENGTH);
+/** The document's `<title>`, whitespace collapsed and cut to 60 characters. */
+export function titleOf(html: string): string | undefined {
+  const title = TITLE.exec(html)?.[1];
+  return title === undefined ? undefined : title.replace(/\s+/g, " ").trim().slice(0, TITLE_LENGTH);
+}
 
 export function htmlScripts(html: string): PageScripts {
   const json: string[] = [];
@@ -29,13 +32,7 @@ export function htmlScripts(html: string): PageScripts {
     json.push(text);
     if (SJS.test(attributes)) sjs += 1;
   }
-  const title = TITLE.exec(html)?.[1];
-  return {
-    json,
-    sjs,
-    title: title === undefined ? undefined : shortTitle(title),
-    bytes: Buffer.byteLength(html),
-  };
+  return { json, sjs, title: titleOf(html), bytes: Buffer.byteLength(html) };
 }
 
 const SCHEDULED = new Set(["ScheduledServerJS", "ScheduledServerJSWithCSS"]);

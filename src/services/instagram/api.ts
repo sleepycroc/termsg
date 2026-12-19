@@ -1,7 +1,8 @@
 import type { Credentials } from "../../core/adapter.ts";
 import { AdapterError } from "../../core/errors.ts";
 import { answerOf, classify } from "./failure.ts";
-import { IG_PROFILE, profileHeaders, type IgSession } from "./profile.ts";
+import { deviceOf, IG_PROFILE, profileHeaders, type IgSession } from "./profile.ts";
+import { mergeSetCookies } from "./web/cookie-jar.ts";
 import type { JsonObject } from "./wire.ts";
 
 const REQUEST_TIMEOUT_MS = 20_000;
@@ -33,64 +34,76 @@ export async function exchange(fetcher: Fetch, request: Request): Promise<Respon
 
 /** Every cookie value a request carries, for redacting a response shown in an error. */
 export function sentSecrets(session: IgSession): readonly string[] {
-  return [session.sessionid, session.csrftoken, session.dsUserId, ...Object.values(session.device)];
+  return [session.sessionid, session.csrftoken, session.dsUserId, ...Object.values(session.jar)];
 }
 
-/** The session with the `csrftoken` and `rur` a response set, and the credentials that changed. */
+/**
+ * The session with every cookie a response set merged into its jar, and the credentials that
+ * changed: `csrftoken` and `deviceCookies` as their own fields, and for a browser login's session
+ * the whole `cookieJar`.
+ */
 export function rotated(
   session: IgSession,
   response: Response,
+  now: number,
 ): { readonly session: IgSession; readonly update: Credentials } | undefined {
-  const set = new Map(
-    response.headers.getSetCookie().map((line): [string, string] => {
-      const [pair = ""] = line.split(";");
-      const at = pair.indexOf("=");
-      return [pair.slice(0, at).trim(), pair.slice(at + 1).trim()];
-    }),
-  );
-  const csrftoken = set.get("csrftoken") ?? "";
-  const rur = set.get("rur") ?? "";
+  const jar = mergeSetCookies(session.jar, response, now);
+  if (jar === session.jar) return undefined;
+  const csrftoken = jar["csrftoken"] ?? session.csrftoken;
+  const device = deviceOf(jar);
   const update: Record<string, string> = {};
-  let next = session;
-  if (csrftoken !== "" && csrftoken !== session.csrftoken) {
-    next = { ...next, csrftoken };
-    update["csrftoken"] = csrftoken;
+  if (csrftoken !== session.csrftoken) update["csrftoken"] = csrftoken;
+  if (JSON.stringify(device) !== JSON.stringify(session.device)) {
+    update["deviceCookies"] = JSON.stringify(device);
   }
-  if (rur !== "" && rur !== session.device["rur"]) {
-    next = { ...next, device: { ...next.device, rur } };
-    update["deviceCookies"] = JSON.stringify(next.device);
-  }
-  return next === session ? undefined : { session: next, update };
+  if (session.profile === "web") update["cookieJar"] = JSON.stringify(jar);
+  return { session: { ...session, jar, csrftoken, device }, update };
+}
+
+/**
+ * The one session every request of an adapter shares (REST or GraphQL, page loads and the socket):
+ * each response's cookies change the next request's, and the changes are reported to `onRotate`.
+ */
+export interface SessionCell {
+  get(): IgSession;
+  absorb(response: Response): void;
+}
+
+export function sessionCell(
+  session: IgSession,
+  onRotate?: (update: Credentials) => void,
+  now: () => number = Date.now,
+): SessionCell {
+  let current = session;
+  return {
+    get: () => current,
+    absorb(response) {
+      const rotation = rotated(current, response, now());
+      if (rotation === undefined) return;
+      current = rotation.session;
+      if (Object.keys(rotation.update).length > 0) onRotate?.(rotation.update);
+    },
+  };
 }
 
 /**
  * A Direct v2 client for one manual-entry session, on the mobile host. It never retries: polling
- * backs off on `rate_limited`, and a send must never be repeated automatically. A response that
- * rotates `csrftoken` or `rur` changes the next requests and is reported to `onRotate`.
+ * backs off on `rate_limited`, and a send must never be repeated automatically. The cookies a
+ * response sets go into the session cell and change the next requests.
  */
-export function igClient(
-  session: IgSession,
-  fetcher: Fetch,
-  onRotate?: (update: Credentials) => void,
-): IgClient {
-  let current = session;
-
+export function igClient(cell: SessionCell, fetcher: Fetch): IgClient {
   const call = async (path: string, init: RequestInit): Promise<JsonObject> => {
     const url = new URL(path, IG_PROFILE.origin);
-    const secrets = sentSecrets(current);
+    const secrets = sentSecrets(cell.get());
     const response = await exchange(
       fetcher,
       new Request(url.href, {
         ...init,
-        headers: profileHeaders(current),
+        headers: profileHeaders(cell.get()),
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       }),
     );
-    const rotation = rotated(current, response);
-    if (rotation !== undefined) {
-      current = rotation.session;
-      onRotate?.(rotation.update);
-    }
+    cell.absorb(response);
     const answer = await answerOf(response);
     const { body } = answer;
     if (response.ok && body !== undefined && body["status"] === "ok") return body;
