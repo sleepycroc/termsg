@@ -18,11 +18,12 @@ describe("the Instagram service definition", () => {
     expect(login?.provider({})).toBeUndefined();
   });
 
-  test("declares the device cookies and the jar as hidden secrets, the UA and hints as hidden fields", () => {
+  test("declares the device cookies, page config and jar as hidden secrets, the UA and hints as hidden fields", () => {
     const fields = createInstagramService().credentials;
     expect(fields.filter((field) => field.hidden === true)).toMatchObject([
       { key: "deviceCookies", secret: true },
       { key: "userAgent", secret: false },
+      { key: "pageConfig", secret: true },
       { key: "cookieJar", secret: true },
       { key: "clientHints", secret: false },
     ]);

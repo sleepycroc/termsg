@@ -3,10 +3,7 @@ import { rejection } from "../../../core/fixtures.test-support.ts";
 import { chatId } from "../../../core/types.ts";
 import { SUSPENDED_TEXT } from "../login-check.ts";
 import { COOKIES } from "../mock.test-support.ts";
-import { sessionCell } from "../api.ts";
-import { igSession } from "../profile.ts";
 import { HIDDEN_TEXT } from "./graphql.ts";
-import { LOGGED_OUT_TEXT, pageHolder } from "./page.ts";
 import {
   CLEARED_SESSION_TEXT,
   CONSENT_TEXT,
@@ -175,31 +172,6 @@ describe("code 1357004 reloads the inbox page and retries once", () => {
     expect(second?.["offline_threading_id"]).toBe(first?.["offline_threading_id"]);
     expect(s.slide.threads[0]?.messages.filter((m) => m.text === "again")).toHaveLength(1);
   });
-
-  test("concurrent reloads share one page request", async () => {
-    s = await startWebSession();
-    const holder = pageHolder(
-      "https://www.instagram.com/direct/inbox/",
-      sessionCell(igSession(s.ctx.credentials)),
-      s.mock.options.fetch,
-      2,
-    );
-    const [a, b] = await Promise.all([holder.reload(), holder.reload()]);
-
-    expect(a).toBe(b);
-    expect(s.mock.requestsTo(PAGE_PATH)).toHaveLength(1);
-  });
-
-  test("a live adapter loads a page without the viewer twice, then reports a logout", async () => {
-    s = await startWebSession();
-    s.slide.pageViewer = false;
-
-    expect(await rejection(s.adapter().listChats())).toMatchObject({
-      kind: "auth",
-      message: LOGGED_OUT_TEXT,
-    });
-    expect(s.mock.requestsTo(PAGE_PATH)).toHaveLength(2);
-  });
 });
 
 describe("a send that may have left is never retried", () => {
@@ -247,12 +219,10 @@ describe("the GraphQL session state", () => {
     await rejection(adapter.listChats());
     await adapter.listChats();
 
-    expect(s.saved).toEqual([
-      {
-        csrftoken: "csrf-new",
-        cookieJar: JSON.stringify({ ...COOKIES, mid: "mid-1", csrftoken: "csrf-new" }),
-      },
-    ]);
+    expect(Object.assign({}, ...s.saved)).toMatchObject({
+      csrftoken: "csrf-new",
+      cookieJar: JSON.stringify({ ...COOKIES, mid: "mid-1", csrftoken: "csrf-new" }),
+    });
     const second = s.mock.requestsTo(GRAPHQL_PATH)[1]?.headers;
     expect(second?.get("x-csrftoken")).toBe("csrf-new");
     expect(second?.get("x-ig-www-claim")).toBe("hmac.AR-1");

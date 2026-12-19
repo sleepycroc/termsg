@@ -27,6 +27,61 @@ export interface PageConfig {
   readonly viewerId: string | undefined;
 }
 
+/** A page config as the hidden secret `pageConfig` keeps it, with when it was read (epoch ms). */
+export interface StoredPage extends PageConfig {
+  readonly capturedAt: number;
+}
+
+const OPTIONAL = ["webAppId", "username", "viewerEimu", "appId", "viewerFbid", "viewerId"] as const;
+const VIEWER = ["username", "viewerEimu", "viewerFbid", "viewerId"] as const;
+
+/** The stored `pageConfig` JSON; anything else counts as none, so the page is loaded once. */
+export function storedPage(text: string | undefined): StoredPage | undefined {
+  if (text === undefined || text.trim() === "") return undefined;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+  if (!isRecord(parsed)) return undefined;
+  const json = parsed;
+  const [dtsg, lsd, deviceId] = ["dtsg", "lsd", "deviceId"].map((key) => stringField(json, key));
+  const { capturedAt } = json;
+  if (dtsg === undefined || lsd === undefined || deviceId === undefined) return undefined;
+  if (typeof capturedAt !== "number" || !Number.isFinite(capturedAt)) return undefined;
+  const optional = Object.fromEntries(OPTIONAL.map((key) => [key, stringField(json, key)]));
+  return {
+    dtsg,
+    lsd,
+    deviceId,
+    capturedAt,
+    webAppId: optional["webAppId"],
+    username: optional["username"],
+    viewerEimu: optional["viewerEimu"],
+    appId: optional["appId"],
+    viewerFbid: optional["viewerFbid"],
+    viewerId: optional["viewerId"],
+  };
+}
+
+/**
+ * A freshly read config over the held one: the new tokens and ids, and each viewer field the new
+ * page lacks kept from the held config, as mautrix keeps its previous configs on a viewerless load
+ * (`pkg/instameow/client.go:206-210`).
+ */
+export function mergePage(held: PageConfig | undefined, next: PageConfig): PageConfig {
+  if (held === undefined) return next;
+  const kept = Object.fromEntries(VIEWER.map((key) => [key, next[key] ?? held[key]]));
+  return {
+    ...next,
+    username: kept["username"],
+    viewerEimu: kept["viewerEimu"],
+    viewerFbid: kept["viewerFbid"],
+    viewerId: kept["viewerId"],
+  };
+}
+
 /** The entries a page config reads, in the order a diagnostic lists the ones it found. */
 export const PAGE_ENTRIES = [
   "PolarisViewer",

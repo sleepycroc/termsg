@@ -3,6 +3,7 @@ import type { ChatId } from "../../core/types.ts";
 import { igClient, sessionCell, type Fetch, type SessionCell } from "./api.ts";
 import type { PollSchedule } from "./poller.ts";
 import { igSession } from "./profile.ts";
+import { storedPage } from "./realtime/page-config.ts";
 import { restTransport } from "./rest-transport.ts";
 import { graphqlClient, type GraphqlClient } from "./web/graphql.ts";
 import { pageHolder, type PageHolder } from "./web/page.ts";
@@ -53,20 +54,28 @@ export interface OpenedTransport {
 }
 
 /**
- * The session's transport. `pageAttempts` is how often a page without the viewer is loaded before
- * the session counts as logged out: once while verifying, twice for a live adapter.
+ * The session's transport. Every credential it changes (cookies, the page config) goes through one
+ * writer, so the latest state is what stays saved.
  */
 export function openTransport(
   ctx: AdapterContext,
   options: TransportOptions,
-  pageAttempts: number,
   report?: (error: Error) => void,
 ): OpenedTransport {
   const session = igSession(ctx.credentials);
   const save = credentialWriter((update) => ctx.saveCredentials(update), report);
   const cell = sessionCell(session, save);
   const web = options.web ?? WEB_ENDPOINTS;
-  const pages = pageHolder(web.page, cell, options.fetch, pageAttempts);
+  const pages = pageHolder({
+    url: web.page,
+    cell,
+    fetch: options.fetch,
+    stored: storedPage(ctx.credentials["pageConfig"]),
+    persist: (page) => save({ pageConfig: JSON.stringify(page) }),
+    log: (line) => ctx.log(line),
+    now: Date.now,
+    randomId: () => crypto.randomUUID(),
+  });
   const graphql = graphqlClient({ url: web.graphql, cell, pages, fetch: options.fetch });
   const transport =
     session.profile === "web"

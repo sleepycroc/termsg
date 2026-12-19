@@ -206,23 +206,20 @@ describe("instagram realtime fallback", () => {
     expect(h.gateway.count("upgrade")).toBe(1);
   });
 
-  test("HTTP 401 on the upgrade retries once and shows the notice when the inbox page sends to the login", async () => {
+  test("a reconnect makes no page GET: it reuses the held page config", async () => {
     h.gateway.mode = "unauthorized";
     await h.adapter.listChats();
-    const reported = h.next();
     h.subscribe();
     await h.gateway.reached("refused", 1);
-    h.mock.handle(
-      "GET",
-      PAGE,
-      () => new Response(null, { status: 302, headers: { location: "/accounts/login/" } }),
-    );
+    const pages = h.mock.requestsTo(PAGE).length;
 
     await release(1_000);
+    await h.gateway.reached("refused", 2);
+    await release(2_000);
+    await h.gateway.reached("refused", 3);
 
-    expect(textOf(await reported)).toBe(`error: ${RELOGIN_NOTICE}`);
-    expect(h.gateway.count("upgrade")).toBe(1);
-    expect(h.mock.waits.isPending(2_000)).toBe(false);
+    expect(pages).toBe(1);
+    expect(h.mock.requestsTo(PAGE)).toHaveLength(1);
   });
 
   test("an inbox page that redirects to the login shows the relogin notice without connecting", async () => {
