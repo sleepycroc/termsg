@@ -1,5 +1,6 @@
 import { cookiesNamed, type Cookie, type CookieParam } from "../../auth/cookie-login.ts";
 import type { Credentials } from "../../core/adapter.ts";
+import { isCookieValue, parseJar } from "./web/cookie-jar.ts";
 import { isRecord } from "./wire.ts";
 
 /**
@@ -11,9 +12,6 @@ export const DEVICE_COOKIES = ["mid", "ig_did", "datr", "shbid", "shbts", "rur"]
 const PRELOADED: readonly string[] = ["mid", "ig_did", "datr"];
 
 export type DeviceCookies = Readonly<Record<string, string>>;
-
-/** A value that can go into a `Cookie` header as it is (Instagram quotes `rur`). */
-const isCookieValue = (value: string) => value !== "" && !/[\s;]/.test(value);
 
 /**
  * The device cookies stored under `deviceCookies`. They are optional, so a value that is not the
@@ -46,12 +44,16 @@ export function deviceCookiesOf(cookies: readonly Cookie[], domain: string): Dev
   );
 }
 
-/** `mid`, `ig_did` and `datr` of the previous login, as cookies for the login's site. */
+/**
+ * `mid`, `ig_did` and `datr` of the previous login, as cookies for the login's site: from its
+ * `cookieJar`, else from the `deviceCookies` older logins stored.
+ */
 export function preloadCookies(
   previous: Credentials | undefined,
   login: { readonly url: string; readonly domain: string },
 ): readonly CookieParam[] {
-  const stored = parseDeviceCookies(previous?.["deviceCookies"]);
+  const stored =
+    parseJar(previous?.["cookieJar"]) ?? parseDeviceCookies(previous?.["deviceCookies"]);
   const secure = new URL(login.url).protocol === "https:";
   return PRELOADED.flatMap((name): CookieParam[] => {
     const value = stored[name];

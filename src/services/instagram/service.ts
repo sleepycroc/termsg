@@ -9,8 +9,6 @@ import {
 import { browserLogin, INSTAGRAM_LOGIN, type InstagramLogin } from "./login.ts";
 import { openTransport } from "./transport.ts";
 
-const VERIFY_PAGE_ATTEMPTS = 1;
-
 const SETUP_DOC = "docs/services/instagram.md";
 
 const NOTICE =
@@ -57,12 +55,33 @@ export function createInstagramService(
         hidden: true,
         help: "the User-Agent of the browser that logged in",
       },
+      {
+        key: "pageConfig",
+        label: "inbox page config",
+        secret: true,
+        hidden: true,
+        help: "the request tokens and ids the browser login read from the inbox page, as JSON",
+      },
+      {
+        key: "cookieJar",
+        label: "browser cookies",
+        secret: true,
+        hidden: true,
+        help: "every instagram.com cookie of the browser login, as JSON; every request sends it",
+      },
+      {
+        key: "clientHints",
+        label: "browser client hints",
+        secret: false,
+        hidden: true,
+        help: "navigator.userAgentData of the browser that logged in, as JSON",
+      },
     ],
     logins: [browserLogin(login)],
     notice: () => NOTICE,
     create: (ctx) => createInstagramAdapter(ctx, options),
     async verify(ctx) {
-      const opened = openTransport(ctx, transportOptions(options), VERIFY_PAGE_ATTEMPTS);
+      const opened = openTransport(ctx, transportOptions(options));
       const inbox = await opened.transport.refresh();
       if (inbox.viewer === undefined) {
         throw new AdapterError("auth", "Instagram returned the inbox without the viewer account");

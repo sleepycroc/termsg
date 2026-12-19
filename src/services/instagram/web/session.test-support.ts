@@ -42,6 +42,8 @@ export interface WebSession {
   readonly slide: SlideMock;
   readonly ctx: AdapterContext & { cleanup(): Promise<void> };
   readonly saved: Credentials[];
+  /** Everything the session wrote to `ctx.log`. */
+  readonly logs: string[];
   adapter(options?: InstagramOptions): Adapter;
   verify(): Promise<{ readonly account: string }>;
   stop(): Promise<void>;
@@ -53,8 +55,12 @@ export async function startWebSession(threads: MockThread[] = [bobThread()]): Pr
   const slide = installSlideMock(mock, threads);
   const temp = await tempContext();
   const saved: Credentials[] = [];
+  const logs: string[] = [];
   const ctx = {
     ...temp,
+    log: (line: string) => {
+      logs.push(line);
+    },
     credentials: { ...COOKIES, userAgent: BROWSER_UA, deviceCookies: '{"mid":"mid-1"}' },
     saveCredentials: async (update: Credentials) => {
       saved.push(update);
@@ -66,6 +72,7 @@ export async function startWebSession(threads: MockThread[] = [bobThread()]): Pr
     slide,
     ctx,
     saved,
+    logs,
     adapter(options = mock.options) {
       const adapter = createInstagramAdapter(ctx, options);
       opened.push(adapter);

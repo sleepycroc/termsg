@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { COOKIES } from "./mock.test-support.ts";
 import {
   messageDelta,
   operation,
@@ -96,6 +97,19 @@ describe("instagram realtime", () => {
     expect(h.mock.requestsTo(GRAPHQL)[0]?.headers.get("user-agent")).toBe(
       "Mozilla/5.0 QA-Browser/1.0",
     );
+  });
+
+  test("the socket, the page and GraphQL send the stored browser jar as their one Cookie", async () => {
+    const jar = { ...COOKIES, ig_nrcb: "1", ps_n: "1" };
+    h = await startHarness({ userAgent: "Mozilla/5.0 QA", cookieJar: JSON.stringify(jar) });
+    await h.openLive();
+
+    const header = Object.entries(jar)
+      .map(([name, value]) => `${name}=${value}`)
+      .join("; ");
+    expect(h.gateway.upgrades[0]?.headers.get("cookie")).toBe(header);
+    expect(h.mock.requestsTo(PAGE)[0]?.headers.get("cookie")).toBe(header);
+    expect(h.mock.requestsTo(GRAPHQL)[0]?.headers.get("cookie")).toBe(header);
   });
 
   test("a pushed message reaches the open chat in under 1 s without any poll call", async () => {

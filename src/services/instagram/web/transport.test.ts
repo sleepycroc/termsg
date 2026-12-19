@@ -2,7 +2,8 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { rejection } from "../../../core/fixtures.test-support.ts";
 import { chatId, messageId } from "../../../core/types.ts";
 import { COOKIES } from "../mock.test-support.ts";
-import { LOGGED_OUT_TEXT } from "./page.ts";
+import { createInstagramService } from "../service.ts";
+import { NO_TOKENS_TEXT } from "./verdicts.ts";
 import {
   BOB_THREAD,
   bobThread,
@@ -34,7 +35,10 @@ describe("verify with a browser login's session", () => {
 
   test("falls back to the first thread's viewer username, then to ds_user_id", async () => {
     s = await startWebSession();
-    const unnamed = slidePage(s.slide).replace(',"username":"owner.ig"', "");
+    const unnamed = slidePage({ tokens: s.slide.tokens, viewer: true }).replace(
+      ',"username":"owner.ig"',
+      "",
+    );
     s.mock.handle("GET", PAGE_PATH, () => new Response(unnamed));
     expect(await s.verify()).toEqual({ account: OWNER.username });
 
@@ -42,17 +46,56 @@ describe("verify with a browser login's session", () => {
     expect(await s.verify()).toEqual({ account: COOKIES.ds_user_id });
   });
 
+  test("a successful first load writes nothing to the log (the owner's screen during a connect)", async () => {
+    s = await startWebSession();
+    await s.verify();
+    await s.adapter().listChats();
+
+    expect(s.mock.requestsTo(PAGE_PATH)).toHaveLength(2);
+    expect(s.logs).toEqual([]);
+  });
+
   test("an empty inbox still verifies", async () => {
     s = await startWebSession([]);
     expect(await s.verify()).toEqual({ account: "owner.ig" });
   });
 
-  test("a page without PolarisViewer is a logged-out session, after one load", async () => {
+  test("with the page config the browser login stored, makes no page GET", async () => {
+    s = await startWebSession();
+    const pageConfig = JSON.stringify({
+      dtsg: "dtsg-qa",
+      lsd: "lsd-qa",
+      deviceId: "device-qa-1",
+      username: "owner.ig",
+      capturedAt: 1,
+    });
+    const verify = createInstagramService(s.mock.options).verify({
+      ...s.ctx,
+      credentials: { ...s.ctx.credentials, pageConfig },
+    });
+
+    expect(await verify).toEqual({ account: "owner.ig" });
+    expect(paths()).toEqual([`www.instagram.com${GRAPHQL_PATH}`]);
+  });
+
+  test("a page with tokens but no viewer is no logout: the GraphQL inbox decides", async () => {
     s = await startWebSession();
     s.slide.pageViewer = false;
 
-    expect(await rejection(s.verify())).toMatchObject({ kind: "auth", message: LOGGED_OUT_TEXT });
+    expect(await s.verify()).toEqual({ account: OWNER.username });
     expect(s.mock.requestsTo(PAGE_PATH)).toHaveLength(1);
+  });
+
+  test("a page without tokens fails verify with what the page held, and no secret", async () => {
+    s = await startWebSession();
+    s.slide.pageTokens = false;
+    const error = await rejection(s.verify());
+
+    expect(error).toMatchObject({ kind: "unavailable" });
+    const message = error instanceof Error ? error.message : "";
+    expect(message).toStartWith(`${NO_TOKENS_TEXT} [source http; HTTP 200; path /direct/inbox/;`);
+    expect(message).toContain("entries PolarisViewer,CurrentUserInitialData,IGDMqttWebDeviceID");
+    for (const secret of Object.values(COOKIES)) expect(message).not.toContain(secret);
     expect(s.mock.requestsTo(GRAPHQL_PATH)).toHaveLength(0);
   });
 });
@@ -223,7 +266,13 @@ describe("sending from a browser login's session", () => {
       expect(Object.fromEntries(request.headers)).toMatchObject({
         "user-agent": BROWSER_UA,
         cookie: `sessionid=${COOKIES.sessionid}; csrftoken=${COOKIES.csrftoken}; ds_user_id=111; mid=mid-1`,
-        "x-asbd-id": "129477",
+        "x-asbd-id": "359341",
+        "accept-language": "en-US,en;q=0.9",
+        "sec-ch-ua": '"Not-A.Brand";v="99", "Google Chrome";v="140", "Chromium";v="140"',
+        "sec-ch-ua-platform": '"macOS"',
+        "sec-ch-ua-mobile": "?0",
+        "viewport-width": "1920",
+        dpr: "1",
         "x-ig-www-claim": "0",
         origin: "https://www.instagram.com",
         referer: "https://www.instagram.com/direct/inbox/",

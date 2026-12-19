@@ -13,8 +13,6 @@ import {
 import { createThreadStore } from "./store.ts";
 import { openTransport, type Snapshot, type TransportOptions } from "./transport.ts";
 
-const LIVE_PAGE_ATTEMPTS = 2;
-
 export interface InstagramOptions extends PollTiming {
   readonly fetch: Fetch;
   readonly inbox: PollSchedule;
@@ -51,13 +49,8 @@ export function createInstagramAdapter(ctx: AdapterContext, options: InstagramOp
     for (const listener of listeners) listener(event);
   };
   const report = (error: Error): void => emit({ type: "error", error });
-  const { session, transport, pages, graphql } = openTransport(
-    ctx,
-    transportOptions(options),
-    LIVE_PAGE_ATTEMPTS,
-    report,
-  );
-  const store = createThreadStore(session.dsUserId);
+  const { cell, transport, pages, graphql } = openTransport(ctx, transportOptions(options), report);
+  const store = createThreadStore(cell.get().dsUserId);
   const deliver = (messages: readonly Message[]): void => {
     for (const message of messages) emit({ type: "message", message });
   };
@@ -103,8 +96,7 @@ export function createInstagramAdapter(ctx: AdapterContext, options: InstagramOp
     };
     runRealtime(
       endpoints.gateway,
-      session,
-      { pages, graphql, timing: options, hooks },
+      { cell, pages, graphql, timing: options, hooks },
       controller.signal,
     ).catch(report);
     return controller;

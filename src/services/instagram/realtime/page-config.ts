@@ -1,9 +1,10 @@
-import { AdapterError } from "../../../core/errors.ts";
 import { isRecord, stringField, type JsonObject } from "../wire.ts";
+import { configEntries } from "./page-parse.ts";
 
 /**
  * What GraphQL and the socket need from the logged-in web inbox page's config entries. GraphQL
- * needs only `dtsg` and `lsd`; the socket checks for its own ids.
+ * needs only `dtsg` and `lsd`; the socket checks for its own ids. The viewer fields are absent when
+ * the page carried no viewer, which is no verdict on the session: GraphQL decides that.
  */
 export interface PageConfig {
   readonly dtsg: string;
@@ -22,71 +23,109 @@ export interface PageConfig {
   readonly appId: string | undefined;
   /** The viewer's Meta-side id, `x-dgw-uuid` of the socket. */
   readonly viewerFbid: string | undefined;
+  /** `PolarisViewer.id`, the viewer's Instagram id. */
+  readonly viewerId: string | undefined;
 }
 
-/** The JSON object that starts at `from`, read by matching braces outside strings. */
-function objectAt(html: string, from: number): JsonObject | undefined {
-  if (html[from] !== "{") return undefined;
-  let depth = 0;
-  let quoted = false;
-  for (let at = from; at < html.length; at += 1) {
-    const char = html[at];
-    if (quoted) {
-      if (char === "\\") at += 1;
-      else if (char === '"') quoted = false;
-    } else if (char === '"') quoted = true;
-    else if (char === "{") depth += 1;
-    else if (char === "}" && (depth -= 1) === 0) {
-      try {
-        const value: unknown = JSON.parse(html.slice(from, at + 1));
-        return isRecord(value) ? value : undefined;
-      } catch {
-        return undefined;
-      }
-    }
+/** A page config as the hidden secret `pageConfig` keeps it, with when it was read (epoch ms). */
+export interface StoredPage extends PageConfig {
+  readonly capturedAt: number;
+}
+
+const OPTIONAL = ["webAppId", "username", "viewerEimu", "appId", "viewerFbid", "viewerId"] as const;
+const VIEWER = ["username", "viewerEimu", "viewerFbid", "viewerId"] as const;
+
+/** The stored `pageConfig` JSON; anything else counts as none, so the page is loaded once. */
+export function storedPage(text: string | undefined): StoredPage | undefined {
+  if (text === undefined || text.trim() === "") return undefined;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return undefined;
   }
-  return undefined;
-}
-
-/** A page config entry is written as `["<Name>",[],{...},<id>]`. */
-function entry(html: string, name: string): JsonObject {
-  const marker = `"${name}",[],`;
-  const at = html.indexOf(marker);
-  return (at < 0 ? undefined : objectAt(html, at + marker.length)) ?? {};
-}
-
-/**
- * The page's config, or `undefined` when the page has no `PolarisViewer` (`id` or `data`): Instagram
- * served it to a logged-out session.
- */
-export function parsePageConfig(html: string, randomId: () => string): PageConfig | undefined {
-  const polaris = entry(html, "PolarisViewer");
-  const viewer = isRecord(polaris["data"]) ? polaris["data"] : undefined;
-  if (viewer === undefined && stringField(polaris, "id") === undefined) return undefined;
-  const found = {
-    "DTSGInitData.token": stringField(entry(html, "DTSGInitData"), "token"),
-    "LSD.token": stringField(entry(html, "LSD"), "token"),
-  };
-  const { "DTSGInitData.token": dtsg, "LSD.token": lsd } = found;
-  if (dtsg === undefined || lsd === undefined) {
-    const missing = Object.entries(found).flatMap(([name, value]) =>
-      value === undefined ? [name] : [],
-    );
-    throw new AdapterError("unavailable", `the Instagram inbox page lacks ${missing.join(", ")}`);
-  }
-  const user = entry(html, "CurrentUserInitialData");
-  const viewerFbid = viewer === undefined ? undefined : stringField(viewer, "fbid");
-  const eimu = stringField(user, "IG_USER_EIMU");
-  const sameViewer =
-    viewerFbid !== undefined && viewerFbid === stringField(user, "NON_FACEBOOK_USER_ID");
+  if (!isRecord(parsed)) return undefined;
+  const json = parsed;
+  const [dtsg, lsd, deviceId] = ["dtsg", "lsd", "deviceId"].map((key) => stringField(json, key));
+  const { capturedAt } = json;
+  if (dtsg === undefined || lsd === undefined || deviceId === undefined) return undefined;
+  if (typeof capturedAt !== "number" || !Number.isFinite(capturedAt)) return undefined;
+  const optional = Object.fromEntries(OPTIONAL.map((key) => [key, stringField(json, key)]));
   return {
     dtsg,
     lsd,
-    deviceId: stringField(entry(html, "IGDMqttWebDeviceID"), "clientId") ?? randomId(),
-    webAppId: stringField(user, "APP_ID"),
-    username: viewer === undefined ? undefined : stringField(viewer, "username"),
-    viewerEimu: sameViewer ? eimu : undefined,
-    appId: stringField(entry(html, "DGWWebConfig"), "appId"),
-    viewerFbid,
+    deviceId,
+    capturedAt,
+    webAppId: optional["webAppId"],
+    username: optional["username"],
+    viewerEimu: optional["viewerEimu"],
+    appId: optional["appId"],
+    viewerFbid: optional["viewerFbid"],
+    viewerId: optional["viewerId"],
   };
+}
+
+/**
+ * A freshly read config over the held one: the new tokens and ids, and each viewer field the new
+ * page lacks kept from the held config, as mautrix keeps its previous configs on a viewerless load
+ * (`pkg/instameow/client.go:206-210`).
+ */
+export function mergePage(held: PageConfig | undefined, next: PageConfig): PageConfig {
+  if (held === undefined) return next;
+  const kept = Object.fromEntries(VIEWER.map((key) => [key, next[key] ?? held[key]]));
+  return {
+    ...next,
+    username: kept["username"],
+    viewerEimu: kept["viewerEimu"],
+    viewerFbid: kept["viewerFbid"],
+    viewerId: kept["viewerId"],
+  };
+}
+
+/** The entries a page config reads, in the order a diagnostic lists the ones it found. */
+export const PAGE_ENTRIES = [
+  "PolarisViewer",
+  "CurrentUserInitialData",
+  "LSD",
+  "DTSGInitData",
+  "DTSGInitialData",
+  "IGDMqttWebDeviceID",
+  "DGWWebConfig",
+] as const;
+
+export interface ParsedPage {
+  /** `undefined` when the page lacks `DTSGInitData.token` (or `DTSGInitialData.token`) or `LSD.token`. */
+  readonly config: PageConfig | undefined;
+  readonly found: readonly string[];
+}
+
+export function parsePageConfig(scripts: readonly string[], randomId: () => string): ParsedPage {
+  const entries = configEntries(scripts);
+  const entry = (name: string): JsonObject => {
+    const value = entries.get(name);
+    return isRecord(value) ? value : {};
+  };
+  const found = PAGE_ENTRIES.filter((name) => entries.has(name));
+  const dtsg =
+    stringField(entry("DTSGInitData"), "token") ?? stringField(entry("DTSGInitialData"), "token");
+  const lsd = stringField(entry("LSD"), "token");
+  if (dtsg === undefined || lsd === undefined) return { config: undefined, found };
+  const polaris = entry("PolarisViewer");
+  const viewer = isRecord(polaris["data"]) ? polaris["data"] : {};
+  const user = entry("CurrentUserInitialData");
+  const viewerFbid = stringField(viewer, "fbid");
+  const sameViewer =
+    viewerFbid !== undefined && viewerFbid === stringField(user, "NON_FACEBOOK_USER_ID");
+  const config: PageConfig = {
+    dtsg,
+    lsd,
+    deviceId: stringField(entry("IGDMqttWebDeviceID"), "clientId") ?? randomId(),
+    webAppId: stringField(user, "APP_ID"),
+    username: stringField(viewer, "username"),
+    viewerEimu: sameViewer ? stringField(user, "IG_USER_EIMU") : undefined,
+    appId: stringField(entry("DGWWebConfig"), "appId"),
+    viewerFbid,
+    viewerId: stringField(polaris, "id") ?? stringField(viewer, "id"),
+  };
+  return { config, found };
 }

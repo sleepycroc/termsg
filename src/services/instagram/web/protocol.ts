@@ -37,7 +37,6 @@ export const WEB_ENDPOINTS: WebEndpoints = {
 };
 /** `X-IG-App-ID` when the inbox page names none. */
 export const WEB_APP_ID = "936619743392459";
-export const ASBD_ID = "129477";
 export const PAGE_SIZE = 20;
 
 export type Variables = Readonly<Record<string, unknown>>;
