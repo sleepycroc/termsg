@@ -34,7 +34,10 @@ describe("verify with a browser login's session", () => {
 
   test("falls back to the first thread's viewer username, then to ds_user_id", async () => {
     s = await startWebSession();
-    const unnamed = slidePage(s.slide).replace(',"username":"owner.ig"', "");
+    const unnamed = slidePage({ tokens: s.slide.tokens, viewer: true }).replace(
+      ',"username":"owner.ig"',
+      "",
+    );
     s.mock.handle("GET", PAGE_PATH, () => new Response(unnamed));
     expect(await s.verify()).toEqual({ account: OWNER.username });
 

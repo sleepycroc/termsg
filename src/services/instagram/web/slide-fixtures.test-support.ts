@@ -85,21 +85,64 @@ export function thread(t: MockThread, messages: Json): Json {
   };
 }
 
-export function slidePage(mock: {
-  readonly tokens: { readonly dtsg: string; readonly lsd: string };
-  readonly pageViewer: boolean;
-}): string {
-  const entries = [
-    '["DGWWebConfig",[],{"appId":"936619743392459","appVersion":"0","dgwVersion":"2"},6113]',
-    '["IGDMqttWebDeviceID",[],{"clientId":"device-qa-1"},6000]',
-    ...(mock.pageViewer
-      ? [
-          '["PolarisViewer",[],{"data":{"fbid":"17841400000000111","username":"owner.ig"},"id":"111"},7001]',
-        ]
-      : []),
-    `["LSD",[],{"token":"${mock.tokens.lsd}"},323]`,
-    `["DTSGInitData",[],{"token":"${mock.tokens.dtsg}","async_get_token":"x"},258]`,
-    '["CurrentUserInitialData",[],{"APP_ID":"936619743392459","USER_ID":"111","NON_FACEBOOK_USER_ID":"17841400000000111","IG_USER_EIMU":"9111"},270]',
+export interface PageShape {
+  /** `undefined`: the document carries no `DTSGInitData` and no `LSD`. */
+  readonly tokens: { readonly dtsg: string; readonly lsd: string } | undefined;
+  /** Whether it carries `PolarisViewer` and the viewer's `USER_ID`. */
+  readonly viewer: boolean;
+}
+
+const WEB_APP = "936619743392459";
+const sjs = (body: unknown) =>
+  `<script type="application/json" data-content-len="${JSON.stringify(body).length}" data-sjs>${JSON.stringify(body)}</script>`;
+const handle = (...items: unknown[]) => ["ScheduledServerJS", "handle", null, items];
+
+/**
+ * The logged-in inbox document as Instagram's web app ships it, read from mautrix's parser: config
+ * entries only inside `data-sjs` JSON scripts, under `require` → `ScheduledServerJS` `handle` →
+ * `__bbox` (`require` nested once more, and `define`), one entry with non-empty deps and one with
+ * id 0. A plain script earlier on holds a viewerless `PolarisViewer` string that a raw text search
+ * takes first.
+ */
+export function slidePage(shape: PageShape): string {
+  const { tokens, viewer } = shape;
+  const socket = [
+    ["DGWWebConfig", [], { appId: WEB_APP, appVersion: "0", dgwVersion: "2" }, 6113],
+    ["IGDMqttWebDeviceID", ["MqttWebDeviceID"], { clientId: "device-qa-1" }, 6000],
+    ["IGDMqttWebDeviceID", [], { clientId: "ignored-id-0" }, 0],
   ];
-  return `<!doctype html><script>require([${entries.join(",")}]);</script>`;
+  const polaris = {
+    data: { fbid: "17841400000000111", username: "owner.ig", id: "111" },
+    id: "111",
+  };
+  const session = [
+    ...(viewer ? [["PolarisViewer", [], polaris, 7001]] : []),
+    ...(tokens === undefined
+      ? []
+      : [
+          ["LSD", [], { token: tokens.lsd }, 323],
+          ["DTSGInitData", [], { token: tokens.dtsg, async_get_token: "x" }, 258],
+        ]),
+  ];
+  const initial = {
+    APP_ID: WEB_APP,
+    USER_ID: viewer ? "111" : "0",
+    NON_FACEBOOK_USER_ID: "17841400000000111",
+    IG_USER_EIMU: "9111",
+  };
+  const decoy = '"PolarisViewer",[],{"note":"decoy"},1';
+  return [
+    "<!DOCTYPE html><html><head><title>Instagram</title>",
+    `<script>window.__decoy='${decoy}';</script>`,
+    sjs({
+      require: [
+        handle({ __bbox: { require: [handle(socket)], define: session } }),
+        ["Bootloader", "handlePayload", [], [{}]],
+      ],
+    }),
+    sjs({
+      require: [handle({ __bbox: { define: [["CurrentUserInitialData", [], initial, 270]] } })],
+    }),
+    "</head><body></body></html>",
+  ].join("");
 }

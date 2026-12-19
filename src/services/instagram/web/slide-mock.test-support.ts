@@ -204,7 +204,10 @@ export function installSlideMock(mock: InstagramMock, threads: MockThread[]): Sl
   mock.handle(
     "GET",
     PAGE_PATH,
-    () => new Response(slidePage(state), { headers: { "content-type": "text/html" } }),
+    () =>
+      new Response(slidePage({ tokens: state.tokens, viewer: state.pageViewer }), {
+        headers: { "content-type": "text/html" },
+      }),
   );
   return state;
 }

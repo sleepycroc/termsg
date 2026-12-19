@@ -2,7 +2,10 @@ import { AdapterError } from "../../../core/errors.ts";
 import type { Fetch } from "../api.ts";
 import { CHALLENGE_TEXT } from "../login-check.ts";
 import { cookieHeader, type IgSession } from "../profile.ts";
-import { parsePageConfig, type PageConfig } from "../realtime/page-config.ts";
+import type { PageConfig } from "../realtime/page-config.ts";
+import { htmlScripts } from "../realtime/page-parse.ts";
+import { readPage, type PageOrigin } from "./fingerprint.ts";
+import { noTokens } from "./verdicts.ts";
 
 export const LOGGED_OUT_TEXT = "인스타 로그인이 풀렸어요. /연결 인스타 를 다시 해 주세요";
 const PAGE_TIMEOUT_MS = 20_000;
@@ -65,7 +68,20 @@ async function loadPage(url: string, session: IgSession, fetcher: Fetch) {
   if (!response.ok) {
     throw new AdapterError("network", `the Instagram inbox page answered HTTP ${response.status}`);
   }
-  return parsePageConfig(await response.text(), () => crypto.randomUUID());
+  const origin: PageOrigin = {
+    source: "http",
+    path: new URL(url).pathname,
+    status: response.status,
+    navigation: false,
+  };
+  const { config, fingerprint } = readPage(htmlScripts(await response.text()), origin, () =>
+    crypto.randomUUID(),
+  );
+  if (config === undefined) throw noTokens(fingerprint);
+  const { viewerId, viewerFbid, username } = config;
+  return viewerId === undefined && viewerFbid === undefined && username === undefined
+    ? undefined
+    : config;
 }
 
 /**

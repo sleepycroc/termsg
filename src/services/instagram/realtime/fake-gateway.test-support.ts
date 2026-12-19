@@ -1,4 +1,5 @@
 import type { Server, ServerWebSocket } from "bun";
+import { slidePage } from "../web/slide-fixtures.test-support.ts";
 import { decodeFrames, joinFrames, type DgwFrame } from "./frames.ts";
 
 /**
@@ -235,17 +236,8 @@ export function messageDelta(message: PushedMessage): string {
 }
 
 /** A logged-in web inbox page carrying the config entries the socket and the mailbox query need. */
-export function inboxPage(): string {
-  const entries = [
-    '["DGWWebConfig",[],{"appId":"936619743392459","appVersion":"0","dgwVersion":"2"},6113]',
-    '["IGDMqttWebDeviceID",[],{"clientId":"device-qa-1"},6000]',
-    '["PolarisViewer",[],{"data":{"fbid":"17841400000000111","username":"owner.ig"},"id":"111"},7001]',
-    '["LSD",[],{"token":"lsd-qa"},323]',
-    '["DTSGInitData",[],{"token":"dtsg-qa","async_get_token":"x"},258]',
-    '["CurrentUserInitialData",[],{"APP_ID":"936619743392459","USER_ID":"111","NON_FACEBOOK_USER_ID":"17841400000000111","IG_USER_EIMU":"9111"},270]',
-  ];
-  return `<!doctype html><script>require([${entries.join(",")}]);</script>`;
-}
+export const inboxPage = (): string =>
+  slidePage({ tokens: { dtsg: "dtsg-qa", lsd: "lsd-qa" }, viewer: true });
 
 /** The mailbox query's answer, with the anti-JSON prefix the web API puts in front. */
 export function mailboxAnswer(seq: bigint): string {
