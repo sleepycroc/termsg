@@ -41,15 +41,23 @@ export interface CaptureOptions {
   readonly randomId: () => string;
 }
 
-async function mainFrame(
-  session: CdpSession,
-): Promise<{ readonly id: string; readonly url: string }> {
+interface MainFrame {
+  readonly id: string;
+  readonly url: string;
+  /** The loader of the document the frame shows now. */
+  readonly loaderId: string | undefined;
+}
+
+async function mainFrame(session: CdpSession): Promise<MainFrame> {
   const result = await session.call("Page.getFrameTree");
   const tree = isRecord(result) ? result["frameTree"] : undefined;
-  const frame = isRecord(tree) ? tree["frame"] : undefined;
-  const id = isRecord(frame) ? frame["id"] : undefined;
-  const url = isRecord(frame) ? frame["url"] : undefined;
-  return { id: typeof id === "string" ? id : "", url: typeof url === "string" ? url : "" };
+  const main = isRecord(tree) && isRecord(tree["frame"]) ? tree["frame"] : {};
+  const { id, url, loaderId } = main;
+  return {
+    id: typeof id === "string" ? id : "",
+    url: typeof url === "string" ? url : "",
+    loaderId: typeof loaderId === "string" ? loaderId : undefined,
+  };
 }
 
 /** The main document as the browser received it, else its DOM's JSON scripts after load. */
@@ -112,8 +120,11 @@ export function inboxCapture(session: CdpSession, options: CaptureOptions) {
   const stop = session.on("Page.loadEventFired", () => {
     loaded = true;
   });
+  /** The loader of the document the frame showed when the capture navigated away from it. */
+  let previousLoader: string | undefined;
   const open = async () => {
     loaded = false;
+    previousLoader = (await mainFrame(session)).loaderId;
     await session.call("Page.navigate", { url: options.inboxUrl });
   };
 
@@ -139,6 +150,11 @@ export function inboxCapture(session: CdpSession, options: CaptureOptions) {
     }
     if (!loaded) return { kind: "wait" };
     const frame = await mainFrame(session);
+    if (frame.loaderId !== undefined && frame.loaderId === previousLoader) {
+      // The load event was the previous document's: wait for the navigated one's.
+      loaded = false;
+      return { kind: "wait" };
+    }
     const url = new URL(frame.url);
     path = url.pathname;
     if (url.hostname !== options.domain && !url.hostname.endsWith(`.${options.domain}`))

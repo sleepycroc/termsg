@@ -15,6 +15,11 @@ export interface FakePageScript {
   readonly redirects?: Readonly<Record<string, string>>;
   /** No navigation ever fires `Page.loadEventFired`. */
   readonly neverLoads?: boolean;
+  /**
+   * A navigation first fires the previous document's `Page.loadEventFired`, and the new document
+   * commits and loads only two ticks later.
+   */
+  readonly staleLoad?: boolean;
   /** `navigator.userAgentData`, or `null` for a browser without it. */
   readonly hints?: unknown;
 }
@@ -43,6 +48,15 @@ export function fakePage(script: FakePageScript) {
   const navigated: string[] = [];
   const read: string[] = [];
   let url = "about:blank";
+  let loader = 0;
+  let pending: { ticks: number; readonly url: string } | undefined;
+  const fireLoad = () => {
+    for (const listener of loadListeners) listener({});
+  };
+  const commit = (to: string) => {
+    url = to;
+    loader += 1;
+  };
   const document = () => script.documents[url] ?? { html: "<html></html>" };
 
   const wrap = (session: CdpSession): CdpSession => {
@@ -51,7 +65,7 @@ export function fakePage(script: FakePageScript) {
     session.on("Page.frameNavigated", (params) => {
       const frame = params["frame"];
       if (isRecord(frame) && frame["parentId"] === undefined && typeof frame["url"] === "string") {
-        url = frame["url"];
+        commit(frame["url"]);
       }
     });
     const page: CdpSession = {
@@ -60,11 +74,19 @@ export function fakePage(script: FakePageScript) {
           const target = String(params["url"]);
           navigated.push(target);
           const result = await session.call(method, params);
-          url = script.redirects?.[target] ?? target;
-          if (script.neverLoads !== true) for (const listener of loadListeners) listener({});
-          return result;
+          const landing = script.redirects?.[target] ?? target;
+          if (script.staleLoad === true) {
+            pending = { ticks: 2, url: landing };
+            fireLoad();
+            return { ...(isRecord(result) ? result : {}), loaderId: `L${loader + 1}` };
+          }
+          commit(landing);
+          if (script.neverLoads !== true) fireLoad();
+          return { ...(isRecord(result) ? result : {}), loaderId: `L${loader}` };
         }
-        if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "main", url } } };
+        if (method === "Page.getFrameTree") {
+          return { frameTree: { frame: { id: "main", url, loaderId: `L${loader}` } } };
+        }
         if (method === "Page.getResourceContent") {
           read.push(String(params["url"]));
           const { html } = document();
@@ -96,5 +118,14 @@ export function fakePage(script: FakePageScript) {
     wrapped.set(session, page);
     return page;
   };
-  return { wrap, navigated, read, listeners: () => loadListeners.size };
+  /** Called by the login on every tick: a pending stale-load navigation commits and loads in time. */
+  const tick = () => {
+    if (pending === undefined) return;
+    pending.ticks -= 1;
+    if (pending.ticks > 0) return;
+    commit(pending.url);
+    pending = undefined;
+    fireLoad();
+  };
+  return { wrap, tick, navigated, read, listeners: () => loadListeners.size };
 }

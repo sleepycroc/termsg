@@ -50,6 +50,11 @@ export interface Scenario {
   readonly previous?: Credentials;
   /** The inbox page the login browser shows; the logged-in document with its viewer by default. */
   readonly page?: Partial<FakePageScript>;
+  /**
+   * What each `Storage.getCookies` answers, call by call (one call per tick once the login page is
+   * open); the last answer repeats. `COOKIES` on every call by default.
+   */
+  readonly cookies?: readonly (readonly FakeCookie[])[];
 }
 
 const BROWSER = "/Applications/Fake.app/Contents/MacOS/Fake";
@@ -70,7 +75,7 @@ export async function stopLogin(): Promise<void> {
  */
 export async function runLogin(scenario: Scenario) {
   await browser?.stop();
-  const fake = fakeBrowser({ cookies: [COOKIES] });
+  const fake = fakeBrowser({ cookies: scenario.cookies ?? [COOKIES] });
   browser = fake;
   stateDir ||= await mkdtemp(join(tmpdir(), "termsg-ig-login-"));
   const page = fakePage({
@@ -88,6 +93,7 @@ export async function runLogin(scenario: Scenario) {
     page: page.wrap,
     async tick() {
       if (ticks >= scenario.navigations.length) throw new Error("the login never finished");
+      page.tick();
       const navigation = scenario.navigations[ticks];
       ticks += 1;
       if (navigation === undefined) return;

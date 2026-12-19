@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { INBOX_NOT_OPENED_TEXT, ONETAP_TEXT } from "./login-capture.ts";
 import { CHALLENGE_TEXT, SUSPENDED_TEXT } from "./login-check.ts";
 import {
+  COOKIES,
   DEVICE,
   filledOf,
   HOME,
@@ -81,6 +82,35 @@ describe("the login reads the inbox page in its own browser", () => {
     expect(config).toMatchObject({ dtsg: "dtsg-qa" });
     expect(Object.keys(config)).not.toContain("viewerFbid");
     expect(run.logs).toEqual([]);
+  });
+
+  test("reads the received resource first, even when the DOM's scripts hold other tokens", async () => {
+    const dom = htmlScripts(
+      slidePage({ tokens: { dtsg: "dtsg-dom", lsd: "lsd-dom" }, viewer: true }),
+    );
+    const run = await runLogin({ navigations: FROM_HOME, page: page(DOCUMENT, dom.json) });
+    expect(JSON.parse(filledOf(run)["pageConfig"] ?? "")).toMatchObject({
+      dtsg: "dtsg-qa",
+      lsd: "lsd-qa",
+    });
+  });
+
+  test("stores the jar of the tick that read the page, not of the tick that opened it", async () => {
+    const rotated = '"NAO\\054111\\0542:bb"';
+    const later = COOKIES.map((cookie) =>
+      cookie.name === "rur" ? { ...cookie, value: rotated } : cookie,
+    );
+    const run = await runLogin({ navigations: FROM_HOME, cookies: [COOKIES, later] });
+    expect(JSON.parse(filledOf(run)["cookieJar"] ?? "")["rur"]).toBe(rotated);
+  });
+
+  test("ignores the previous document's load event and reads the navigated page", async () => {
+    const run = await runLogin({
+      navigations: [...FROM_HOME, undefined],
+      page: { staleLoad: true },
+    });
+    expect(JSON.parse(filledOf(run)["pageConfig"] ?? "")).toMatchObject({ dtsg: "dtsg-qa" });
+    expect(run.page.read).toEqual([INBOX]);
   });
 
   test("a browser without userAgentData stores no client hints", async () => {
