@@ -5,6 +5,7 @@ import { join } from "node:path";
 import type { AdapterContext } from "../../core/adapter.ts";
 import type { AdapterEvent } from "../../core/types.ts";
 import { DEFAULT_INSTAGRAM_OPTIONS, type InstagramOptions } from "./adapter.ts";
+import type { Fetch } from "./api.ts";
 import type { Wait } from "./poller.ts";
 
 export const COOKIES = { sessionid: "111%3Aabc%3A9", csrftoken: "csrf-xyz", ds_user_id: "111" };
@@ -113,6 +114,8 @@ export interface InstagramMock {
   readonly waits: Waits;
   handle(method: string, path: string, handler: Handler): void;
   requestsTo(path: string): RecordedRequest[];
+  /** Sends a request for an Instagram host to the mock instead. */
+  readonly fetch: Fetch;
   readonly options: InstagramOptions;
   stop(): Promise<void>;
 }
@@ -172,10 +175,12 @@ export function startInstagramMock(): InstagramMock {
     waits,
     handle: (method, path, handler) => handlers.set(`${method} ${path}`, handler),
     requestsTo: (path) => requests.filter((r) => r.target.pathname === path),
+    fetch: reroute,
     options: {
       inbox: DEFAULT_INSTAGRAM_OPTIONS.inbox,
       thread: DEFAULT_INSTAGRAM_OPTIONS.thread,
-      fetch: reroute,
+      restFetch: reroute,
+      webFetch: { kind: "bun", fetch: reroute },
       wait: waits.wait,
       random: () => 0,
     },

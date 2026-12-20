@@ -8,7 +8,8 @@ import {
   type LoginState,
 } from "../../auth/cookie-login.ts";
 import type { Credentials, LoginContext, LoginMethod } from "../../core/adapter.ts";
-import type { Fetch } from "./api.ts";
+import { BUN_WEB_FETCH, webClient, type WebFetch } from "./chrome/net.ts";
+import { chromeTarget } from "./chrome/target.ts";
 import { deviceCookiesOf, preloadCookies } from "./device.ts";
 import { inboxCapture } from "./login-capture.ts";
 import { browserEnvelope, MAX_POST_DATA } from "./login-envelope.ts";
@@ -16,15 +17,20 @@ import { CHALLENGE_TEXT, checkInbox } from "./login-check.ts";
 import {
   DECLINE_COOKIES_SCRIPT,
   isLoggedInUrl,
-  pageUserAgent,
   requestDesktopLayout,
+  uaHints,
   watchNavigations,
 } from "./login-page.ts";
+import type { ClientHints } from "./web/browser-headers.ts";
 
 /** Where the browser login goes; tests and QA point it at a mock site on 127.0.0.1. */
 export type InstagramLogin = Pick<CookieLoginOptions<unknown>, "url"> & {
   readonly domain: string;
-  readonly fetch?: Fetch;
+  /**
+   * The switch of #88: Bun `fetch` (the default until PR-C) or the Chrome helper, which also runs
+   * the login's preflight before the login page opens.
+   */
+  readonly webFetch?: WebFetch;
   /** Tests only: stands in for the login page's document calls on its CDP session. */
   readonly page?: (session: CdpSession) => CdpSession;
 } & Partial<Pick<CookieLoginOptions<unknown>, "launch" | "tick">>;
@@ -47,6 +53,8 @@ function loginWatch(login: InstagramLogin, ctx: LoginContext) {
   let checkDue = true;
   let inChallenge = false;
   let userAgent = ctx.userAgent;
+  let hints: ClientHints | undefined;
+  const web = login.webFetch ?? BUN_WEB_FETCH;
   let capture: ReturnType<typeof inboxCapture> | undefined;
   let browser: ReturnType<typeof browserEnvelope> | undefined;
   let filled: Credentials | undefined;
@@ -81,6 +89,16 @@ function loginWatch(login: InstagramLogin, ctx: LoginContext) {
   };
 
   return {
+    /**
+     * The preflight, right after launch and before any page opens: the browser's Chrome major has
+     * a target, the library is installed and verified, and the helper runs with its shim built.
+     * So a refusal or a failed download shows before the owner types a password.
+     */
+    async onBrowser(browserUserAgent: string) {
+      if (web.kind !== "chrome") return;
+      chromeTarget(browserUserAgent);
+      await web.open(ctx.network).ready();
+    },
     async onPage(session: CdpSession) {
       await watchNavigations(session, (next) => {
         url = next;
@@ -94,7 +112,9 @@ function loginWatch(login: InstagramLogin, ctx: LoginContext) {
       // __dyn/__csr with ours even when the browser opened the inbox itself; it only listens.
       browser = browserEnvelope(session, new URL("/api/graphql", login.url));
       await session.call("Network.enable", { maxPostDataSize: MAX_POST_DATA });
-      userAgent = (await pageUserAgent(session)) ?? userAgent;
+      const live = await uaHints(session);
+      userAgent = live.userAgent ?? userAgent;
+      hints = live.hints;
     },
     async done(state: LoginState, session: CdpSession): Promise<Credentials | undefined> {
       if (capture !== undefined) return captured(state, session);
@@ -108,7 +128,8 @@ function loginWatch(login: InstagramLogin, ctx: LoginContext) {
         domain: login.domain,
         cookies: state.cookies,
         userAgent,
-        fetch: login.fetch ?? ((request) => fetch(request)),
+        hints,
+        fetch: webClient(web, ctx.network, userAgent).fetch,
         signal: ctx.signal,
       });
       if (check.kind === "challenge") return challenge(session, check.url);
@@ -146,6 +167,7 @@ export function browserLogin(login: InstagramLogin): LoginMethod {
         waiting: () => ctx.waiting(),
         initScripts: [DECLINE_COOKIES_SCRIPT],
         preloadCookies: preloadCookies(ctx.previous, login),
+        onBrowser: (browserUserAgent) => watch.onBrowser(browserUserAgent),
         onPage: (session) => watch.onPage(page(session)),
         done: (state, session) => watch.done(state, page(session)),
       });

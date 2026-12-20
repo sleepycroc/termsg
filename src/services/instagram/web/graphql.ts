@@ -1,5 +1,6 @@
 import { AdapterError } from "../../../core/errors.ts";
 import { exchange, sentSecrets, type Fetch, type SessionCell } from "../api.ts";
+import { uaMajor } from "../chrome/target.ts";
 import { classify } from "../failure.ts";
 import type { PageConfig, StoredPage } from "../realtime/page-config.ts";
 import type { JsonObject } from "../wire.ts";
@@ -31,10 +32,17 @@ const seen = (flag: boolean | undefined): string => (flag === undefined ? "unsee
 /**
  * What a 1357001 message says about the request, as yes/no only: whether `av` was sent and equals
  * `USER_ID`, whether `__user` is the Instagram pk and came from `__eqmc`, the config version, and
- * whether the login browser's own request sent the same `__dyn` / `__csr` (`unseen` when unknown).
+ * whether the login browser's own request sent the same `__dyn` / `__csr` (`unseen` when unknown),
+ * and which network stack sent it with the UA's Chrome major (no value of any of them).
  */
-function actorFlags(fields: Envelope, page: StoredPage, dsUserId: string): string[] {
+function actorFlags(
+  fields: Envelope,
+  page: StoredPage,
+  session: { readonly dsUserId: string; readonly userAgent: string },
+  transport: string,
+): string[] {
   const { av, __user: user } = fields;
+  const { dsUserId } = session;
   return [
     `av ${yes(av !== undefined)}`,
     `av = USER_ID ${yes(av === page.userId)}`,
@@ -43,6 +51,8 @@ function actorFlags(fields: Envelope, page: StoredPage, dsUserId: string): strin
     `envelope v${page.version}`,
     `dynEqual ${seen(page.dynEqual)}`,
     `csrEqual ${seen(page.csrEqual)}`,
+    `transport=${transport}`,
+    `uaMajor=${uaMajor(session.userAgent) ?? "-"}`,
   ];
 }
 
@@ -56,6 +66,8 @@ export function graphqlClient(deps: {
   readonly cell: SessionCell;
   readonly pages: PageHolder;
   readonly fetch: Fetch;
+  /** `bun`, `curl/<target>` or `rest`, for the failure diagnostics. */
+  readonly transport: string;
   readonly now?: () => number;
   /** `__s` of each loaded page; random unless a test fixes it. */
   readonly sessionId?: () => string;
@@ -105,7 +117,6 @@ export function graphqlClient(deps: {
   };
 
   const once = async (operation: GraphqlOperation, variables: Variables, page: StoredPage) => {
-    const { dsUserId } = cell.get();
     const secrets = [
       ...sentSecrets(cell.get()),
       page.dtsg,
@@ -116,7 +127,8 @@ export function graphqlClient(deps: {
       ...(claim === "0" ? [] : [claim]),
     ];
     const fields = fieldsOf(page);
-    const diagnosis: Diagnosis = { secrets, flags: actorFlags(fields, page, dsUserId) };
+    const flags = actorFlags(fields, page, cell.get(), deps.transport);
+    const diagnosis: Diagnosis = { secrets, flags };
     const response = await exchange(deps.fetch, request(operation, variables, page, fields));
     const ended = sessionEnded(response, now());
     if (ended !== undefined) throw ended;

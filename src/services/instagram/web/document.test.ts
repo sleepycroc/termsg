@@ -36,7 +36,7 @@ afterEach(async () => {
   await mock.stop();
 });
 
-const load = () => loadDocument(PAGE, cell, mock.options.fetch, Date.now, () => "random");
+const load = () => loadDocument(PAGE, cell, mock.fetch, Date.now, () => "random");
 const redirect = (location: string, ...cookies: string[]) => {
   const headers = new Headers({ location });
   for (const cookie of cookies) headers.append("set-cookie", cookie);

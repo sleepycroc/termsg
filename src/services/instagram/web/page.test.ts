@@ -41,7 +41,7 @@ const holder = (stored?: StoredPage) =>
     url: `https://www.instagram.com${PAGE_PATH}`,
     cell: sessionCell(igSession({ ...COOKIES, userAgent: BROWSER_UA, cookieJar: JAR })),
     fetch: (request) =>
-      fetchFails ? Promise.reject(new TypeError("socket hang up")) : mock.options.fetch(request),
+      fetchFails ? Promise.reject(new TypeError("socket hang up")) : mock.fetch(request),
     stored,
     persist: (page) => persisted.push(page),
     now: () => now,

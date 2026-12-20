@@ -64,7 +64,7 @@ function hintsFromUserAgent(userAgent: string): ClientHints | undefined {
  * UA. The high-entropy hints (full version list, platform version) are never sent: low-entropy
  * data cannot give them.
  */
-function clientHintHeaders(session: IgSession): Record<string, string> {
+function clientHintHeaders(session: HeaderSource): Record<string, string> {
   const hints = session.hints ?? hintsFromUserAgent(session.userAgent);
   if (hints === undefined) return {};
   return {
@@ -75,13 +75,15 @@ function clientHintHeaders(session: IgSession): Record<string, string> {
   };
 }
 
+/** What the headers are built from: a stored session, or a login's live browser. */
+export type HeaderSource = Pick<IgSession, "jar" | "userAgent" | "hints">;
+
 /**
- * What every web request of a browser login's session carries, like a Chrome on instagram.com
- * (mautrix `pkg/messagix/httpclient/http.go:709-748`): the UA, the whole jar, the language, `dpr`
- * and `viewport-width` from the `dpr` and `wd` cookies (else 1 and 1920), `x-asbd-id` and the
- * client hints.
+ * What every request of a browser on instagram.com carries (mautrix
+ * `pkg/messagix/httpclient/http.go:709-748`): the UA, the whole jar, the language, `dpr` and
+ * `viewport-width` from the `dpr` and `wd` cookies (else 1 and 1920) and the client hints.
  */
-export function browserHeaders(session: IgSession): Record<string, string> {
+function pageHeaders(session: HeaderSource): Record<string, string> {
   const width = /^(\d+)x\d+$/.exec(session.jar["wd"] ?? "")?.[1];
   return {
     "user-agent": session.userAgent,
@@ -89,14 +91,22 @@ export function browserHeaders(session: IgSession): Record<string, string> {
     "accept-language": "en-US,en;q=0.9",
     dpr: /^\d+(\.\d+)?$/.test(session.jar["dpr"] ?? "") ? (session.jar["dpr"] ?? "1") : "1",
     "viewport-width": width ?? "1920",
-    "x-asbd-id": ASBD_ID,
     ...clientHintHeaders(session),
   };
 }
 
-/** A top-level navigation's request for a page: no API headers at all. */
-export const documentHeaders = (session: IgSession): Record<string, string> => ({
-  ...browserHeaders(session),
+/** A web API request's base headers: the page's, and the web app's `x-asbd-id`. */
+export const browserHeaders = (session: HeaderSource): Record<string, string> => ({
+  ...pageHeaders(session),
+  "x-asbd-id": ASBD_ID,
+});
+
+/**
+ * A top-level navigation's request for a page: no API headers at all, not even `x-asbd-id`, which
+ * a browser can only add to the page's own `fetch` calls.
+ */
+export const documentHeaders = (session: HeaderSource): Record<string, string> => ({
+  ...pageHeaders(session),
   accept: NAVIGATION_ACCEPT,
   "sec-fetch-dest": "document",
   "sec-fetch-mode": "navigate",

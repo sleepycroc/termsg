@@ -63,6 +63,8 @@ export interface CookieLoginOptions<T> {
   readonly initScripts?: readonly string[];
   /** Set in the fresh profile before the login page opens. */
   readonly preloadCookies?: readonly CookieParam[];
+  /** Called with the browser's own UA (`Browser.getVersion`) right after launch, before any page. */
+  onBrowser?(userAgent: string): Promise<void> | void;
   /** Called with the login page's session before it loads the URL (enable domains, listen). */
   onPage?(session: CdpSession): Promise<void> | void;
   /** Checked every tick; the login ends with the first value that is not `undefined`. */
@@ -235,6 +237,7 @@ export async function cookieLogin<T>(
     cdp = browser;
     await race(browser.call("Target.setDiscoverTargets", { discover: true }));
     const userAgent = stringOf(await race(browser.call("Browser.getVersion")), "userAgent");
+    await race(Promise.resolve(options.onBrowser?.(userAgent)));
     // A browser may hold a command-line URL behind its first-run window and close a page opened
     // there (Aside does both), so the login page opens once the browser's own window is up.
     const tick = options.tick ?? defaultTick;

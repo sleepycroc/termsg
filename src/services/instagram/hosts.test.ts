@@ -63,7 +63,7 @@ describe("Direct v2 REST lives only on the mobile host", () => {
       "X-IG-App-ID": "936619743392459",
       "X-CSRFToken": "c",
     };
-    const response = await mock.options.fetch(
+    const response = await mock.fetch(
       new Request(`https://www.instagram.com${INBOX}`, { headers }),
     );
 
@@ -77,9 +77,7 @@ describe("Direct v2 REST lives only on the mobile host", () => {
     ["a browser UA", { ...APP, "User-Agent": BROWSER_UA }],
     ["the web app id", { ...APP, "X-IG-App-ID": "936619743392459" }],
   ])("the mobile host refuses %s with 400 useragent mismatch", async (_, headers) => {
-    const response = await mock.options.fetch(
-      new Request(`https://i.instagram.com${INBOX}`, { headers }),
-    );
+    const response = await mock.fetch(new Request(`https://i.instagram.com${INBOX}`, { headers }));
     expect(response.status).toBe(400);
     expect(await response.json()).toEqual({ message: "useragent mismatch", status: "fail" });
   });

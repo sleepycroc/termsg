@@ -1,7 +1,9 @@
-import { cookiesNamed, type Cookie } from "../../auth/cookie-login.ts";
+import type { Cookie } from "../../auth/cookie-login.ts";
 import { AdapterError } from "../../core/errors.ts";
 import type { Fetch } from "./api.ts";
 import { isLoggedInUrl } from "./login-page.ts";
+import { documentHeaders, type ClientHints } from "./web/browser-headers.ts";
+import { jarOf } from "./web/cookie-jar.ts";
 
 export const CHALLENGE_TEXT = "인스타가 본인 확인을 원해요. 창을 다시 열게요";
 export const SUSPENDED_TEXT = "계정이 제한됐어요.";
@@ -18,39 +20,35 @@ export interface InboxRequest {
   readonly loginUrl: string;
   readonly domain: string;
   readonly cookies: readonly Cookie[];
+  /** The live browser's UA and client hints, sent as they are. */
   readonly userAgent: string;
+  readonly hints: ClientHints | undefined;
   readonly fetch: Fetch;
   readonly signal: AbortSignal;
 }
 
-function cookieHeader(cookies: readonly Cookie[], domain: string): string {
-  const names = [...new Set(cookies.map((cookie) => cookie.name))];
-  return names
-    .flatMap((name) => {
-      const value = cookiesNamed(cookies, domain, [name])?.[name];
-      return value === undefined ? [] : [`${name}=${value}`];
-    })
-    .join("; ");
-}
-
 /**
- * Opens the inbox page with the session's cookies and the browser's UA, without following
- * redirects: Instagram answers a usable session with the page and anything else with a redirect.
+ * Opens the inbox page as the browser would navigate to it, with the domain's cookies and the
+ * browser's UA and hints, without following redirects: Instagram answers a usable session with the
+ * page and anything else with a redirect. An `AdapterError` of the transport keeps its own text.
  */
 export async function checkInbox(request: InboxRequest): Promise<InboxCheck> {
   const inbox = new URL(INBOX_PATH, request.loginUrl);
+  const source = {
+    jar: jarOf(request.cookies, request.domain),
+    userAgent: request.userAgent,
+    hints: request.hints,
+  };
   const response = await request
     .fetch(
       new Request(inbox.href, {
-        headers: {
-          "User-Agent": request.userAgent,
-          Cookie: cookieHeader(request.cookies, request.domain),
-        },
+        headers: documentHeaders(source),
         redirect: "manual",
         signal: AbortSignal.any([request.signal, AbortSignal.timeout(CHECK_TIMEOUT_MS)]),
       }),
     )
     .catch((error: unknown) => {
+      if (error instanceof AdapterError) throw error;
       throw new AdapterError("network", "인스타 받은 편지함을 열지 못했어요", { cause: error });
     });
   await response.body?.cancel();

@@ -8,6 +8,7 @@ import {
 } from "../../auth/cookie-login.test-support.ts";
 import { NO_STEPS } from "../../config/fixtures.test-support.ts";
 import type { Credentials, LoginContext, LoginStep } from "../../core/adapter.ts";
+import type { WebFetch } from "./chrome/net.ts";
 import { fakePage, type FakePageScript } from "./fake-page.test-support.ts";
 import { browserLogin, INSTAGRAM_LOGIN } from "./login.ts";
 import { slidePage } from "./web/slide-fixtures.test-support.ts";
@@ -55,6 +56,10 @@ export interface Scenario {
    * open); the last answer repeats. `COOKIES` on every call by default.
    */
   readonly cookies?: readonly (readonly FakeCookie[])[];
+  /** The Chrome switch on, through this stand-in; Bun `fetch` answering `replies` by default. */
+  readonly webFetch?: WebFetch;
+  /** What `Browser.getVersion` reports. */
+  readonly browserUserAgent?: string;
 }
 
 const BROWSER = "/Applications/Fake.app/Contents/MacOS/Fake";
@@ -75,7 +80,10 @@ export async function stopLogin(): Promise<void> {
  */
 export async function runLogin(scenario: Scenario) {
   await browser?.stop();
-  const fake = fakeBrowser({ cookies: scenario.cookies ?? [COOKIES] });
+  const fake = fakeBrowser({
+    cookies: scenario.cookies ?? [COOKIES],
+    ...(scenario.browserUserAgent === undefined ? {} : { userAgent: scenario.browserUserAgent }),
+  });
   browser = fake;
   stateDir ||= await mkdtemp(join(tmpdir(), "termsg-ig-login-"));
   const page = fakePage({
@@ -103,9 +111,12 @@ export async function runLogin(scenario: Scenario) {
           : { id: "child", ...navigation };
       fake.pageEvent("Page.frameNavigated", { frame });
     },
-    async fetch(request) {
-      fetched.push(request);
-      return replies.shift() ?? new Response("inbox", { status: 200 });
+    webFetch: scenario.webFetch ?? {
+      kind: "bun",
+      async fetch(request) {
+        fetched.push(request);
+        return replies.shift() ?? new Response("inbox", { status: 200 });
+      },
     },
   });
   const ctx: LoginContext = {
