@@ -24,6 +24,8 @@ const isHead = (value: unknown): value is RequestHead =>
   typeof value.target === "string" &&
   "bodyLength" in value &&
   typeof value.bodyLength === "number" &&
+  "weight" in value &&
+  typeof value.weight === "number" &&
   "headers" in value &&
   Array.isArray(value.headers) &&
   value.headers.every(

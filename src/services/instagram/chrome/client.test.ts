@@ -11,6 +11,7 @@ const HEAD = {
   headers: [],
   target: "chrome154",
   bodyLength: 0,
+  weight: 256,
 };
 const OK = jsonPayload({ status: 200, httpVersion: "2", headers: ["content-type: text/plain"] });
 

@@ -250,9 +250,15 @@ Each request kind has one ordered list of header names, keyed by `sec-fetch-mode
 field per crumb, as Chrome sends it over HTTP/2. A header a template does not name is an error, never appended.
 A page load no longer sends `x-asbd-id`, which a browser can only add to the page's own `fetch` calls.
 
-The templates are **provisional**: names and order only, from five headless runs of Aside
-2.0.2651.161 (Chrome 159.0.8154.109) on a fresh temporary profile with every host mapped to 127.0.0.1, all five
-identical. #88 PR-B replaces them with a reviewed record and compares TLS and HTTP/2 against Chrome. Only HTTP/2 is
+The templates come from the fingerprint proof: names and order only, from 20 headless runs of Aside
+2.0.2651.161 (Chrome 159.0.8154.109) on fresh temporary profiles with every host mapped to 127.0.0.1, each launch
+inside a `sandbox-exec` profile that keeps Aside's updater asleep and the network on localhost, committed in
+`src/services/instagram/chrome/expected-client.json`. The same runs compared TLS and HTTP/2 against termsg's
+helper: JA4, JA3N, Akamai's HTTP/2 string, ALPS and each request kind's HEADERS weight (set per kind with
+`CURLOPT_STREAM_WEIGHT`) are equal; the one difference (Chrome chains a request to a still-open stream, which
+libcurl can no longer express) and the WebSocket still to come are in
+[known differences](instagram-fingerprint/known-differences.md). CI replays termsg's page load and GraphQL request
+against a local front that closes any non-Chrome ClientHello and compares them with that record. Only HTTP/2 is
 used: no HTTP/3 or QUIC, which matches a Chrome whose QUIC is unavailable.
 
 ### The switch

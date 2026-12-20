@@ -37,6 +37,8 @@ export interface RequestHead {
   readonly headers: readonly (readonly [string, string])[];
   readonly target: string;
   readonly bodyLength: number;
+  /** The HTTP/2 stream weight, 1-256: Chrome's for the request kind, sent exclusive. */
+  readonly weight: number;
 }
 
 /** What `RES_HEAD` carries: the raw header lines of the final response, status line excluded. */

@@ -16,6 +16,7 @@ const HEAD = {
   headers: [],
   target: "chrome154",
   bodyLength: 4,
+  weight: 256,
 };
 
 /** stdin as the test feeds it: each `push` is one read, `end` is EOF. */

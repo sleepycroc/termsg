@@ -1,0 +1,102 @@
+{
+  "record": {
+    "provisional": false,
+    "browser": "Aside 2.0.2651.161 (headless, Chrome/159.0.8154.109)",
+    "chromeMajor": 159,
+    "runs": 20,
+    "date": "2026-12-20"
+  },
+  "target": "chrome154",
+  "templates": {
+    "navigate": {
+      "names": [
+        "dpr",
+        "viewport-width",
+        "sec-ch-ua",
+        "sec-ch-ua-mobile",
+        "sec-ch-ua-platform",
+        "sec-ch-prefers-color-scheme",
+        "upgrade-insecure-requests",
+        "user-agent",
+        "accept",
+        "sec-fetch-site",
+        "sec-fetch-mode",
+        "sec-fetch-user",
+        "sec-fetch-dest",
+        "accept-encoding",
+        "accept-language",
+        "cookie",
+        "priority"
+      ],
+      "weight": 256
+    },
+    "cors": {
+      "names": [
+        "content-length",
+        "sec-ch-ua-platform",
+        "viewport-width",
+        "sec-ch-ua",
+        "sec-ch-ua-mobile",
+        "x-ig-app-id",
+        "x-fb-lsd",
+        "accept",
+        "content-type",
+        "x-csrftoken",
+        "x-ig-max-touch-points",
+        "x-fb-friendly-name",
+        "x-asbd-id",
+        "x-mid",
+        "dpr",
+        "sec-ch-prefers-color-scheme",
+        "user-agent",
+        "x-ig-www-claim",
+        "origin",
+        "sec-fetch-site",
+        "sec-fetch-mode",
+        "sec-fetch-dest",
+        "referer",
+        "accept-encoding",
+        "accept-language",
+        "cookie",
+        "priority"
+      ],
+      "weight": 220
+    }
+  },
+  "client": {
+    "document.ja4": ["t13d1517h2_8daaf6152771_cb7bf5808d99"],
+    "document.ja3n": ["bd4930bd9b000ee684830e44bab76fdf"],
+    "document.alps": ["44cd"],
+    "document.alpn": ["h2"],
+    "document.akamai": ["1:65536;2:0;4:6291456;6:262144|15663105|0|m,a,s,p"],
+    "document.headersPriority": ["1:0:255"],
+    "document.names": [
+      "dpr,viewport-width,sec-ch-ua,sec-ch-ua-mobile,sec-ch-ua-platform,sec-ch-prefers-color-scheme,upgrade-insecure-requests,user-agent,accept,sec-fetch-site,sec-fetch-mode,sec-fetch-user,sec-fetch-dest,accept-encoding,accept-language,cookie,cookie,cookie,cookie,priority"
+    ],
+    "document.extensionOrder": ["20"],
+    "graphql.ja4": ["t13d1517h2_8daaf6152771_cb7bf5808d99"],
+    "graphql.ja3n": ["bd4930bd9b000ee684830e44bab76fdf"],
+    "graphql.alps": ["44cd"],
+    "graphql.alpn": ["h2"],
+    "graphql.akamai": ["1:65536;2:0;4:6291456;6:262144|15663105|0|m,a,s,p"],
+    "graphql.headersPriority": ["1:0:219"],
+    "graphql.names": [
+      "content-length,sec-ch-ua-platform,viewport-width,sec-ch-ua,sec-ch-ua-mobile,x-ig-app-id,x-fb-lsd,accept,content-type,x-csrftoken,x-ig-max-touch-points,x-fb-friendly-name,x-asbd-id,x-mid,dpr,sec-ch-prefers-color-scheme,user-agent,x-ig-www-claim,origin,sec-fetch-site,sec-fetch-mode,sec-fetch-dest,referer,accept-encoding,accept-language,cookie,cookie,cookie,cookie,priority"
+    ],
+    "graphql.extensionOrder": ["20"],
+    "resumed.ja4": ["t13d1518h2_8daaf6152771_e2d80978ab2e"],
+    "resumed.ja3n": ["fc2a28e7510947164c2a939bf8fd762d"],
+    "resumed.alps": ["44cd"],
+    "resumed.alpn": ["h2"],
+    "resumed.akamai": ["1:65536;2:0;4:6291456;6:262144|15663105|0|m,a,s,p"],
+    "resumed.headersPriority": ["1:0:219"],
+    "resumed.names": [
+      "sec-ch-ua-platform,viewport-width,sec-ch-ua,sec-ch-ua-mobile,x-asbd-id,dpr,sec-ch-prefers-color-scheme,user-agent,sec-fetch-site,sec-fetch-mode,sec-fetch-dest,accept-encoding,accept-language,cookie,cookie,cookie,cookie,priority"
+    ],
+    "resumed.extensionOrder": ["20"],
+    "sameConnection": ["true"],
+    "cookieFields": ["4"],
+    "zstd": ["true"],
+    "resumedPsk": ["true"]
+  }
+}
