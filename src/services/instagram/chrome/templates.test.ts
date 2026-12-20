@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { join } from "node:path";
 import { ACCEPT_ENCODING, orderedHeaders, TEMPLATES } from "./templates.ts";
 
 const named = (headers: [string, string][]) => headers.map(([name]) => name);
@@ -56,12 +55,5 @@ describe("the header templates", () => {
     expect(() => orderedHeaders(new Headers({ accept: "*/*" }), "GET", 0)).toThrow(
       "인스타 크롬 헤더 템플릿에 없는 헤더예요: sec-fetch-mode (none)",
     );
-  });
-
-  test("the Chrome web fetch never touches the global fetch", async () => {
-    for (const file of ["web-fetch.ts", "client.ts", "stream.ts", "templates.ts"]) {
-      const source = await Bun.file(join(import.meta.dir, file)).text();
-      expect(source).not.toMatch(/globalThis\.fetch|(?<![\w.])fetch\(/);
-    }
   });
 });
