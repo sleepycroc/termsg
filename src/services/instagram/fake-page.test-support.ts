@@ -32,6 +32,10 @@ export interface FakePageScript {
    * `null` for a browser without it. Like Chrome, a page that is not HTTPS (about:blank) has none.
    */
   readonly hints?: unknown;
+  /** What the hints read gives on these URLs instead, HTTPS or not (a page that should not be read). */
+  readonly hintsAt?: Readonly<Record<string, unknown>>;
+  /** The first hints read is rejected, as a CDP call is when the page navigates away mid-read. */
+  readonly hintsRejectOnce?: boolean;
   /**
    * The header values Chrome's network stack adds, reported only by
    * `Network.requestWillBeSentExtraInfo` (#97 R2 probe): each navigation's `accept` and
@@ -77,6 +81,7 @@ export function fakePage(script: FakePageScript) {
   const requestListeners = new Set<(params: CdpParams) => void>();
   const extraListeners = new Set<(params: CdpParams) => void>();
   const sent = script.sent ?? PAGE_SENT;
+  let rejectHints = script.hintsRejectOnce === true;
   const navigated: string[] = [];
   const read: string[] = [];
   let url = "about:blank";
@@ -149,6 +154,13 @@ export function fakePage(script: FakePageScript) {
         }
         const expression = typeof params["expression"] === "string" ? params["expression"] : "";
         if (method === "Runtime.evaluate" && expression.includes("userAgentData")) {
+          if (rejectHints && url.startsWith("https:")) {
+            rejectHints = false;
+            throw new Error("CDP Execution context was destroyed.");
+          }
+          if (script.hintsAt !== undefined && Object.hasOwn(script.hintsAt, url)) {
+            return valueOf(JSON.stringify(script.hintsAt[url]));
+          }
           const hints = script.hints === undefined ? PAGE_HINTS : script.hints;
           const secure = url.startsWith("https:");
           return valueOf(hints === null || !secure ? "" : JSON.stringify(hints));

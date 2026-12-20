@@ -11,6 +11,7 @@ const DOCUMENT = slidePage({ tokens: TOKENS, viewer: true });
 /** From the home page: the capture opens the inbox on the first tick and reads it on the second. */
 const FROM_HOME = [HOME, undefined];
 const BROWSER_INFO_TEXT = "브라우저에서 크롬 정보를 읽지 못했어요. /연결 인스타 를 다시 해 주세요";
+const OTHER_HINTS = { ...PAGE_HINTS, brands: [{ brand: "Other", version: "1" }] };
 
 describe("the login's header values (#97 R2)", () => {
   test("stores the accept of the read document's first GraphQL fetch, and never a cookie", async () => {
@@ -63,10 +64,28 @@ describe("the login's header values (#97 R2)", () => {
   });
 });
 
-describe("the login's client hints (#97 R1, R3)", () => {
+describe("the login's client hints (#97 R1, R3, R8)", () => {
   test("reads the hints on a later tick once the page is HTTPS on the login's origin, not on about:blank", async () => {
     // The first tick still shows about:blank, which has no userAgentData; the second the login page.
     const run = await runLogin({ navigations: [undefined, LOGIN, HOME, undefined] });
+    expect(JSON.parse(filledOf(run)["clientHints"] ?? "")).toEqual(PAGE_HINTS);
+  });
+
+  test("never reads them on a plain http page or another origin, even when those answer", async () => {
+    const insecure = LOGIN.replace("https:", "http:");
+    const other = "https://login.example/accounts/login/";
+    const run = await runLogin({
+      navigations: [insecure, other, LOGIN, HOME, undefined],
+      page: { hintsAt: { [insecure]: OTHER_HINTS, [other]: OTHER_HINTS } },
+    });
+    expect(JSON.parse(filledOf(run)["clientHints"] ?? "")).toEqual(PAGE_HINTS);
+  });
+
+  test("a read whose CDP call is rejected is tried again on the next tick, and the login goes on", async () => {
+    const run = await runLogin({
+      navigations: [LOGIN, HOME, undefined],
+      page: { hintsRejectOnce: true },
+    });
     expect(JSON.parse(filledOf(run)["clientHints"] ?? "")).toEqual(PAGE_HINTS);
   });
 
@@ -74,6 +93,11 @@ describe("the login's client hints (#97 R1, R3)", () => {
     const run = await runLogin({ navigations: FROM_HOME, page: { hints: null } });
     expect(run.error).toMatchObject({ kind: "unavailable", message: BROWSER_INFO_TEXT });
     expect(run.fetched).toEqual([]);
+  });
+
+  test("a read still rejected when the inbox check is due fails the login with the same text", async () => {
+    const run = await runLogin({ navigations: FROM_HOME, page: { hintsRejectOnce: true } });
+    expect(run.error).toMatchObject({ kind: "unavailable", message: BROWSER_INFO_TEXT });
   });
 
   test("hints without the page traits count as unread", async () => {

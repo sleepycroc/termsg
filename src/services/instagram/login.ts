@@ -67,13 +67,15 @@ function loginWatch(login: InstagramLogin, ctx: LoginContext) {
   /**
    * The client hints and page traits, read once per login on the first tick whose page is HTTPS on
    * the login's origin (about:blank has no `userAgentData`), and again on later ticks until they
-   * come (#97 R3). The inbox check needs them: without them by then, the login fails.
+   * come (#97 R3, R8): a read that fails, or whose CDP call is rejected (the page navigating away
+   * mid-read), leaves them unread for the next tick. The inbox check needs them: without them by
+   * then, the login fails.
    */
   const readHints = async (state: LoginState, session: CdpSession) => {
     if (hints !== undefined || !URL.canParse(state.url)) return;
     const page = new URL(state.url);
     if (page.protocol !== "https:" || page.origin !== loginOrigin) return;
-    hints = await readClientHints(session);
+    hints = await readClientHints(session).catch(() => undefined);
   };
 
   const challenge = async (session: CdpSession, target: string | undefined): Promise<undefined> => {
