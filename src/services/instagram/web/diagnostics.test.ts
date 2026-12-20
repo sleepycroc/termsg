@@ -1,0 +1,66 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { rejection } from "../../../core/fixtures.test-support.ts";
+import { COOKIES } from "../mock.test-support.ts";
+import { startWebSession, type WebSession } from "./session.test-support.ts";
+import { NOT_LOGGED_IN } from "./slide-envelope.test-support.ts";
+import { PAGE } from "./slide-fixtures.test-support.ts";
+import { GRAPHQL_LOGIN_TEXT } from "./verdicts.ts";
+
+const INBOX = "PolarisDirectInboxQuery";
+const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+let s: WebSession;
+
+afterEach(async () => {
+  await s.stop();
+});
+
+describe("what a GraphQL failure says", () => {
+  test("1357001 names Instagram's summary, description, trace id and redirect path, then the actor flags", async () => {
+    s = await startWebSession();
+    s.slide.inject(INBOX, { ...NOT_LOGGED_IN, fbtrace_id: "AbC123xyz" });
+
+    expect(await rejection(s.adapter().listChats())).toMatchObject({
+      kind: "auth",
+      message: `${GRAPHQL_LOGIN_TEXT} [summary "Not Logged In"; description "Please log in to continue."; fbtrace_id AbC123xyz; redirect /accounts/login/; av yes; av = USER_ID no; __user = pk no; __user from __eqmc yes; envelope v2]`,
+    });
+  });
+
+  test("1357001 never shows a cookie, token or actor id the request carried", async () => {
+    s = await startWebSession();
+    const leaked = [
+      COOKIES.sessionid,
+      COOKIES.csrftoken,
+      "lsd-qa",
+      "dtsg-qa",
+      PAGE.eimu,
+      PAGE.userId,
+    ];
+    s.slide.inject(INBOX, {
+      error: 1357001,
+      errorSummary: `Not Logged In ${leaked.join(" ")}`,
+      errorDescription: `for ${COOKIES.ds_user_id}`,
+      redirectTo: `/accounts/login/${PAGE.userId}/`,
+    });
+    const message = messageOf(await rejection(s.adapter().listChats()));
+
+    for (const secret of [...leaked, decodeURIComponent(COOKIES.sessionid)]) {
+      expect(message).not.toContain(secret);
+    }
+    expect(message).toContain('summary "Not Logged In [redacted] [redacted]');
+    expect(message).toContain("redirect /accounts/login/[redacted]/");
+  });
+
+  test("another error names its reason, trace id and redirect path, redacted", async () => {
+    s = await startWebSession();
+    s.slide.inject(INBOX, {
+      errors: [{ message: `doc_id gone for ${COOKIES.ds_user_id}`, fbtrace_id: "Trace9" }],
+      redirectTo: "https://www.instagram.com/somewhere/?u=1",
+    });
+
+    expect(await rejection(s.adapter().listChats())).toMatchObject({
+      kind: "unavailable",
+      message: `Instagram ${INBOX}: doc_id gone for [redacted] [fbtrace_id Trace9; redirect /somewhere/]`,
+    });
+  });
+});

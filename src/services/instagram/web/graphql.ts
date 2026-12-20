@@ -2,19 +2,15 @@ import { AdapterError } from "../../../core/errors.ts";
 import { exchange, sentSecrets, type Fetch, type SessionCell } from "../api.ts";
 import { classify } from "../failure.ts";
 import type { PageConfig, StoredPage } from "../realtime/page-config.ts";
-import { titleOf } from "../realtime/page-parse.ts";
-import { isRecord, stringField, type JsonObject } from "../wire.ts";
+import type { JsonObject } from "../wire.ts";
 import { browserHeaders } from "./browser-headers.ts";
 import { envelope, type Envelope } from "./envelope.ts";
+import { answerOf, CODE, notJson, parseBody, settle, type Diagnosis } from "./graphql-answer.ts";
 import type { PageHolder } from "./page.ts";
 import { WEB_APP_ID, WEB_ORIGIN, type GraphqlOperation, type Variables } from "./protocol.ts";
-import { GRAPHQL_LOGIN_TEXT, sessionEnded, verdictError, verdictOf } from "./verdicts.ts";
+import { sessionEnded } from "./verdicts.ts";
 
-export const HIDDEN_TEXT = "인스타가 이 내용을 보여 주지 않았어요";
 const REQUEST_TIMEOUT_MS = 20_000;
-const ANTI_JSON_PREFIX = "for (;;);";
-/** Body-level error codes (mautrix `types/error.go:56-58`, `graphql.go:235`). */
-const CODE = { rateLimited: 1675004, logIn: 1357001, reload: 1357004, hidden: 1357031 } as const;
 
 export interface GraphqlClient {
   /**
@@ -29,96 +25,21 @@ export interface GraphqlClient {
   ): Promise<JsonObject>;
 }
 
-interface Answer {
-  readonly data: JsonObject | undefined;
-  readonly codes: readonly number[];
-  readonly reasons: readonly string[];
-}
+const yes = (flag: boolean): string => (flag ? "yes" : "no");
 
-function parseBody(text: string): JsonObject | undefined {
-  try {
-    const parsed: unknown = JSON.parse(
-      text.startsWith(ANTI_JSON_PREFIX) ? text.slice(ANTI_JSON_PREFIX.length) : text,
-    );
-    return isRecord(parsed) ? parsed : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-function answerOf(body: JsonObject): Answer {
-  const top = body["error"];
-  const errors = Array.isArray(body["errors"]) ? body["errors"].filter(isRecord) : [];
-  const codes = [
-    ...(typeof top === "number" && top !== 0 ? [top] : []),
-    ...errors.flatMap((error) => (typeof error["code"] === "number" ? [error["code"]] : [])),
+/**
+ * What a 1357001 message says about the request, as yes/no only: whether `av` was sent and equals
+ * `USER_ID`, whether `__user` is the Instagram pk and came from `__eqmc`, and the config version.
+ */
+function actorFlags(fields: Envelope, page: StoredPage, dsUserId: string): string[] {
+  const { av, __user: user } = fields;
+  return [
+    `av ${yes(av !== undefined)}`,
+    `av = USER_ID ${yes(av === page.userId)}`,
+    `__user = pk ${yes(user === dsUserId)}`,
+    `__user from __eqmc ${yes(user !== undefined && user === page.eqmcUser)}`,
+    `envelope v${page.version}`,
   ];
-  const reasons = [
-    ...[stringField(body, "errorSummary"), stringField(body, "errorDescription")],
-    ...errors.map(
-      (error) =>
-        stringField(error, "message") ??
-        stringField(error, "summary") ??
-        stringField(error, "description"),
-    ),
-  ].flatMap((reason) => reason ?? []);
-  const failed = codes.length > 0 || errors.length > 0;
-  return {
-    data: isRecord(body["data"]) ? body["data"] : undefined,
-    codes,
-    reasons: failed && reasons.length === 0 ? ["no reason given"] : reasons,
-  };
-}
-
-function settle(
-  operation: GraphqlOperation,
-  answer: Answer,
-  usable: (data: JsonObject) => boolean,
-) {
-  const { data, codes, reasons } = answer;
-  if (codes.includes(CODE.rateLimited)) {
-    return new AdapterError(
-      "rate_limited",
-      `Instagram asked termsg to slow down (${operation.name})`,
-    );
-  }
-  if (codes.includes(CODE.logIn)) return new AdapterError("auth", GRAPHQL_LOGIN_TEXT);
-  if (codes.includes(CODE.hidden)) return new AdapterError("unavailable", HIDDEN_TEXT);
-  if (codes.includes(CODE.reload)) {
-    return new AdapterError(
-      "unavailable",
-      `Instagram ${operation.name} asked to reload the page again`,
-    );
-  }
-  if (reasons.length > 0 && (data === undefined || !usable(data))) {
-    return new AdapterError("unavailable", `Instagram ${operation.name}: ${reasons.join("; ")}`);
-  }
-  return (
-    data ?? new AdapterError("unavailable", `Instagram ${operation.name} answered without data`)
-  );
-}
-
-/** The error for an answer that is not JSON: a redirect, else what Instagram sent instead. */
-function notJson(response: Response, text: string): AdapterError {
-  const location = response.headers.get("location");
-  if (response.status >= 300 && response.status < 400 && location !== null) {
-    const path = new URL(location, WEB_ORIGIN).pathname;
-    const verdict = verdictOf(path);
-    return verdict === undefined
-      ? new AdapterError("unavailable", `인스타 GraphQL 이 ${path}로 보냈어요`)
-      : verdictError(verdict);
-  }
-  const type = response.headers.get("content-type")?.split(";")[0]?.trim() || "빈 답";
-  const title = titleOf(text);
-  const details = [
-    `HTTP ${response.status}`,
-    `${Buffer.byteLength(text)} B`,
-    ...(title === undefined ? [] : [`title "${title}"`]),
-  ];
-  return new AdapterError(
-    "unavailable",
-    `인스타 GraphQL 이 JSON 대신 ${type} 을 줬어요 [${details.join("; ")}]`,
-  );
 }
 
 /**
@@ -180,13 +101,18 @@ export function graphqlClient(deps: {
   };
 
   const once = async (operation: GraphqlOperation, variables: Variables, page: StoredPage) => {
+    const { dsUserId } = cell.get();
     const secrets = [
       ...sentSecrets(cell.get()),
       page.dtsg,
       page.lsd,
+      page.actorEimu,
+      page.eqmcUser,
+      page.userId,
       ...(claim === "0" ? [] : [claim]),
     ];
     const fields = fieldsOf(page);
+    const diagnosis: Diagnosis = { secrets, flags: actorFlags(fields, page, dsUserId) };
     const response = await exchange(deps.fetch, request(operation, variables, page, fields));
     const ended = sessionEnded(response, now());
     if (ended !== undefined) throw ended;
@@ -202,18 +128,18 @@ export function graphqlClient(deps: {
     if (!response.ok && answer.reasons.length === 0) {
       throw classify(new URL(deps.url).pathname, response, { text, body }, secrets);
     }
-    return answer;
+    return { answer, diagnosis };
   };
 
   return {
     async run(operation, variables, usable) {
       let page = await deps.pages.current();
-      let answer = await once(operation, variables(page), page);
-      if (answer.codes.includes(CODE.reload)) {
+      let sent = await once(operation, variables(page), page);
+      if (sent.answer.codes.includes(CODE.reload)) {
         page = await deps.pages.reload();
-        answer = await once(operation, variables(page), page);
+        sent = await once(operation, variables(page), page);
       }
-      const settled = settle(operation, answer, usable);
+      const settled = settle(operation, sent.answer, usable, sent.diagnosis);
       if (settled instanceof AdapterError) throw settled;
       return settled;
     },

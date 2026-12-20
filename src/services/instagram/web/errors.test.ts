@@ -3,7 +3,7 @@ import { rejection } from "../../../core/fixtures.test-support.ts";
 import { chatId } from "../../../core/types.ts";
 import { SUSPENDED_TEXT } from "../login-check.ts";
 import { COOKIES } from "../mock.test-support.ts";
-import { HIDDEN_TEXT } from "./graphql.ts";
+import { HIDDEN_TEXT } from "./graphql-answer.ts";
 import {
   CLEARED_SESSION_TEXT,
   CONSENT_TEXT,
@@ -15,6 +15,7 @@ import { BOB_THREAD, startWebSession, type WebSession } from "./session.test-sup
 import { GRAPHQL_PATH, PAGE_PATH } from "./slide-mock.test-support.ts";
 
 const INBOX = "PolarisDirectInboxQuery";
+const ACTOR_FLAGS = "av yes; av = USER_ID no; __user = pk no; __user from __eqmc yes; envelope v2";
 const SEND = "IGDirectTextSendMutation";
 const BOB_CHAT = chatId(BOB_THREAD);
 const json = (status: number, body: unknown) => Response.json(body, { status });
@@ -41,7 +42,7 @@ describe("a GraphQL error of a browser login's session", () => {
       "rate_limited",
       `Instagram asked termsg to slow down (${INBOX})`,
     ],
-    ["1357001", { error: 1357001 }, "auth", GRAPHQL_LOGIN_TEXT],
+    ["1357001", { error: 1357001 }, "auth", `${GRAPHQL_LOGIN_TEXT} [${ACTOR_FLAGS}]`],
     ["a login redirect", redirect("/accounts/login/?next=x"), "auth", LOGIN_REDIRECT_TEXT],
     ["HTTP 401", new Response("{}", { status: 401 }), "auth", LOGIN_REDIRECT_TEXT],
     ["a challenge redirect", redirect("/challenge/AbC/"), "auth", VERIFY_CHALLENGE_TEXT],
