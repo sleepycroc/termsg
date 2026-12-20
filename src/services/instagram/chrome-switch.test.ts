@@ -1,10 +1,9 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { createInstagramAdapter, DEFAULT_INSTAGRAM_OPTIONS } from "./adapter.ts";
-import { CHROME_WEB_FETCH } from "./chrome/net.ts";
+import { BUN_WEB_FETCH, CHROME_WEB_FETCH, netOver } from "./chrome/net.ts";
 import { switchedOn } from "./chrome/switched-on.test-support.ts";
 import { TEMPLATES, WEBSOCKET_TEMPLATE } from "./chrome/templates.ts";
 import { helperError } from "./chrome/texts.ts";
-import { INSTAGRAM_LOGIN } from "./login.ts";
 import { INBOX, runLogin, stopLogin } from "./login.test-support.ts";
 import { startInstagramMock, tempContext, type InstagramMock } from "./mock.test-support.ts";
 import { startHarness, type Harness } from "./realtime/harness.test-support.ts";
@@ -40,13 +39,43 @@ afterEach(async () => {
   h = undefined;
 });
 
-describe("the Chrome switch, off by default (PR-A)", () => {
-  test("adapters and logins default to Bun fetch for web traffic", () => {
-    expect(DEFAULT_INSTAGRAM_OPTIONS.webFetch.kind).toBe("bun");
-    expect(INSTAGRAM_LOGIN.webFetch).toBeUndefined();
+describe("the Chrome switch, on by default (PR-C)", () => {
+  test("the production login runs the preflight and checks the inbox through the Chrome helper", async () => {
+    const on = switchedOn(async () => new Response("inbox"));
+    const open = spyOn(CHROME_WEB_FETCH, "open").mockImplementation(() => netOver(on.helper));
+    const run = await runLogin({
+      navigations: [INBOX, undefined],
+      webFetch: "default",
+      browserUserAgent: UA_159,
+    }).finally(() => open.mockRestore());
+
+    expect(run.error).toBeUndefined();
+    expect(on.calls.ready).toBe(1);
+    expect(on.heads.map((head) => [head.url, head.target])).toContainEqual([INBOX, "chrome154"]);
   });
 
-  test("an unwired login uses Bun's global fetch and never installs, spawns or runs a preflight", async () => {
+  test("an adapter on the production options sends a web session's GraphQL through the Chrome helper", async () => {
+    s = await startWebSession();
+    const on = switchedOn(s.mock.fetch);
+    const open = spyOn(CHROME_WEB_FETCH, "open").mockImplementation(() => netOver(on.helper));
+    const options = {
+      ...DEFAULT_INSTAGRAM_OPTIONS,
+      restFetch: s.mock.fetch,
+      wait: s.mock.options.wait,
+      random: s.mock.options.random,
+    };
+    const credentials = { ...s.ctx.credentials, userAgent: UA_159 };
+    const adapter = createInstagramAdapter({ ...s.ctx, credentials }, options);
+    await adapter.listChats().finally(() => open.mockRestore());
+    await adapter.close();
+
+    expect(DEFAULT_INSTAGRAM_OPTIONS.webFetch).toBe(CHROME_WEB_FETCH);
+    expect(on.heads.map((head) => new URL(head.url).pathname)).toContain("/api/graphql");
+  });
+});
+
+describe("the Chrome switch, off through Deps", () => {
+  test("a login with the switch off uses Bun's global fetch and never installs, spawns or runs a preflight", async () => {
     // The installer, the helper and the preflight are reachable only through the switch's open().
     const open = spyOn(CHROME_WEB_FETCH, "open").mockImplementation(() => {
       throw new Error("the Chrome helper was opened");
@@ -63,7 +92,7 @@ describe("the Chrome switch, off by default (PR-A)", () => {
     );
     const run = await runLogin({
       navigations: [INBOX, undefined],
-      webFetch: "default",
+      webFetch: BUN_WEB_FETCH,
       browserUserAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/170.0.0.0",
     });
     global.mockRestore();
@@ -74,7 +103,7 @@ describe("the Chrome switch, off by default (PR-A)", () => {
     expect(open).not.toHaveBeenCalled();
   });
 
-  test("an adapter on the production options sends a web session's GraphQL through Bun's global fetch", async () => {
+  test("an adapter with the switch off sends a web session's GraphQL through Bun's global fetch", async () => {
     s = await startWebSession();
     const session = s;
     const open = spyOn(CHROME_WEB_FETCH, "open").mockImplementation(() => {
@@ -92,6 +121,7 @@ describe("the Chrome switch, off by default (PR-A)", () => {
     );
     const options = {
       ...DEFAULT_INSTAGRAM_OPTIONS,
+      webFetch: BUN_WEB_FETCH,
       restFetch: session.mock.fetch,
       wait: session.mock.options.wait,
       random: session.mock.options.random,

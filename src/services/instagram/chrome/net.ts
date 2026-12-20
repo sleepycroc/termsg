@@ -117,7 +117,7 @@ export interface ChromeWebFetch {
   open(network: NetworkSetup | undefined): ChromeNet;
 }
 
-/** How a browser login's web traffic and socket go out: Bun (PR-A's default) or the Chrome helper. */
+/** How a browser login's web traffic and socket go out: the Chrome helper (the default) or Bun. */
 export type WebFetch = { readonly kind: "bun"; readonly fetch: Fetch } | ChromeWebFetch;
 
 export const BUN_WEB_FETCH: WebFetch = { kind: "bun", fetch: (request) => fetch(request) };
