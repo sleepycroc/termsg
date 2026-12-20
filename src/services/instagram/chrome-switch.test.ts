@@ -64,6 +64,10 @@ function switchedOn(route: (request: Request) => Promise<Response>) {
   return { heads, calls, webFetch, failWith: (error: AdapterError) => (failReady = error) };
 }
 
+/** A stand-in for the global `fetch`, with Bun's `preconnect` kept. */
+const stubFetch = (call: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>) =>
+  Object.assign(call, { preconnect: globalThis.fetch.preconnect });
+
 let s: WebSession | undefined;
 let mock: InstagramMock | undefined;
 afterEach(async () => {
@@ -80,16 +84,64 @@ describe("the Chrome switch, off by default (PR-A)", () => {
     expect(INSTAGRAM_LOGIN.webFetch).toBeUndefined();
   });
 
-  test("an unwired login downloads nothing, starts no helper and runs no preflight", async () => {
+  test("an unwired login uses Bun's global fetch and never installs, spawns or runs a preflight", async () => {
     // The installer, the helper and the preflight are reachable only through the switch's open().
-    const open = spyOn(CHROME_WEB_FETCH, "open");
+    const open = spyOn(CHROME_WEB_FETCH, "open").mockImplementation(() => {
+      throw new Error("the Chrome helper was opened");
+    });
+    const original = globalThis.fetch;
+    const seen: string[] = [];
+    const global = spyOn(globalThis, "fetch").mockImplementation(
+      stubFetch(async (input, init) => {
+        const url = input instanceof Request ? input.url : String(input);
+        if (url !== INBOX) return original(input, init);
+        seen.push(url);
+        return new Response("inbox");
+      }),
+    );
     const run = await runLogin({
       navigations: [INBOX, undefined],
+      webFetch: "default",
       browserUserAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/170.0.0.0",
     });
+    global.mockRestore();
     open.mockRestore();
 
     expect(run.error).toBeUndefined();
+    expect(seen).toEqual([INBOX]);
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  test("an adapter on the production options sends a web session's GraphQL through Bun's global fetch", async () => {
+    s = await startWebSession();
+    const session = s;
+    const open = spyOn(CHROME_WEB_FETCH, "open").mockImplementation(() => {
+      throw new Error("the Chrome helper was opened");
+    });
+    const original = globalThis.fetch;
+    const seen: string[] = [];
+    const global = spyOn(globalThis, "fetch").mockImplementation(
+      stubFetch(async (input, init) => {
+        const url = input instanceof Request ? input.url : String(input);
+        if (new URL(url).hostname === "127.0.0.1") return original(input, init);
+        seen.push(new URL(url).pathname);
+        return session.mock.fetch(input instanceof Request ? input : new Request(url, init));
+      }),
+    );
+    const options = {
+      ...DEFAULT_INSTAGRAM_OPTIONS,
+      restFetch: session.mock.fetch,
+      wait: session.mock.options.wait,
+      random: session.mock.options.random,
+    };
+    const adapter = createInstagramAdapter(session.ctx, options);
+    await adapter.listChats().finally(() => {
+      global.mockRestore();
+      open.mockRestore();
+    });
+    await adapter.close();
+
+    expect(seen).toContain("/api/graphql");
     expect(open).not.toHaveBeenCalled();
   });
 });

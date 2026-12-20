@@ -56,8 +56,11 @@ export interface Scenario {
    * open); the last answer repeats. `COOKIES` on every call by default.
    */
   readonly cookies?: readonly (readonly FakeCookie[])[];
-  /** The Chrome switch on, through this stand-in; Bun `fetch` answering `replies` by default. */
-  readonly webFetch?: WebFetch;
+  /**
+   * The Chrome switch on, through this stand-in; `"default"` leaves `webFetch` out, so the
+   * production default runs. A Bun `fetch` stand-in answering `replies` otherwise.
+   */
+  readonly webFetch?: WebFetch | "default";
   /** What `Browser.getVersion` reports. */
   readonly browserUserAgent?: string;
 }
@@ -111,13 +114,17 @@ export async function runLogin(scenario: Scenario) {
           : { id: "child", ...navigation };
       fake.pageEvent("Page.frameNavigated", { frame });
     },
-    webFetch: scenario.webFetch ?? {
-      kind: "bun",
-      async fetch(request) {
-        fetched.push(request);
-        return replies.shift() ?? new Response("inbox", { status: 200 });
-      },
-    },
+    ...(scenario.webFetch === "default"
+      ? {}
+      : {
+          webFetch: scenario.webFetch ?? {
+            kind: "bun",
+            async fetch(request: Request) {
+              fetched.push(request);
+              return replies.shift() ?? new Response("inbox", { status: 200 });
+            },
+          },
+        }),
   });
   const ctx: LoginContext = {
     ...NO_STEPS,
