@@ -19,12 +19,16 @@ function setup(takes: (number | "again")[]) {
   const easy = ptr(new Uint8Array(8));
   const taken: number[][] = [];
   const asked: number[] = [];
+  const released: string[] = [];
   const handle = () => ptr(new Uint8Array(8));
   const curl: SocketCurl = {
     curl_multi_add_handle: () => 0,
-    curl_multi_remove_handle: () => 0,
+    curl_multi_remove_handle(_multi, removed) {
+      released.push(`remove ${removed === easy}`);
+      return 0;
+    },
     curl_easy_init: () => easy,
-    curl_easy_cleanup: () => undefined,
+    curl_easy_cleanup: (cleaned) => void released.push(`cleanup ${cleaned === easy}`),
     curl_easy_impersonate: () => 0,
     curl_easy_strerror: () => "",
     curl_slist_append: handle,
@@ -52,8 +56,20 @@ function setup(takes: (number | "again")[]) {
   const sockets = helperSockets(curl, handle(), (type) => sent.push(type), {});
   sockets.open(1, HEAD);
   sockets.finished(Number(easy), 0);
-  return { sockets, taken, asked, sent };
+  return { sockets, taken, asked, sent, released };
 }
+
+describe("the helper's socket close", () => {
+  test("takes the handle out of the multi, cleans it up and leaves no open socket", () => {
+    const s = setup([]);
+    expect(s.sockets.size()).toBe(1);
+
+    s.sockets.close(1, 1000, "");
+    expect(s.released).toEqual(["remove true", "cleanup true"]);
+    expect(s.sockets.size()).toBe(0);
+    expect(s.sent).toEqual([FROM_HELPER.wsUp, FROM_HELPER.wsClosed]);
+  });
+});
 
 describe("the helper's socket sends", () => {
   test("a partial send goes on at once, and CURLE_AGAIN leaves the rest for the next tick, from where it stopped", () => {
