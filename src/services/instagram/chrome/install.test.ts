@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { rejection } from "../../../core/fixtures.test-support.ts";
@@ -110,6 +110,15 @@ describe("installing the pinned library", () => {
       message: `인스타 네트워크 모듈 파일이 고정된 해시와 달라요 (${path})`,
     });
     expect(s.downloads).toHaveLength(1);
+  });
+
+  test("writes the library through a temporary file: a failed write leaves nothing at the final path", async () => {
+    const s = await setup();
+    const final = join(s.dir, "libcurl-impersonate.dylib");
+    await mkdir(`${final}.${process.pid}.tmp`, { recursive: true });
+
+    expect(await rejection(installedLibrary(s.install))).toBeInstanceOf(Error);
+    expect(await Bun.file(final).exists()).toBe(false);
   });
 
   test("a failed download names its reason", async () => {
