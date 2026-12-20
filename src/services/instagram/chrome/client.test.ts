@@ -139,6 +139,28 @@ describe("the helper client", () => {
     expect(await second).toBe(2_000);
   });
 
+  test("a pong starts the missed count over, so only three unanswered pings in a row kill", async () => {
+    const s = setup();
+    const ready = s.client.ready();
+    s.helper().reply(FROM_HELPER.pong, 0);
+    await ready;
+    s.time.tick();
+    s.time.tick();
+    const pending = s.client.request(HEAD, new Uint8Array(0), null);
+    const req = await s.helper().frame(TO_HELPER.req);
+    // Frames are read in order: once the head has resolved the request, the pong was read too.
+    s.helper().reply(FROM_HELPER.pong, 0);
+    s.helper().reply(FROM_HELPER.resHead, req.id, OK);
+    await pending;
+
+    s.time.tick();
+    s.time.tick();
+    s.time.tick();
+    expect(s.helper().signals).toEqual([]);
+    s.time.tick();
+    expect(s.helper().signals).toEqual(["SIGKILL"]);
+  });
+
   test("close sends SHUTDOWN, closes stdin and kills that PID only after the grace", async () => {
     const s = setup();
     expect(s.helpers).toHaveLength(0);
