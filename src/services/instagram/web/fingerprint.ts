@@ -51,7 +51,7 @@ export function readPage(
   origin: PageOrigin,
   randomId: () => string,
 ): PageRead {
-  const { config, found } = parsePageConfig(scripts.json, randomId);
+  const { config, found } = parsePageConfig(scripts, randomId);
   return {
     config,
     fingerprint: {

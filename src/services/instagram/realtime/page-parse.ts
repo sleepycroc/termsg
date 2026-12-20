@@ -8,6 +8,8 @@ export interface PageScripts {
   readonly json: readonly string[];
   /** How many of them carry `data-sjs`. */
   readonly sjs: number;
+  /** The text of `<script id="__eqmc">`, read by id whatever its type (mautrix `js_module_parser.go:125`). */
+  readonly eqmc: string | undefined;
   readonly title: string | undefined;
   readonly bytes: number;
 }
@@ -15,6 +17,7 @@ export interface PageScripts {
 const SCRIPT = /<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi;
 const JSON_TYPE = /(?:^|\s)type\s*=\s*["']?application\/json["']?(?=\s|$)/i;
 const SJS = /(?:^|\s)data-sjs(?=[\s=]|$)/i;
+const EQMC = /(?:^|\s)id\s*=\s*["']?__eqmc["']?(?=\s|$)/i;
 const TITLE = /<title\b[^>]*>([\s\S]*?)<\/title\s*>/i;
 const TITLE_LENGTH = 60;
 
@@ -27,12 +30,14 @@ export function titleOf(html: string): string | undefined {
 export function htmlScripts(html: string): PageScripts {
   const json: string[] = [];
   let sjs = 0;
+  let eqmc: string | undefined;
   for (const [, attributes = "", text = ""] of html.matchAll(SCRIPT)) {
+    if (EQMC.test(attributes)) eqmc ??= text;
     if (!JSON_TYPE.test(attributes)) continue;
     json.push(text);
     if (SJS.test(attributes)) sjs += 1;
   }
-  return { json, sjs, title: titleOf(html), bytes: Buffer.byteLength(html) };
+  return { json, sjs, eqmc, title: titleOf(html), bytes: Buffer.byteLength(html) };
 }
 
 const SCHEDULED = new Set(["ScheduledServerJS", "ScheduledServerJSWithCSS"]);

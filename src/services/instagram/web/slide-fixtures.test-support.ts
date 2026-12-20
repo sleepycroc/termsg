@@ -1,4 +1,12 @@
 /** The slide JSON and inbox page the GraphQL mock answers with. */
+import {
+  PAGE_VERSION,
+  parsePageConfig,
+  provenPage,
+  type StoredPage,
+} from "../realtime/page-config.ts";
+import { htmlScripts } from "../realtime/page-parse.ts";
+
 type Json = Readonly<Record<string, unknown>>;
 
 export interface MockUser {
@@ -88,8 +96,46 @@ export function thread(t: MockThread, messages: Json): Json {
 export interface PageShape {
   /** `undefined`: the document carries no `DTSGInitData` and no `LSD`. */
   readonly tokens: { readonly dtsg: string; readonly lsd: string } | undefined;
-  /** Whether it carries `PolarisViewer` and the viewer's `USER_ID`. */
+  /** Whether it carries `PolarisViewer`; the actor ids are there either way. */
   readonly viewer: boolean;
+}
+
+/** The page's actor ids and envelope values, as `CurrentUserInitialData`, `__eqmc` and `SiteData` hold them. */
+export const PAGE = {
+  eimu: OWNER.fbid,
+  userId: "17841400000000111",
+  jazoest: "26215",
+  cometReq: "7",
+  hasteSession: "20442.HYP:instagram_web_pkg.2.1...0",
+  pr: 2,
+  spinR: 1031188457,
+  spinB: "trunk",
+  spinT: 1766217600,
+  hsi: "7585211234567890123",
+  connectionClass: "EXCELLENT",
+} as const;
+
+/** Edits of the page that each leave its actor unproven for `ds_user_id` 111. */
+export const UNPROVEN_EDITS: readonly (readonly [string, (html: string) => string])[] = [
+  ["__eqmc names no __user", (html) => html.replace(/__user=\d+&/, "")],
+  ["__eqmc's __user is 0", (html) => html.replace(/__user=\d+&/, "__user=0&")],
+  [
+    "IG_USER_EIMU is 0",
+    (html) => html.replace(`"IG_USER_EIMU":"${PAGE.eimu}"`, '"IG_USER_EIMU":"0"'),
+  ],
+  ["USER_ID is 0", (html) => html.replace(`"USER_ID":"${PAGE.userId}"`, '"USER_ID":"0"')],
+  ["PolarisViewer is another account", (html) => html.replaceAll('"id":"111"', '"id":"999"')],
+];
+
+/** The config a browser login stores from the logged-in page, with these tokens. */
+export function storedFixture(
+  tokens: { readonly dtsg: string; readonly lsd: string },
+  capturedAt: number,
+): StoredPage {
+  const { config } = parsePageConfig(htmlScripts(slidePage({ tokens, viewer: true })), () => "");
+  const proven = config === undefined ? undefined : provenPage(config, OWNER.id);
+  if (proven === undefined) throw new Error("the page fixture is unproven");
+  return { ...proven, version: PAGE_VERSION, capturedAt };
 }
 
 const WEB_APP = "936619743392459";
@@ -125,11 +171,31 @@ export function slidePage(shape: PageShape): string {
         ]),
   ];
   const initial = {
+    ACCOUNT_ID: PAGE.userId,
     APP_ID: WEB_APP,
-    USER_ID: viewer ? "111" : "0",
+    USER_ID: PAGE.userId,
     NON_FACEBOOK_USER_ID: "17841400000000111",
-    IG_USER_EIMU: "9111",
+    IG_USER_EIMU: PAGE.eimu,
   };
+  const site = {
+    server_revision: PAGE.spinR,
+    client_revision: PAGE.spinR,
+    haste_session: PAGE.hasteSession,
+    pr: PAGE.pr,
+    hsi: PAGE.hsi,
+    __spin_r: PAGE.spinR,
+    __spin_b: PAGE.spinB,
+    __spin_t: PAGE.spinT,
+  };
+  const ajax = `/ajax/qm/?__a=1&__user=${PAGE.userId}&__comet_req=${PAGE.cometReq}&jazoest=${PAGE.jazoest}`;
+  const eqmc = {
+    u: ajax,
+    e: PAGE.hasteSession,
+    s: "q1x2:abc3de:9fgh0i",
+    w: 0,
+    f: tokens?.dtsg ?? "",
+  };
+  const connection = { connectionClass: PAGE.connectionClass };
   const decoy = '"PolarisViewer",[],{"note":"decoy"},1';
   return [
     "<!DOCTYPE html><html><head><title>Instagram</title>",
@@ -141,8 +207,19 @@ export function slidePage(shape: PageShape): string {
       ],
     }),
     sjs({
-      require: [handle({ __bbox: { define: [["CurrentUserInitialData", [], initial, 270]] } })],
+      require: [
+        handle({
+          __bbox: {
+            define: [
+              ["CurrentUserInitialData", [], initial, 270],
+              ["SiteData", [], site, 317],
+              ["WebConnectionClassServerGuess", [], connection, 4705],
+            ],
+          },
+        }),
+      ],
     }),
+    `<script type="application/json" id="__eqmc" data-processed="1">${JSON.stringify(eqmc).replaceAll("/", "\\/")}</script>`,
     "</head><body></body></html>",
   ].join("");
 }

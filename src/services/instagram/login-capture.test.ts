@@ -12,15 +12,25 @@ import {
   stopLogin,
   TOKENS,
 } from "./login.test-support.ts";
-import { htmlScripts } from "./realtime/page-parse.ts";
-import { slidePage } from "./web/slide-fixtures.test-support.ts";
-import { CONSENT_TEXT, LOGIN_REDIRECT_TEXT, NO_TOKENS_TEXT } from "./web/verdicts.ts";
+import { htmlScripts, type PageScripts } from "./realtime/page-parse.ts";
+import { PAGE, slidePage, UNPROVEN_EDITS } from "./web/slide-fixtures.test-support.ts";
+import {
+  CONSENT_TEXT,
+  LOGIN_REDIRECT_TEXT,
+  NO_TOKENS_TEXT,
+  PAGE_ACTOR_TEXT,
+} from "./web/verdicts.ts";
 
 afterEach(stopLogin);
 
 const DOCUMENT = slidePage({ tokens: TOKENS, viewer: true });
-const page = (html: string | undefined, dom?: readonly string[]) => ({
-  documents: { [INBOX]: dom === undefined ? { html } : { html, dom } },
+const page = (html: string | undefined, dom?: Pick<PageScripts, "json" | "eqmc">) => ({
+  documents: {
+    [INBOX]:
+      dom === undefined
+        ? { html }
+        : { html, dom: dom.json, ...(dom.eqmc === undefined ? {} : { eqmc: dom.eqmc }) },
+  },
 });
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 /** From the home page: the capture opens the inbox on the first tick and reads it on the second. */
@@ -43,6 +53,19 @@ describe("the login reads the inbox page in its own browser", () => {
       appId: "936619743392459",
       viewerFbid: "17841400000000111",
       viewerId: "111",
+      actorEimu: PAGE.eimu,
+      userId: PAGE.userId,
+      eqmcUser: PAGE.userId,
+      jazoest: PAGE.jazoest,
+      cometReq: PAGE.cometReq,
+      hasteSession: PAGE.hasteSession,
+      dpr: "2",
+      spinR: String(PAGE.spinR),
+      spinB: PAGE.spinB,
+      spinT: String(PAGE.spinT),
+      hsi: PAGE.hsi,
+      connectionClass: PAGE.connectionClass,
+      version: 2,
       capturedAt: expect.any(Number),
     });
     expect(JSON.parse(filled["cookieJar"] ?? "")).toEqual({
@@ -61,16 +84,22 @@ describe("the login reads the inbox page in its own browser", () => {
   });
 
   test("reads the received document even when its scripts left the DOM after load", async () => {
-    const run = await runLogin({ navigations: FROM_HOME, page: page(DOCUMENT, []) });
+    const run = await runLogin({
+      navigations: FROM_HOME,
+      page: page(DOCUMENT, { json: [], eqmc: undefined }),
+    });
     expect(JSON.parse(filledOf(run)["pageConfig"] ?? "")).toMatchObject({ dtsg: "dtsg-qa" });
   });
 
   test("falls back to the DOM's JSON scripts when the resource cannot be read", async () => {
     const run = await runLogin({
       navigations: FROM_HOME,
-      page: page(undefined, htmlScripts(slidePage({ tokens: TOKENS, viewer: false })).json),
+      page: page(undefined, htmlScripts(slidePage({ tokens: TOKENS, viewer: false }))),
     });
-    expect(JSON.parse(filledOf(run)["pageConfig"] ?? "")).toMatchObject({ lsd: "lsd-qa" });
+    expect(JSON.parse(filledOf(run)["pageConfig"] ?? "")).toMatchObject({
+      lsd: "lsd-qa",
+      eqmcUser: PAGE.userId,
+    });
   });
 
   test("a viewerless document still logs in, without viewer fields", async () => {
@@ -88,7 +117,7 @@ describe("the login reads the inbox page in its own browser", () => {
     const dom = htmlScripts(
       slidePage({ tokens: { dtsg: "dtsg-dom", lsd: "lsd-dom" }, viewer: true }),
     );
-    const run = await runLogin({ navigations: FROM_HOME, page: page(DOCUMENT, dom.json) });
+    const run = await runLogin({ navigations: FROM_HOME, page: page(DOCUMENT, dom) });
     expect(JSON.parse(filledOf(run)["pageConfig"] ?? "")).toMatchObject({
       dtsg: "dtsg-qa",
       lsd: "lsd-qa",
@@ -133,10 +162,19 @@ describe("the login's inbox capture fails with its own reason", () => {
   });
 
   test("a DOM without tokens, after the resource could not be read, names the DOM", async () => {
-    const tokenless = htmlScripts(slidePage({ tokens: undefined, viewer: true })).json;
+    const tokenless = htmlScripts(slidePage({ tokens: undefined, viewer: true }));
     const run = await runLogin({ navigations: FROM_HOME, page: page(undefined, tokenless) });
     expect(messageOf(run.error)).toStartWith(`${NO_TOKENS_TEXT} [source dom;`);
   });
+
+  test.each(UNPROVEN_EDITS)(
+    "a page whose actor is unproven (%s) is auth; nothing is stored",
+    async (_, edit) => {
+      const run = await runLogin({ navigations: FROM_HOME, page: page(edit(DOCUMENT)) });
+      expect(run.error).toMatchObject({ kind: "auth", message: PAGE_ACTOR_TEXT });
+      expect(run.filled).toBeUndefined();
+    },
+  );
 
   test("a load that never finishes, after 30 ticks", async () => {
     const run = await runLogin({

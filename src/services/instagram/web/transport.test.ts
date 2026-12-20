@@ -2,7 +2,6 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { rejection } from "../../../core/fixtures.test-support.ts";
 import { chatId, messageId } from "../../../core/types.ts";
 import { COOKIES } from "../mock.test-support.ts";
-import { createInstagramService } from "../service.ts";
 import { NO_TOKENS_TEXT } from "./verdicts.ts";
 import {
   BOB_THREAD,
@@ -58,24 +57,6 @@ describe("verify with a browser login's session", () => {
   test("an empty inbox still verifies", async () => {
     s = await startWebSession([]);
     expect(await s.verify()).toEqual({ account: "owner.ig" });
-  });
-
-  test("with the page config the browser login stored, makes no page GET", async () => {
-    s = await startWebSession();
-    const pageConfig = JSON.stringify({
-      dtsg: "dtsg-qa",
-      lsd: "lsd-qa",
-      deviceId: "device-qa-1",
-      username: "owner.ig",
-      capturedAt: 1,
-    });
-    const verify = createInstagramService(s.mock.options).verify({
-      ...s.ctx,
-      credentials: { ...s.ctx.credentials, pageConfig },
-    });
-
-    expect(await verify).toEqual({ account: "owner.ig" });
-    expect(paths()).toEqual([`www.instagram.com${GRAPHQL_PATH}`]);
   });
 
   test("a page with tokens but no viewer is no logout: the GraphQL inbox decides", async () => {

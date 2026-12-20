@@ -13,6 +13,11 @@ export const NO_TOKENS_TEXT = "인스타 페이지에서 토큰을 찾지 못했
 export const GRAPHQL_LOGIN_TEXT =
   "인스타 GraphQL 이 로그인이 필요하다고 했어요. /연결 인스타 를 다시 해 주세요";
 export const TOO_MANY_HOPS_TEXT = "인스타가 주소를 5번 넘게 옮겼어요";
+export const PAGE_ACTOR_TEXT =
+  "인스타 연결 정보를 새로 받아야 해요. /연결 인스타 를 다시 해 주세요";
+
+/** A page whose tokens cannot be proven the session's (`provenPage`), on a login or a first load. */
+export const unprovenPage = (): AdapterError => new AdapterError("auth", PAGE_ACTOR_TEXT);
 
 export const otherHost = (host: string): AdapterError =>
   new AdapterError("unavailable", `인스타가 다른 주소(${host})로 보냈어요`);

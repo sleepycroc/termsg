@@ -6,6 +6,8 @@ export interface FakeDocument {
   readonly html: string | undefined;
   /** The JSON script texts the DOM still holds after load (scripts can remove themselves). */
   readonly dom?: readonly string[];
+  /** The DOM's `<script id="__eqmc">` text, which stays after load. */
+  readonly eqmc?: string;
 }
 
 export interface FakePageScript {
@@ -102,9 +104,9 @@ export function fakePage(script: FakePageScript) {
           return valueOf("complete");
         }
         if (method === "Runtime.evaluate" && expression.includes("application/json")) {
-          const json = document().dom ?? [];
+          const { dom: json = [], eqmc = null } = document();
           return valueOf(
-            JSON.stringify({ json, sjs: json.length, title: "Instagram", bytes: 100 }),
+            JSON.stringify({ json, sjs: json.length, eqmc, title: "Instagram", bytes: 100 }),
           );
         }
         return session.call(method, params);
