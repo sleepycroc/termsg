@@ -1,6 +1,15 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { helperClient, type HelperClient } from "./client.ts";
+import { STREAM_CREDIT } from "./engine.ts";
+import {
+  encodeFrame,
+  frameReader,
+  FROM_HELPER,
+  jsonPayload,
+  TO_HELPER,
+  u32Payload,
+} from "./ipc.ts";
 import { localH2, realLibrary, type LocalH2 } from "./local-h2.test-support.ts";
 import { REAL_CLOCK, spawnHelper } from "./net.ts";
 import { chromeFetch } from "./web-fetch.ts";
@@ -162,6 +171,54 @@ describe.skipIf(library === undefined)("the real helper against a local HTTP/2 s
 });
 
 describe.skipIf(library === undefined)("the real helper process", () => {
+  test("stops sending at its 1 MiB credit and goes on only after CREDIT", async () => {
+    const server = await localH2((_request, response) => response.end(BIG));
+    const helper = spawnHelper(library ?? "", join(server.dir, "helper.log"), server.caFile);
+    const head = {
+      method: "GET",
+      url: `${server.origin}/big`,
+      headers: [["sec-fetch-mode", "navigate"]],
+      target: "chrome154",
+      bodyLength: 0,
+    };
+    helper.write(encodeFrame(TO_HELPER.req, 1, jsonPayload(head)));
+    const read = frameReader();
+    const ping = () => helper.write(encodeFrame(TO_HELPER.ping, 0));
+    let received = 0;
+    let pongs = 0;
+    let phase: "fill" | "probe" | "drain" = "fill";
+    let ended = false;
+    let held = { received: 0, ended: false };
+    for await (const chunk of helper.output) {
+      for (const frame of read(chunk)) {
+        if (frame.type === FROM_HELPER.resChunk) received += frame.payload.length;
+        if (frame.type === FROM_HELPER.resEnd) ended = true;
+        if (frame.type !== FROM_HELPER.pong || phase !== "probe") continue;
+        // Each PING is answered between two steps of the loop: ten answers span ten steps.
+        pongs += 1;
+        if (pongs < 10) ping();
+        else {
+          held = { received, ended };
+          phase = "drain";
+          helper.write(encodeFrame(TO_HELPER.credit, 1, u32Payload(BIG.length)));
+        }
+      }
+      if (phase === "fill" && received >= STREAM_CREDIT) {
+        phase = "probe";
+        ping();
+      }
+      if (phase === "drain" && ended) break;
+    }
+    helper.end();
+    await helper.exited;
+    await server.stop();
+
+    // Nothing was credited before, so the helper stayed past its credit by one write at most.
+    expect(held.ended).toBe(false);
+    expect(held.received).toBeLessThanOrEqual(STREAM_CREDIT + 64 * 1024);
+    expect(received).toBe(BIG.length);
+  });
+
   test("exits on stdin EOF", async () => {
     const helper = spawnHelper(library ?? "", "/dev/null");
     helper.end();
