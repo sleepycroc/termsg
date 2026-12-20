@@ -169,13 +169,14 @@ When Instagram refuses a request, termsg shows its reason: the answer's `message
 that was sent replaced by `[redacted]`. `useragent mismatch` shows
 `인스타가 요청 형식을 거절했어요 (useragent mismatch). /연결 인스타 를 다시 해 주세요`.
 
-## Chrome network module (not wired yet)
+## Chrome network module
 
 Bun's own `fetch` and WebSocket send a TLS hello that no browser sends (HTTP/1.1 only, no GREASE, a fixed
 extension order). Issue #88 moves a browser login's web traffic onto
 [curl-impersonate](https://github.com/lexiforest/curl-impersonate) (MIT), which speaks TLS and HTTP/2 the way
-Chrome does. This part is built but **not switched on**: every request still goes through Bun `fetch`, and a
-login downloads nothing.
+Chrome does. A browser login's session sends its page loads, its GraphQL calls and its realtime socket through it,
+and the login's own inbox check goes through it too; a manual-entry session keeps Bun `fetch` and Bun's WebSocket.
+The first browser login downloads and verifies the module (below).
 
 The module is libcurl-impersonate v2.4.2, used as a shared library. Only two platforms are supported, the two
 whose release tarball and library are both pinned in `src/services/instagram/chrome/pins.ts`:
@@ -250,6 +251,25 @@ Each request kind has one ordered list of header names, keyed by `sec-fetch-mode
 field per crumb, as Chrome sends it over HTTP/2. A header a template does not name is an error, never appended.
 A page load no longer sends `x-asbd-id`, which a browser can only add to the page's own `fetch` calls.
 
+### The WebSocket
+
+The realtime socket goes through the same helper. Its upgrade is a curl transfer of its own with
+`CONNECT_ONLY=2`, over HTTP/1.1 and without the ALPS extension, as Chrome opens a WebSocket on a fresh connection.
+The upgrade's headers follow Chrome 159's order and casing (`Host`, `Connection`, `Pragma`, `Cache-Control`,
+`User-Agent`, `Upgrade`, `Origin`, `Sec-WebSocket-Version`, `Accept-Encoding`, `Accept-Language`, `Cookie`,
+`Sec-WebSocket-Key`; no `Sec-Fetch-*`), from five headless runs that all matched. One recorded difference: Chrome
+also offers `Sec-WebSocket-Extensions: permessage-deflate`, which termsg leaves out, because libcurl cannot read
+compressed frames.
+
+Once the upgrade answers `101`, the socket's curl handle stays in the helper's multi handle until the socket
+closes: a handle taken out of it no longer reads or writes (libcurl answers `43` and `1`). While a socket is open
+the helper keeps polling every 5 ms. Each turn it reads every frame curl holds, joins a message's fragments, passes
+binary messages on and drops text ones, and retries whatever part of a send did not go out yet. A close code
+travels both ways, so Instagram's `4003` still ends the session as described under
+[Real-time messages](#real-time-messages). An answer other than `101` closes the socket with `1006` and
+`upgrade HTTP <status>`. A helper that stops ends every open socket as a dropped connection, and the usual
+reconnect takes over.
+
 The templates come from the fingerprint proof: names and order only, from 20 headless runs of Aside
 2.0.2651.161 (Chrome 159.0.8154.109) on fresh temporary profiles with every host mapped to 127.0.0.1, each launch
 inside a `sandbox-exec` profile that keeps Aside's updater asleep and the network on localhost, committed in
@@ -263,13 +283,13 @@ used: no HTTP/3 or QUIC, which matches a Chrome whose QUIC is unavailable.
 
 ### The switch
 
-`webFetch` in the Instagram options decides how a browser login's session talks to Instagram: Bun `fetch` (the
-default) or the helper. A manual-entry session always uses Bun `fetch`. With the helper on, a browser login first
+`webFetch` in the Instagram options decides how a browser login's session talks to Instagram: the helper (the
+default) or Bun `fetch` and Bun's WebSocket. A manual-entry session always uses Bun. With the helper on, a browser login first
 runs a preflight right after the browser starts and before the login page opens: the browser's Chrome major must
 have a target, the library must be installed and verified, and the helper must start. The inbox check of the
 login then sends a page load's headers with the live browser's cookies, UA and hints. A GraphQL failure's
-diagnostics name `transport=bun` or `transport=curl/<target>` and `uaMajor=<n>`. Until #88 PR-C turns the switch
-on, termsg downloads nothing, starts no helper and refuses no browser.
+diagnostics name `transport=curl/<target>` (or `transport=bun` with the switch off) and `uaMajor=<n>`. There is
+no fallback: when the helper cannot run, the browser login stops with its error instead of using Bun.
 
 ## Risk
 
@@ -309,8 +329,9 @@ A message seen both ways (by polling first or by the socket first) is shown once
 
 When Instagram ends the session (a deauth frame, close code `4003`, or the inbox page sending termsg to the login),
 termsg stops receiving and shows `인스타가 다시 로그인하래요. /연결 인스타 를 다시 해 주세요`.
-Reconnect with `/연결 인스타`. Bun does not tell termsg the HTTP status of a refused upgrade, so an upgrade refused with
-`401` counts as a drop; after three, termsg polls, and the GraphQL inbox query then shows whether the session ended.
+Reconnect with `/연결 인스타`. An upgrade refused with `401` counts as a drop (the helper names it
+`upgrade HTTP 401`; Bun's WebSocket gives no status); after three, termsg polls, and the GraphQL inbox query then
+shows whether the session ended.
 
 The socket gets the same cookie jar and the user agent stored with it. After `직접 입력`, that user agent is the mobile
 app's, which the web inbox may refuse; then termsg simply keeps polling.
