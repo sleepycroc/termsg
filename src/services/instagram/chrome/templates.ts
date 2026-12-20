@@ -1,12 +1,6 @@
 import expected from "./expected-client.json";
 import { unknownHeaderError } from "./texts.ts";
 
-/**
- * Where the templates come from: the reviewed fingerprint proof (#88 D13), names and order only,
- * from headless Aside's runs (`bun scripts/fingerprint/record.ts`).
- */
-export const TEMPLATE_RECORD = expected.record;
-
 export const ACCEPT_ENCODING = "gzip, deflate, br, zstd";
 
 /** The headers a request kind sends after the pseudo-headers, in Chrome's order. */
@@ -18,7 +12,11 @@ interface Template {
   readonly weight: number;
 }
 
-/** Keyed by `sec-fetch-mode`: `navigate` is a document load, `cors` a GraphQL `fetch`. */
+/**
+ * Keyed by `sec-fetch-mode`: `navigate` is a document load, `cors` a GraphQL `fetch`. Names, order
+ * and weight come from the reviewed fingerprint proof (#88 D13): headless Aside's runs, recorded by
+ * `bun scripts/fingerprint/record.ts` into `expected-client.json`.
+ */
 export const TEMPLATES: Readonly<Record<string, Template>> = {
   navigate: { ...expected.templates.navigate, priority: "u=0, i" },
   cors: { ...expected.templates.cors, priority: "u=1, i" },
