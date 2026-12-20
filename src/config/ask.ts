@@ -2,6 +2,7 @@ import type {
   CredentialField,
   Credentials,
   LoginMethod,
+  NetworkSetup,
   OAuthClient,
   OAuthConfig,
   OAuthProvider,
@@ -32,6 +33,7 @@ export interface AskSetup {
   readonly stateDir: string;
   readonly signal: AbortSignal;
   readonly log: (message: string) => void;
+  readonly network: NetworkSetup;
 }
 
 /** `promise`, or a rejection with the abort reason as soon as `signal` aborts. */

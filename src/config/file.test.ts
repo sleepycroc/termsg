@@ -34,4 +34,20 @@ describe("parseConfig", () => {
   ])("rejects %s", (_what, text) => {
     expect(() => parseConfig(text)).toThrow(ConfigError);
   });
+
+  test("reads curlImpersonateLibrary as an absolute path", () => {
+    const text = JSON.stringify({ services: {}, curlImpersonateLibrary: "/opt/curl/lib.dylib" });
+    expect(parseConfig(text).curlImpersonateLibrary).toBe("/opt/curl/lib.dylib");
+  });
+
+  test.each([
+    ["a number", 1],
+    ["an empty string", ""],
+    ["a relative path", "lib/x.so"],
+  ])("rejects %s as curlImpersonateLibrary", (_what, value) => {
+    const text = JSON.stringify({ services: {}, curlImpersonateLibrary: value });
+    expect(() => parseConfig(text)).toThrow(
+      new ConfigError("curlImpersonateLibrary must be an absolute file path"),
+    );
+  });
 });

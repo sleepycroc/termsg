@@ -1,6 +1,7 @@
 import { appendFileSync } from "node:fs";
 import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
+import type { NetworkSetup } from "../core/adapter.ts";
 import { SERVICE_IDS, type ServiceId } from "../core/types.ts";
 
 export interface ServiceEntry {
@@ -20,6 +21,8 @@ export interface Config {
   readonly browserPath?: unknown;
   /** `userAgent` as written, for logins that speak HTTP as a browser would. */
   readonly userAgent?: unknown;
+  /** An absolute path to a local libcurl-impersonate that replaces its download. */
+  readonly curlImpersonateLibrary?: string;
 }
 
 export class ConfigError extends Error {
@@ -73,6 +76,13 @@ function parseEntry(service: string, raw: unknown): ServiceEntry {
   return { account, fields: parseFields(service, raw["fields"]) };
 }
 
+function parseLibrary(raw: unknown): string {
+  if (typeof raw !== "string" || raw.trim() === "" || !isAbsolute(raw)) {
+    throw new ConfigError("curlImpersonateLibrary must be an absolute file path");
+  }
+  return raw;
+}
+
 export function parseConfig(text: string): Config {
   let raw: unknown;
   try {
@@ -95,8 +105,16 @@ export function parseConfig(text: string): Config {
     ...("oauth" in raw ? { oauth: raw["oauth"] } : {}),
     ...("browserPath" in raw ? { browserPath: raw["browserPath"] } : {}),
     ...("userAgent" in raw ? { userAgent: raw["userAgent"] } : {}),
+    ...("curlImpersonateLibrary" in raw
+      ? { curlImpersonateLibrary: parseLibrary(raw["curlImpersonateLibrary"]) }
+      : {}),
   };
 }
+
+export const networkOf = (configDir: string, config: Config): NetworkSetup => ({
+  configDir,
+  curlImpersonateLibrary: config.curlImpersonateLibrary,
+});
 
 /** An absent file is an empty config. */
 export async function readConfig(configDir: string): Promise<Config> {
@@ -130,6 +148,9 @@ export async function writeConfig(configDir: string, config: Config): Promise<vo
     ...(config.oauth === undefined ? {} : { oauth: config.oauth }),
     ...(config.browserPath === undefined ? {} : { browserPath: config.browserPath }),
     ...(config.userAgent === undefined ? {} : { userAgent: config.userAgent }),
+    ...(config.curlImpersonateLibrary === undefined
+      ? {}
+      : { curlImpersonateLibrary: config.curlImpersonateLibrary }),
   };
   const path = configPath(configDir);
   const temp = `${path}.${process.pid}.tmp`;

@@ -103,6 +103,7 @@ function loginContext(
     credentials: { ...answers },
     stateDir: setup.stateDir,
     log: setup.log,
+    network: setup.network,
     signal,
     oauth,
     browserPath: setup.browserPath,

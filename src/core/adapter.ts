@@ -42,8 +42,17 @@ export interface OAuthClient {
 
 export type OAuthConfig = Readonly<Partial<Record<OAuthProvider, OAuthClient>>>;
 
+/** Where a service finds its native network module: the config directory and `config.json`'s key. */
+export interface NetworkSetup {
+  readonly configDir: string;
+  /** `config.curlImpersonateLibrary`, an absolute path that replaces the module's download. */
+  readonly curlImpersonateLibrary: string | undefined;
+}
+
 export interface AdapterContext {
   readonly credentials: Credentials;
+  /** Set by the config flows; a service that needs no native module ignores it. */
+  readonly network?: NetworkSetup;
   /** A writable directory owned by this service. */
   readonly stateDir: string;
   /** The owner's OAuth apps (`config.oauth`); services that log in through OAuth refresh with it. */

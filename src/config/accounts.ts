@@ -4,7 +4,14 @@ import { AdapterError } from "../core/errors.ts";
 import { serviceCommands, serviceNames } from "../core/services.ts";
 import { displayName, textsOf, type AccountsEnv } from "./accounts-env.ts";
 import { askCredentials, confirmed, mergeInto, untilAborted, type Typed } from "./ask.ts";
-import { ensureStateDir, readConfig, stateDirOf, writeConfig, type Config } from "./file.ts";
+import {
+  ensureStateDir,
+  networkOf,
+  readConfig,
+  stateDirOf,
+  writeConfig,
+  type Config,
+} from "./file.ts";
 import { storedCredentials } from "./load.ts";
 import { parseOAuth, withClient } from "./oauth.ts";
 import { userAgentOf } from "./user-agent.ts";
@@ -81,6 +88,7 @@ async function attempt(
     if (!signal.aborted) env.err(line);
   };
   const { browserPath } = config;
+  const network = networkOf(env.configDir, config);
   const oauth = parseOAuth(config.oauth);
   const userAgent = userAgentOf(config.userAgent);
   const entry = config.services.get(def.id);
@@ -93,6 +101,7 @@ async function attempt(
     stateDir,
     signal,
     log,
+    network,
   });
   if (!typed.noticeConfirmed && !(await confirmNotice(def, typed.credentials, env))) {
     return undefined;
@@ -105,6 +114,7 @@ async function attempt(
     stateDir,
     log,
     signal,
+    network,
     oauth: typed.oauth,
     saveCredentials,
   });

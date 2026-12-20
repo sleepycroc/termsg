@@ -3,7 +3,7 @@ import type { AdapterMap } from "../core/effects.ts";
 import { AdapterError, type AdapterErrorKind } from "../core/errors.ts";
 import { serviceNames } from "../core/services.ts";
 import type { ServiceId } from "../core/types.ts";
-import { ensureStateDir, readConfig, type ServiceEntry } from "./file.ts";
+import { ensureStateDir, networkOf, readConfig, type Config, type ServiceEntry } from "./file.ts";
 import { parseOAuth } from "./oauth.ts";
 import { saveCredentials } from "./persist.ts";
 import type { CredentialStore } from "./store.ts";
@@ -75,7 +75,7 @@ export interface LoadedService {
 async function build(
   def: ServiceDefinition,
   entry: ServiceEntry,
-  oauth: unknown,
+  config: Config,
   env: LoadEnv,
 ): Promise<LoadedService> {
   const { account } = entry;
@@ -85,7 +85,8 @@ async function build(
     const adapter = def.create({
       credentials,
       stateDir,
-      oauth: parseOAuth(oauth),
+      oauth: parseOAuth(config.oauth),
+      network: networkOf(env.configDir, config),
       log: (message) => env.log(def.id, message),
       saveCredentials: (update) => saveCredentials(def, update, env),
     });
@@ -103,7 +104,7 @@ export async function loadService(
 ): Promise<LoadedService | undefined> {
   const config = await readConfig(env.configDir);
   const entry = config.services.get(def.id);
-  return entry === undefined ? undefined : build(def, entry, config.oauth, env);
+  return entry === undefined ? undefined : build(def, entry, config, env);
 }
 
 export interface LoadedServices {
@@ -127,7 +128,7 @@ export async function loadAdapters(env: LoadEnv): Promise<LoadedServices> {
   });
   const built = await Promise.all(
     connected.map(
-      async ({ def, entry }) => [def.id, await build(def, entry, config.oauth, env)] as const,
+      async ({ def, entry }) => [def.id, await build(def, entry, config, env)] as const,
     ),
   );
   return {
