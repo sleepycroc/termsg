@@ -5,6 +5,7 @@ import { webClient, type WebFetch } from "./chrome/net.ts";
 import type { PollSchedule } from "./poller.ts";
 import { igSession } from "./profile.ts";
 import { storedPage } from "./realtime/page-config.ts";
+import { bunSocket, type SocketFactory } from "./realtime/socket.ts";
 import { restTransport } from "./rest-transport.ts";
 import { graphqlClient, type GraphqlClient } from "./web/graphql.ts";
 import { pageHolder, type PageHolder } from "./web/page.ts";
@@ -53,6 +54,8 @@ export interface OpenedTransport {
   /** The page config and GraphQL client the realtime socket shares with the web transport. */
   readonly pages: PageHolder;
   readonly graphql: GraphqlClient;
+  /** The realtime socket, over the same network as the session's web requests. */
+  readonly socket: SocketFactory;
 }
 
 /**
@@ -72,7 +75,7 @@ export function openTransport(
   const client =
     session.profile === "web"
       ? webClient(options.webFetch, ctx.network, session.userAgent)
-      : { fetch: options.restFetch, transport: "rest" };
+      : { fetch: options.restFetch, transport: "rest", socket: bunSocket };
   const pages = pageHolder({
     url: web.page,
     cell,
@@ -98,5 +101,5 @@ export function openTransport(
           stateDir: ctx.stateDir,
           schedules: options,
         });
-  return { cell, transport, pages, graphql };
+  return { cell, transport, pages, graphql, socket: client.socket };
 }

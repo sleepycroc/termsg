@@ -17,7 +17,7 @@ import { openTransport, type Snapshot, type TransportOptions } from "./transport
 export interface InstagramOptions extends PollTiming {
   /** The mobile REST profile's transport: always Bun `fetch`. */
   readonly restFetch: Fetch;
-  /** A browser login's web traffic: Bun `fetch` until #88 PR-C switches the default on. */
+  /** A browser login's web traffic and realtime socket: Bun until #88 PR-C switches the default on. */
   readonly webFetch: WebFetch;
   readonly inbox: PollSchedule;
   readonly thread: PollSchedule;
@@ -55,7 +55,11 @@ export function createInstagramAdapter(ctx: AdapterContext, options: InstagramOp
     for (const listener of listeners) listener(event);
   };
   const report = (error: Error): void => emit({ type: "error", error });
-  const { cell, transport, pages, graphql } = openTransport(ctx, transportOptions(options), report);
+  const { cell, transport, pages, graphql, socket } = openTransport(
+    ctx,
+    transportOptions(options),
+    report,
+  );
   const store = createThreadStore(cell.get().dsUserId);
   const deliver = (messages: readonly Message[]): void => {
     for (const message of messages) emit({ type: "message", message });
@@ -102,7 +106,7 @@ export function createInstagramAdapter(ctx: AdapterContext, options: InstagramOp
     };
     runRealtime(
       endpoints.gateway,
-      { cell, pages, graphql, timing: options, hooks },
+      { cell, pages, graphql, timing: options, hooks, socket },
       controller.signal,
     ).catch(report);
     return controller;

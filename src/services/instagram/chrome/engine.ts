@@ -11,40 +11,35 @@ import {
   readMessage,
   WRITEFUNC_PAUSE,
 } from "./curl.ts";
-import { FROM_HELPER, jsonPayload, type FrameType, type RequestHead } from "./ipc.ts";
+import { FROM_HELPER, jsonPayload, type RequestHead, type Send, type SocketHead } from "./ipc.ts";
+import { curlErrorText, helperSockets, type SocketCurl } from "./sockets.ts";
 
 /** What the helper's loop drives: one curl multi handle and its transfers. */
 export interface Engine {
   start(id: number, head: RequestHead, body: Uint8Array): void;
   abort(id: number): void;
   credit(id: number, bytes: number): void;
-  /** perform → info_read → poll (up to `pollMs` while transfers run); whether any still run. */
+  wsOpen(id: number, head: SocketHead): void;
+  wsSend(id: number, flags: number, bytes: Uint8Array): void;
+  wsClose(id: number, code: number, reason: string): void;
+  /**
+   * perform → info_read → the sockets' tick → poll (up to `pollMs` while transfers run or sockets
+   * are open); whether any are.
+   */
   step(pollMs: number): boolean;
   close(): void;
 }
 
-export type Send = (type: FrameType, id: number, payload?: Uint8Array) => void;
-
 type Returned = Pointer | bigint | null;
 
 /** The libcurl calls the engine makes (`Curl` has them all); tests give a fake. */
-export interface EngineCurl {
+export interface EngineCurl extends SocketCurl {
   curl_multi_init(): Returned;
   curl_multi_cleanup(multi: Pointer): number;
-  curl_multi_add_handle(multi: Pointer, easy: Pointer): number;
-  curl_multi_remove_handle(multi: Pointer, easy: Pointer): number;
   curl_multi_perform(multi: Pointer, running: Pointer): number;
   curl_multi_poll(multi: Pointer, fds: null, count: number, timeoutMs: number, out: null): number;
   curl_multi_info_read(multi: Pointer, queued: Pointer): Returned;
-  curl_easy_init(): Returned;
-  curl_easy_cleanup(easy: Pointer): void;
-  curl_easy_impersonate(easy: Pointer, target: string, defaultHeaders: number): number;
   curl_easy_pause(easy: Pointer, action: number): number;
-  curl_easy_strerror(code: number): string | null;
-  curl_slist_append(list: Pointer | null, line: Uint8Array): Returned;
-  curl_slist_free_all(list: Pointer): void;
-  termsg_setopt_long(easy: Pointer, option: number, value: number): number;
-  termsg_setopt_ptr(easy: Pointer, option: number, value: Pointer | Uint8Array | null): number;
   termsg_setopt_off(easy: Pointer, option: number, value: number): number;
   termsg_multi_setopt_long(multi: Pointer, option: number, value: number): number;
 }
@@ -84,6 +79,7 @@ export function curlEngine(
   const multi = pointer(curl.curl_multi_init());
   if (multi === null) throw new Error("curl_multi_init failed");
   curl.termsg_multi_setopt_long(multi, MULTI_PIPELINING, PIPE_MULTIPLEX);
+  const sockets = helperSockets(curl, multi, send, options);
   const transfers = new Map<number, Transfer>();
   const byEasy = new Map<number, Transfer>();
   const running = new Int32Array(1);
@@ -134,10 +130,7 @@ export function curlEngine(
   };
   const fail = (id: number, curlCode: number, message: string) =>
     send(FROM_HELPER.err, id, jsonPayload({ curlCode, message }));
-  const errorText = (t: Transfer, code: number) => {
-    const text = decoder.decode(t.errors).replace(/\0.*$/s, "");
-    return text === "" ? (curl.curl_easy_strerror(code) ?? `curl error ${code}`) : text;
-  };
+  const errorText = (t: Transfer, code: number) => curlErrorText(curl, t.errors)(code);
 
   const configure = (t: Transfer, head: RequestHead, body: Uint8Array): number => {
     const { easy } = t;
@@ -227,8 +220,9 @@ export function curlEngine(
         const message = pointer(curl.curl_multi_info_read(multi, ptr(queued)));
         if (message === null) break;
         const done = readMessage(message);
+        if (done.msg !== MSG_DONE || sockets.finished(done.easy, done.result)) continue;
         const t = byEasy.get(done.easy);
-        if (done.msg !== MSG_DONE || t === undefined) continue;
+        if (t === undefined) continue;
         if (done.result !== 0) fail(t.id, done.result, errorText(t, done.result));
         else {
           if (!t.headSent) sendHead(t);
@@ -236,12 +230,17 @@ export function curlEngine(
         }
         drop(t);
       }
-      if (transfers.size === 0) return false;
+      sockets.tick();
+      if (transfers.size === 0 && sockets.size() === 0) return false;
       curl.curl_multi_poll(multi, null, 0, pollMs, null);
       return true;
     },
+    wsOpen: (id, head) => sockets.open(id, head),
+    wsSend: (id, flags, bytes) => sockets.send(id, flags, bytes),
+    wsClose: (id, code, reason) => sockets.close(id, code, reason),
     close() {
       for (const t of [...transfers.values()]) drop(t);
+      sockets.closeAll();
       curl.curl_multi_cleanup(multi);
       onWrite.close();
       onHeader.close();

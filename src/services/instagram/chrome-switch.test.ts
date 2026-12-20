@@ -1,14 +1,13 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
-import type { AdapterError } from "../../core/errors.ts";
 import { createInstagramAdapter, DEFAULT_INSTAGRAM_OPTIONS } from "./adapter.ts";
-import type { HelperClient } from "./chrome/client.ts";
-import type { RequestHead } from "./chrome/ipc.ts";
-import { CHROME_WEB_FETCH, netOver, type WebFetch } from "./chrome/net.ts";
-import { TEMPLATES } from "./chrome/templates.ts";
+import { CHROME_WEB_FETCH } from "./chrome/net.ts";
+import { switchedOn } from "./chrome/switched-on.test-support.ts";
+import { TEMPLATES, WEBSOCKET_TEMPLATE } from "./chrome/templates.ts";
 import { helperError } from "./chrome/texts.ts";
 import { INSTAGRAM_LOGIN } from "./login.ts";
 import { INBOX, runLogin, stopLogin } from "./login.test-support.ts";
 import { startInstagramMock, tempContext, type InstagramMock } from "./mock.test-support.ts";
+import { startHarness, type Harness } from "./realtime/harness.test-support.ts";
 import { startWebSession, type WebSession } from "./web/session.test-support.ts";
 
 const LIVE_UA =
@@ -24,58 +23,21 @@ const HINTS = JSON.stringify({
   mobile: false,
 });
 
-/**
- * The switch on, with the real target choice, templates and web `Fetch` over a helper that hands
- * each request to `route` and records what it was asked.
- */
-function switchedOn(route: (request: Request) => Promise<Response>) {
-  const heads: RequestHead[] = [];
-  const calls = { open: 0, ready: 0 };
-  let failReady: AdapterError | undefined;
-  const helper: HelperClient = {
-    async request(head, body) {
-      heads.push(head);
-      const headers = new Headers();
-      for (const [name, value] of head.headers) {
-        const before = headers.get(name);
-        headers.set(name, before === null ? value : `${before}; ${value}`);
-      }
-      const init = { method: head.method, headers, redirect: "manual" as const };
-      return route(
-        new Request(
-          head.url,
-          body.length > 0 ? { ...init, body: Buffer.from(body).toString("latin1") } : init,
-        ),
-      );
-    },
-    async ready() {
-      calls.ready += 1;
-      if (failReady !== undefined) throw failReady;
-    },
-    close: async () => undefined,
-  };
-  const webFetch: WebFetch = {
-    kind: "chrome",
-    open: () => {
-      calls.open += 1;
-      return netOver(helper);
-    },
-  };
-  return { heads, calls, webFetch, failWith: (error: AdapterError) => (failReady = error) };
-}
-
 /** A stand-in for the global `fetch`, with Bun's `preconnect` kept. */
 const stubFetch = (call: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>) =>
   Object.assign(call, { preconnect: globalThis.fetch.preconnect });
 
 let s: WebSession | undefined;
 let mock: InstagramMock | undefined;
+let h: Harness | undefined;
 afterEach(async () => {
   await s?.stop();
   await mock?.stop();
+  await h?.stop();
   await stopLogin();
   s = undefined;
   mock = undefined;
+  h = undefined;
 });
 
 describe("the Chrome switch, off by default (PR-A)", () => {
@@ -147,6 +109,27 @@ describe("the Chrome switch, off by default (PR-A)", () => {
 });
 
 describe("the Chrome switch, on through the options", () => {
+  test("a web session's realtime socket goes through the helper in the upgrade template's order", async () => {
+    let on: ReturnType<typeof switchedOn> | undefined;
+    h = await startHarness({ userAgent: UA_159 }, (route) => (on = switchedOn(route)).webFetch);
+    await h.openLive();
+
+    const head = on?.sockets[0];
+    expect(head?.target).toBe("chrome154");
+    expect(head?.order).toEqual([...WEBSOCKET_TEMPLATE]);
+    expect(head?.headers.map(([name]) => name)).toEqual([
+      "Pragma",
+      "Cache-Control",
+      "User-Agent",
+      "Origin",
+      "Accept-Encoding",
+      "Accept-Language",
+      "Cookie",
+    ]);
+    expect(new Map(head?.headers).get("User-Agent")).toBe(UA_159);
+    expect(h.gateway.upgrades[0]?.headers.get("sec-fetch-mode")).toBeNull();
+  });
+
   test("a mobile session never opens the Chrome network", async () => {
     mock = startInstagramMock();
     const on = switchedOn(mock.fetch);

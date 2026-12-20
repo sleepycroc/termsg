@@ -1,8 +1,11 @@
+import { ACCEPT_ENCODING } from "../chrome/templates.ts";
 import type { Wait } from "../poller.ts";
+import { ACCEPT_LANGUAGE } from "../web/browser-headers.ts";
 import { WEB_ORIGIN } from "../web/protocol.ts";
 import { DeltaError, parseFrame, type Operation } from "./deltas.ts";
 import { decodeFrames, FrameError, joinFrames, type DgwFrame } from "./frames.ts";
 import { ProtobufError } from "./protobuf.ts";
+import type { SocketFactory } from "./socket.ts";
 
 export const GATEWAY_URL = "wss://gateway.instagram.com/ws/lightspeed";
 const PING_EVERY_MS = 10_000;
@@ -85,14 +88,19 @@ export function streamInit(setup: SocketSetup): string {
 }
 
 /**
- * Bun's WebSocket takes upgrade headers as a second argument (`Bun.WebSocketOptions`), but the DOM
- * typing other packages load hides that overload, so the constructor is called through `Reflect`.
+ * The upgrade's own headers in the order and casing Chrome 159 sends them (#88 PR-C capture); the
+ * socket adds `Host`, `Connection`, `Upgrade` and the `Sec-WebSocket-*` fields. Chrome sends no
+ * `Sec-Fetch-*` on a WebSocket upgrade.
  */
-function openSocket(url: string, headers: Readonly<Record<string, string>>): WebSocket {
-  const socket: unknown = Reflect.construct(WebSocket, [url, { headers }]);
-  if (!(socket instanceof WebSocket)) throw new Error("WebSocket did not construct");
-  return socket;
-}
+export const upgradeHeaders = (setup: SocketSetup): [string, string][] => [
+  ["Pragma", "no-cache"],
+  ["Cache-Control", "no-cache"],
+  ["User-Agent", setup.userAgent],
+  ["Origin", WEB_ORIGIN],
+  ["Accept-Encoding", ACCEPT_ENCODING],
+  ["Accept-Language", ACCEPT_LANGUAGE],
+  ["Cookie", setup.cookie],
+];
 
 const establishedOk = (params: string): boolean => {
   try {
@@ -111,41 +119,30 @@ const establishedOk = (params: string): boolean => {
 export function runSession(
   setup: SocketSetup,
   hooks: SessionHooks,
-  timing: { readonly wait: Wait },
+  io: { readonly wait: Wait; readonly socket: SocketFactory },
   signal: AbortSignal,
 ): Promise<SessionEnd> {
   return new Promise((resolve) => {
     const stop = new AbortController();
-    const socket = openSocket(socketUrl(setup), {
-      Cookie: setup.cookie,
-      "User-Agent": setup.userAgent,
-      Origin: WEB_ORIGIN,
-      "Sec-Fetch-Dest": "empty",
-      "Sec-Fetch-Mode": "websocket",
-      "Sec-Fetch-Site": "same-site",
-    });
-    socket.binaryType = "arraybuffer";
     let missed = 0;
     let failure = "";
+    let peerClosed = false;
+    let socket: ReturnType<SocketFactory> | undefined;
 
     const finish = (end: SessionEnd): void => {
       if (stop.signal.aborted) return;
       stop.abort();
       signal.removeEventListener("abort", onAbort);
-      if (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING) {
-        socket.close(1000);
-      }
+      if (!peerClosed) socket?.close(1000);
       resolve(end);
     };
     const onAbort = (): void => finish({ kind: "dropped", reason: "closed by termsg" });
     signal.addEventListener("abort", onAbort, { once: true });
-    const send = (...frames: DgwFrame[]): void => {
-      if (socket.readyState === WebSocket.OPEN) socket.send(joinFrames(frames));
-    };
+    const send = (...frames: DgwFrame[]): void => socket?.send(joinFrames(frames));
 
     const heartbeat = async (): Promise<void> => {
       while (!stop.signal.aborted) {
-        await timing.wait(PING_EVERY_MS, stop.signal);
+        await io.wait(PING_EVERY_MS, stop.signal);
         if (stop.signal.aborted) return;
         if (missed >= MAX_MISSED_PONGS)
           return finish({ kind: "dropped", reason: "no pong for 30 s" });
@@ -207,28 +204,32 @@ export function runSession(
       }
     };
 
-    socket.addEventListener("open", () => {
-      send(
-        { kind: "establish", stream: STREAM, params: "" },
-        { kind: "data", stream: STREAM, ackId: 0, needsAck: true, payload: streamInit(setup) },
-      );
-    });
-    socket.addEventListener("message", (event) => {
-      if (!(event.data instanceof ArrayBuffer)) return;
-      try {
-        for (const frame of decodeFrames(new Uint8Array(event.data))) onFrame(frame);
-      } catch (error) {
-        if (!(error instanceof FrameError)) throw error;
-        finish({ kind: "dropped", reason: error.message });
-      }
-    });
-    socket.addEventListener("error", (event) => {
-      failure =
-        "message" in event && typeof event.message === "string" ? event.message : "socket error";
-    });
-    socket.addEventListener("close", (event) => {
-      const reason = `closed with ${event.code} ${failure}`.trim();
-      finish({ kind: event.code === UNAUTHORIZED_CLOSE ? "deauth" : "dropped", reason });
-    });
+    try {
+      socket = io.socket(socketUrl(setup), upgradeHeaders(setup), {
+        open: () =>
+          send(
+            { kind: "establish", stream: STREAM, params: "" },
+            { kind: "data", stream: STREAM, ackId: 0, needsAck: true, payload: streamInit(setup) },
+          ),
+        message(data) {
+          try {
+            for (const frame of decodeFrames(new Uint8Array(data))) onFrame(frame);
+          } catch (error) {
+            if (!(error instanceof FrameError)) throw error;
+            finish({ kind: "dropped", reason: error.message });
+          }
+        },
+        error(message) {
+          failure = message;
+        },
+        close(code, why) {
+          peerClosed = true;
+          const reason = `closed with ${code} ${why || failure}`.trim();
+          finish({ kind: code === UNAUTHORIZED_CLOSE ? "deauth" : "dropped", reason });
+        },
+      });
+    } catch (error) {
+      finish({ kind: "dropped", reason: error instanceof Error ? error.message : String(error) });
+    }
   });
 }

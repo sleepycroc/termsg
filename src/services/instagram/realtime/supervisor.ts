@@ -8,6 +8,7 @@ import { WEB_ENDPOINTS, type WebEndpoints } from "../web/protocol.ts";
 import { GATEWAY_URL, runSession, type SessionEnd, type SocketIds } from "./connection.ts";
 import type { LiveMessage } from "./deltas.ts";
 import { fetchMailbox } from "./mailbox.ts";
+import type { SocketFactory } from "./socket.ts";
 
 export const RELOGIN_NOTICE = "인스타가 다시 로그인하래요. /연결 인스타 를 다시 해 주세요";
 const FIRST_BACKOFF_MS = 1_000;
@@ -43,6 +44,8 @@ interface Deps {
   readonly graphql: GraphqlClient;
   readonly timing: PollTiming;
   readonly hooks: RealtimeHooks;
+  /** The session's socket: the Chrome helper's for a web session with the switch on. */
+  readonly socket: SocketFactory;
 }
 
 /**
@@ -115,7 +118,8 @@ async function attempt(
       }
     },
   };
-  const end = await runSession(setup, hooks, deps.timing, signal);
+  const io = { wait: deps.timing.wait, socket: deps.socket };
+  const end = await runSession(setup, hooks, io, signal);
   if (end.kind === "resnapshot") cursor.seq = undefined;
   return { ...end, wasLive };
 }

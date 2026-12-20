@@ -47,6 +47,9 @@ function setup(head = HEAD) {
     termsg_setopt_ptr: () => 0,
     termsg_setopt_off: () => 0,
     termsg_multi_setopt_long: () => 0,
+    termsg_getinfo: () => 0,
+    curl_ws_recv: () => 0,
+    curl_ws_send: () => 0,
   };
   const handlers: ((id: number, bytes: Uint8Array) => number)[] = [];
   const sent: FrameType[] = [];

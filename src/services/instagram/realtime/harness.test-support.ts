@@ -1,6 +1,7 @@
 import type { Adapter, AdapterContext } from "../../../core/adapter.ts";
 import { chatId, type AdapterEvent, type ChatId, type Message } from "../../../core/types.ts";
 import { createInstagramAdapter } from "../adapter.ts";
+import type { WebFetch } from "../chrome/net.ts";
 import {
   inbox,
   startInstagramMock,
@@ -43,6 +44,7 @@ export interface Harness {
 /** Thread T1 (key 17840001) with Bob (pk 222, fbid 9222); the owner is pk 111, fbid 9111. */
 export async function startHarness(
   stored: Readonly<Record<string, string>> = {},
+  switched?: (mockFetch: (request: Request) => Promise<Response>) => WebFetch,
 ): Promise<Harness> {
   const mock = startInstagramMock();
   const gateway = startFakeGateway();
@@ -77,6 +79,7 @@ export async function startHarness(
   const chat = chatId(browser ? "17840001" : "T1");
   const adapter = createInstagramAdapter(ctx, {
     ...mock.options,
+    ...(switched === undefined ? {} : { webFetch: switched(mock.fetch) }),
     realtime: {
       gateway: gateway.url,
       page: `https://www.instagram.com${PAGE}`,

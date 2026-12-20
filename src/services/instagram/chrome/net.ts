@@ -2,18 +2,28 @@ import { closeSync, openSync } from "node:fs";
 import { join } from "node:path";
 import type { NetworkSetup } from "../../../core/adapter.ts";
 import type { Fetch } from "../api.ts";
+import { bunSocket, type SocketFactory } from "../realtime/socket.ts";
 import { helperClient, type HelperClient, type HelperClock, type HelperProcess } from "./client.ts";
 import { installedLibrary } from "./install.ts";
 import { CURL_IMPERSONATE } from "./pins.ts";
 import { detectTriple } from "./platform.ts";
+import { deferredSocket } from "./socket.ts";
 import { chromeTarget } from "./target.ts";
+import { upgradeOrder } from "./templates.ts";
 import { helperError } from "./texts.ts";
 import { chromeFetch } from "./web-fetch.ts";
 
+/** How a web session talks to Instagram: its `Fetch`, its F4 transport label and its socket. */
+export interface WebClient {
+  readonly fetch: Fetch;
+  readonly transport: string;
+  readonly socket: SocketFactory;
+}
+
 /** The Chrome network of one termsg process: one library, one helper, shared by every web session. */
 export interface ChromeNet {
-  /** The `Fetch` and F4 label for a browser's UA; throws the D2 error when no target fits it. */
-  client(userAgent: string): { readonly fetch: Fetch; readonly transport: string };
+  /** The client for a browser's UA; throws the D2 error when no target fits it. */
+  client(userAgent: string): WebClient;
   /** The login preflight: the library installed and verified, the helper started, the shim built. */
   ready(): Promise<void>;
   close(): Promise<void>;
@@ -38,17 +48,27 @@ export function chromeNet(deps: ChromeNetDeps): ChromeNet {
   };
   return netOver({
     request: async (head, body, signal) => (await helper()).request(head, body, signal),
+    socket: (head, events) =>
+      deferredSocket(
+        helper().then((client) => (inner) => client.socket(head, inner)),
+        events,
+      ),
     ready: async () => (await helper()).ready(),
     close: async () => (started === undefined ? undefined : (await started).close()),
   });
 }
 
-/** The Chrome network over one helper client: a target per UA, the web `Fetch` for it. */
+/** The Chrome network over one helper client: a target per UA, the web `Fetch` and socket for it. */
 export function netOver(helper: HelperClient): ChromeNet {
   return {
     client(userAgent) {
       const target = chromeTarget(userAgent);
-      return { fetch: chromeFetch(helper, target), transport: `curl/${target}` };
+      return {
+        fetch: chromeFetch(helper, target),
+        transport: `curl/${target}`,
+        socket: (url, headers, events) =>
+          helper.socket({ url, ...upgradeOrder(headers), target }, events),
+      };
     },
     ready: () => helper.ready(),
     close: () => helper.close(),
@@ -97,7 +117,7 @@ export interface ChromeWebFetch {
   open(network: NetworkSetup | undefined): ChromeNet;
 }
 
-/** How a browser login's web traffic goes out: Bun `fetch` (PR-A's default) or the Chrome helper. */
+/** How a browser login's web traffic and socket go out: Bun (PR-A's default) or the Chrome helper. */
 export type WebFetch = { readonly kind: "bun"; readonly fetch: Fetch } | ChromeWebFetch;
 
 export const BUN_WEB_FETCH: WebFetch = { kind: "bun", fetch: (request) => fetch(request) };
@@ -124,13 +144,13 @@ export const CHROME_WEB_FETCH: ChromeWebFetch = {
   },
 };
 
-/** The `Fetch` and F4 transport label of a web session's UA under `web`. */
+/** The client of a web session's UA under `web`. */
 export function webClient(
   web: WebFetch,
   network: NetworkSetup | undefined,
   userAgent: string,
-): { readonly fetch: Fetch; readonly transport: string } {
+): WebClient {
   return web.kind === "bun"
-    ? { fetch: web.fetch, transport: "bun" }
+    ? { fetch: web.fetch, transport: "bun", socket: bunSocket }
     : web.open(network).client(userAgent);
 }

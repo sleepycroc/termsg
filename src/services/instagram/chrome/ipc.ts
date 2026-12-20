@@ -8,6 +8,10 @@ export const TO_HELPER = {
   reqBody: 2,
   abort: 3,
   credit: 4,
+  wsOpen: 5,
+  /** `u8 flags | bytes`, the flags being `WS.binary` or `WS.text`. */
+  wsSend: 6,
+  wsClose: 7,
   ping: 8,
   shutdown: 9,
 } as const;
@@ -17,12 +21,19 @@ export const FROM_HELPER = {
   resChunk: 21,
   resEnd: 22,
   err: 23,
+  wsUp: 24,
+  /** One whole binary message. */
+  wsMsg: 25,
+  wsClosed: 26,
   pong: 27,
 } as const;
 
 export type FrameType =
   | (typeof TO_HELPER)[keyof typeof TO_HELPER]
   | (typeof FROM_HELPER)[keyof typeof FROM_HELPER];
+
+/** How the helper writes a frame to termsg. */
+export type Send = (type: FrameType, id: number, payload?: Uint8Array) => void;
 
 export interface Frame {
   readonly type: number;
@@ -39,6 +50,23 @@ export interface RequestHead {
   readonly bodyLength: number;
   /** The HTTP/2 stream weight, 1-256: Chrome's for the request kind, sent exclusive. */
   readonly weight: number;
+}
+
+/**
+ * What `WS_OPEN` carries: the upgrade's headers in wire order and casing, and the full order curl
+ * should write them in, its own `Host` and `Sec-WebSocket-Key` included.
+ */
+export interface SocketHead {
+  readonly url: string;
+  readonly headers: readonly (readonly [string, string])[];
+  readonly order: readonly string[];
+  readonly target: string;
+}
+
+/** What `WS_CLOSE` and `WS_CLOSED` carry. */
+export interface SocketClose {
+  readonly code: number;
+  readonly reason: string;
 }
 
 /** What `RES_HEAD` carries: the raw header lines of the final response, status line excluded. */

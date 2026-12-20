@@ -33,6 +33,57 @@ function templateOf(headers: Headers): Template {
 export const streamWeight = (headers: Headers): number => templateOf(headers).weight;
 
 /**
+ * Chrome 159's WebSocket upgrade over HTTP/1.1, names in wire order and casing (headless Aside,
+ * five runs, all identical; #88 PR-C). curl writes `Host` and `Sec-WebSocket-Key` itself and adds
+ * `Connection`, `Upgrade` and `Sec-WebSocket-Version`; `Sec-WebSocket-Extensions`
+ * (permessage-deflate) is left out, because libcurl cannot decode compressed frames.
+ */
+export const WEBSOCKET_TEMPLATE: readonly string[] = [
+  "Host",
+  "Connection",
+  "Pragma",
+  "Cache-Control",
+  "User-Agent",
+  "Upgrade",
+  "Origin",
+  "Sec-WebSocket-Version",
+  "Accept-Encoding",
+  "Accept-Language",
+  "Cookie",
+  "Sec-WebSocket-Key",
+];
+const CURL_WRITES = new Set([
+  "host",
+  "connection",
+  "upgrade",
+  "sec-websocket-version",
+  "sec-websocket-key",
+]);
+
+/**
+ * A WebSocket upgrade's headers in the template's order and casing, and the full order for curl's
+ * `CURLOPT_HTTPHEADER_ORDER`. A header the template does not name, or one curl writes itself, is an
+ * error.
+ */
+export function upgradeOrder(headers: readonly (readonly [string, string])[]): {
+  headers: [string, string][];
+  order: string[];
+} {
+  const values = new Map(headers.map(([name, value]) => [name.toLowerCase(), value]));
+  for (const name of values.keys()) {
+    const known = WEBSOCKET_TEMPLATE.some((template) => template.toLowerCase() === name);
+    if (!known || CURL_WRITES.has(name)) throw unknownHeaderError(name);
+  }
+  return {
+    headers: WEBSOCKET_TEMPLATE.flatMap((name): [string, string][] => {
+      const value = values.get(name.toLowerCase());
+      return value === undefined ? [] : [[name, value]];
+    }),
+    order: [...WEBSOCKET_TEMPLATE],
+  };
+}
+
+/**
  * The request's headers in its template's order, with `priority`, `accept-encoding` and the body's
  * `content-length` filled in. The cookie goes out as one field per crumb, as Chrome sends it over
  * HTTP/2. A header the template does not name, or a request without a known `sec-fetch-mode`, is

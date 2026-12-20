@@ -25,9 +25,9 @@ export interface LocalH2 {
 
 export type Route = (request: Http2ServerRequest, response: Http2ServerResponse) => void;
 
-/** A TLS HTTP/2 server on 127.0.0.1 with a throwaway certificate, recording every request. */
-export async function localH2(route: Route): Promise<LocalH2> {
-  const dir = await mkdtemp(join(tmpdir(), "termsg-h2-"));
+/** A throwaway self-signed certificate for 127.0.0.1 in a new temporary directory. */
+export async function testCertificate(prefix: string) {
+  const dir = await mkdtemp(join(tmpdir(), prefix));
   const caFile = join(dir, "cert.pem");
   const keyFile = join(dir, "key.pem");
   const ssl = Bun.spawn(
@@ -47,7 +47,13 @@ export async function localH2(route: Route): Promise<LocalH2> {
     { env: process.env, stdin: "ignore", stdout: "ignore", stderr: "ignore" },
   );
   if ((await ssl.exited) !== 0) throw new Error("openssl could not make the test certificate");
-  const server = createSecureServer({ key: await readFile(keyFile), cert: await readFile(caFile) });
+  return { dir, caFile, key: await readFile(keyFile), cert: await readFile(caFile) };
+}
+
+/** A TLS HTTP/2 server on 127.0.0.1 with a throwaway certificate, recording every request. */
+export async function localH2(route: Route): Promise<LocalH2> {
+  const { dir, caFile, key, cert } = await testCertificate("termsg-h2-");
+  const server = createSecureServer({ key, cert });
   const sessions: object[] = [];
   const seen: SeenRequest[] = [];
   server.on("session", (session) => sessions.push(session));
