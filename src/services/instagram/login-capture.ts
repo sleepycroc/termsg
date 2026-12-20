@@ -2,8 +2,9 @@ import type { CdpSession } from "../../auth/cdp.ts";
 import type { LoginState } from "../../auth/cookie-login.ts";
 import type { Credentials } from "../../core/adapter.ts";
 import { AdapterError } from "../../core/errors.ts";
+import type { BrowserMatch } from "./login-envelope.ts";
 import { evaluate } from "./login-page.ts";
-import { PAGE_VERSION, provenPage } from "./realtime/page-config.ts";
+import { PAGE_VERSION, provenPage, type PageConfig } from "./realtime/page-config.ts";
 import { htmlScripts, type PageScripts } from "./realtime/page-parse.ts";
 import { parseClientHints } from "./web/browser-headers.ts";
 import { jarOf } from "./web/cookie-jar.ts";
@@ -41,6 +42,8 @@ export interface CaptureOptions {
   readonly domain: string;
   readonly now: () => number;
   readonly randomId: () => string;
+  /** The login's passive record of the page's own GraphQL requests (`browserEnvelope`). */
+  readonly browser: { match(loaderId: string | undefined, page: PageConfig): BrowserMatch };
 }
 
 interface MainFrame {
@@ -119,7 +122,9 @@ const emptyPrint = (path: string): Fingerprint => ({
  * document (`Page.getResourceContent`, else the DOM's JSON scripts), and returns the page config,
  * the domain's whole cookie jar of that tick and the browser's client hints. A second
  * `/accounts/onetap/`, a page without tokens, a page `provenPage` does not accept for the jar's
- * `ds_user_id`, or 30 ticks without a loaded page fail the login, with nothing stored.
+ * `ds_user_id`, or 30 ticks without a loaded page fail the login, with nothing stored. The stored
+ * config also says whether the read document's own first GraphQL request, when the browser sent
+ * one, carried the same `__dyn` and `__csr` (`options.browser`).
  */
 export function inboxCapture(session: CdpSession, options: CaptureOptions) {
   let ticks = 0;
@@ -189,7 +194,12 @@ export function inboxCapture(session: CdpSession, options: CaptureOptions) {
     const hintsText = await evaluate(session, CLIENT_HINTS);
     const hints = parseClientHints(typeof hintsText === "string" ? hintsText : undefined);
     const fields: Record<string, string> = {
-      pageConfig: JSON.stringify({ ...proven, version: PAGE_VERSION, capturedAt: options.now() }),
+      pageConfig: JSON.stringify({
+        ...proven,
+        ...options.browser.match(frame.loaderId, proven),
+        version: PAGE_VERSION,
+        capturedAt: options.now(),
+      }),
       cookieJar: JSON.stringify(jar),
     };
     if (hints !== undefined) fields["clientHints"] = JSON.stringify(hints);

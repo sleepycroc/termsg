@@ -82,6 +82,14 @@ describe("the held page config", () => {
     });
   });
 
+  test("a reload drops the login's dynEqual and csrEqual, which described the login's page", async () => {
+    const page = await holder({ ...HELD, dynEqual: true, csrEqual: false }).reload();
+
+    expect(Object.keys(page)).not.toContain("dynEqual");
+    expect(Object.keys(page)).not.toContain("csrEqual");
+    expect(page).toMatchObject({ dyn: PAGE.dyn, csr: PAGE.csr });
+  });
+
   test("concurrent reloads share one page request", async () => {
     const pages = holder(HELD);
     const [a, b] = await Promise.all([pages.reload(), pages.reload()]);

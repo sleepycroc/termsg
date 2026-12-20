@@ -3,7 +3,8 @@ import { rejection } from "../../../core/fixtures.test-support.ts";
 import { COOKIES } from "../mock.test-support.ts";
 import { startWebSession, type WebSession } from "./session.test-support.ts";
 import { NOT_LOGGED_IN } from "./slide-envelope.test-support.ts";
-import { PAGE } from "./slide-fixtures.test-support.ts";
+import { createInstagramAdapter } from "../adapter.ts";
+import { PAGE, storedFixture } from "./slide-fixtures.test-support.ts";
 import { GRAPHQL_LOGIN_TEXT } from "./verdicts.ts";
 
 const INBOX = "PolarisDirectInboxQuery";
@@ -22,8 +23,26 @@ describe("what a GraphQL failure says", () => {
 
     expect(await rejection(s.adapter().listChats())).toMatchObject({
       kind: "auth",
-      message: `${GRAPHQL_LOGIN_TEXT} [summary "Not Logged In"; description "Please log in to continue."; fbtrace_id AbC123xyz; redirect /accounts/login/; av yes; av = USER_ID no; __user = pk no; __user from __eqmc yes; envelope v3]`,
+      message: `${GRAPHQL_LOGIN_TEXT} [summary "Not Logged In"; description "Please log in to continue."; fbtrace_id AbC123xyz; redirect /accounts/login/; av yes; av = USER_ID no; __user = pk no; __user from __eqmc yes; envelope v3; dynEqual unseen; csrEqual unseen]`,
     });
+  });
+
+  test("1357001 says whether the login browser's own request sent the same __dyn and __csr, never the values", async () => {
+    s = await startWebSession();
+    const stored = { ...storedFixture(s.slide.tokens, 1), dynEqual: false, csrEqual: true };
+    const credentials = { ...s.ctx.credentials, pageConfig: JSON.stringify(stored) };
+    const adapter = createInstagramAdapter({ ...s.ctx, credentials }, s.mock.options);
+    s.slide.inject(INBOX, NOT_LOGGED_IN);
+    let message: string;
+    try {
+      message = messageOf(await rejection(adapter.listChats()));
+    } finally {
+      await adapter.close();
+    }
+
+    expect(message).toEndWith("; envelope v3; dynEqual no; csrEqual yes]");
+    expect(message).not.toContain(PAGE.dyn);
+    expect(message).not.toContain(PAGE.csr);
   });
 
   test("1357001 never shows a cookie, token or actor id the request carried", async () => {
