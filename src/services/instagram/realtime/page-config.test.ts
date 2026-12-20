@@ -38,6 +38,8 @@ describe("inbox page config", () => {
         spinT: String(PAGE.spinT),
         hsi: PAGE.hsi,
         connectionClass: PAGE.connectionClass,
+        dyn: PAGE.dyn,
+        csr: PAGE.csr,
       },
       found: [
         "PolarisViewer",

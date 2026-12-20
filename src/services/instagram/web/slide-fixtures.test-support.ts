@@ -113,6 +113,14 @@ export const PAGE = {
   spinT: 1766217600,
   hsi: "7585211234567890123",
   connectionClass: "EXCELLENT",
+  /**
+   * `__dyn` of the page's define ids 258, 270, 317, 323, 329, 4705, 6000, 6113 and 7001 (the
+   * viewerless page lacks 7001), and `__csr` of its Bootloader indexes 3, 5, 7, 9 (twice), 11 and
+   * 15, worked out by hand from the envelope report's §1a and checked with a naive bit-array encoder.
+   */
+  dyn: "042yUbFpo04hu053E720dTw",
+  dynViewerless: "042yUbFpo04hu053E72",
+  csr: "f_K",
 } as const;
 
 /** Edits of the page that each leave its actor unproven for `ds_user_id` 111. */
@@ -142,6 +150,12 @@ const WEB_APP = "936619743392459";
 const sjs = (body: unknown) =>
   `<script type="application/json" data-content-len="${JSON.stringify(body).length}" data-sjs>${JSON.stringify(body)}</script>`;
 const handle = (...items: unknown[]) => ["ScheduledServerJS", "handle", null, items];
+/** A Bootloader `rsrcMap`: with `phdOn` false every entry whose `c` is not 0 counts. */
+const RESOURCES = {
+  qa1: { type: "js", src: "https://static.cdninstagram.com/rsrc/qa1.js", c: 1, p: ":3,7" },
+  qa2: { type: "css", src: "https://static.cdninstagram.com/rsrc/qa2.css", c: 2, p: ":11" },
+  qa3: { type: "js", src: "https://static.cdninstagram.com/rsrc/qa3.js", c: 0, p: ":13" },
+};
 
 /**
  * The logged-in inbox document as Instagram's web app ships it, read from mautrix's parser: config
@@ -203,7 +217,7 @@ export function slidePage(shape: PageShape): string {
     sjs({
       require: [
         handle({ __bbox: { require: [handle(socket)], define: session } }),
-        ["Bootloader", "handlePayload", [], [{}]],
+        ["Bootloader", "handlePayload", [], [{ csrUpgrade: ":5,9", rsrcMap: RESOURCES }]],
       ],
     }),
     sjs({
@@ -214,9 +228,11 @@ export function slidePage(shape: PageShape): string {
               ["CurrentUserInitialData", [], initial, 270],
               ["SiteData", [], site, 317],
               ["WebConnectionClassServerGuess", [], connection, 4705],
+              ["BootloaderConfig", [], { phdOn: false }, 329],
             ],
           },
         }),
+        ["Bootloader", "handlePayload", [], [{ csrUpgrade: ":9,15" }]],
       ],
     }),
     `<script type="application/json" id="__eqmc" data-processed="1">${JSON.stringify(eqmc).replaceAll("/", "\\/")}</script>`,

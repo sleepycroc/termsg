@@ -39,7 +39,8 @@ inbox page's config entries, plus the `__user`, `jazoest` and `__comet_req` quer
 
 - **Reading the page.** termsg takes every `<script type="application/json">`, decodes it as JSON and walks
   `require` → `ScheduledServerJS` `handle` → `__bbox` (`require` and `define`), reading each define entry
-  `[name, deps, value, id]` by position, as mautrix does. A page without the viewer is no logout: the GraphQL inbox
+  `[name, deps, value, id]` by position, as mautrix does. The same walk finds each `Bootloader` `handlePayload`
+  module for `__csr` (below). A page without the viewer is no logout: the GraphQL inbox
   query decides that. A page without the two tokens is an error that describes the page (see below).
 - **Proving the page is the session's.** termsg uses or stores a page's tokens only when the page names a logged-in
   actor: `__eqmc`'s `__user` and `IG_USER_EIMU` are set and not `0`, `USER_ID` (else `ACCOUNT_ID`) is set and not
@@ -47,8 +48,8 @@ inbox page's config entries, plus the `__user`, `jazoest` and `__comet_req` quer
   alone proves nothing either way. This holds for the browser login's page, a first load, and a reload. An unproven
   login or first load stops with `인스타 연결 정보를 새로 받아야 해요. /연결 인스타 를 다시 해 주세요` and nothing
   is stored; an unproven reload keeps the held config, like a reload without tokens.
-- **Loading it over HTTP** happens only when no `pageConfig` of version 2 is stored (none, or one a login stored
-  before the actor ids were kept), once before the first GraphQL call, and when GraphQL answers code `1357004`. The request looks like a Chrome navigation: the full navigation `Accept`,
+- **Loading it over HTTP** happens only when no `pageConfig` of version 3 is stored (none, or one a login stored
+  before the actor ids or the `__dyn`/`__csr` bitmaps were kept, which then gets this proven fresh load), once before the first GraphQL call, and when GraphQL answers code `1357004`. The request looks like a Chrome navigation: the full navigation `Accept`,
   `Sec-Fetch-Dest: document`, `Sec-Fetch-Mode: navigate`, `Sec-Fetch-Site: none`, `Sec-Fetch-User: ?1`,
   `Upgrade-Insecure-Requests: 1`, `Accept-Language`, `dpr`, `viewport-width`, `x-asbd-id` and the client hints, with no
   API headers. termsg follows at most 5 redirects itself, only to https on `instagram.com`, and judges each one (see
@@ -75,6 +76,8 @@ browser's user agent, the client hints and the cookie jar.
 | `__req`                                                     | the page's request count in base 36, the first `2`                           |
 | `__s`                                                       | three random 6-character lowercase parts joined by `:`, chosen once per page |
 | `__hs`, `__hsi`                                             | `SiteData.haste_session`, `SiteData.hsi`                                     |
+| `__dyn`                                                     | the bitmap of the page's define-entry ids (below)                            |
+| `__csr`                                                     | the bitmap of the page's Bootloader resource indexes (below)                 |
 | `dpr`                                                       | `SiteData.pr`, at most 4 significant digits                                  |
 | `__ccg`                                                     | `WebConnectionClassServerGuess.connectionClass`                              |
 | `__rev`, `__spin_r`, `__spin_b`, `__spin_t`                 | `SiteData.__spin_r` (twice), `__spin_b`, `__spin_t`                          |
@@ -85,7 +88,24 @@ browser's user agent, the client hints and the cookie jar.
 
 A field the page lacks is left out rather than sent empty. `__req` and `__s` belong to the loaded page, so a
 reload starts both again. This follows mautrix's web request (`pkg/messagix/httpclient/http.go:361-395`), with `av`
-set as instaloader's working client sends it (PR #2795); `__dyn` and `__csr` are not sent yet.
+set as instaloader's working client sends it (PR #2795).
+
+`__dyn` and `__csr` are computed once per loaded page, from every JSON script of it, with duplicate indexes collapsed:
+
+- `__dyn` sets the id of every define entry (`id > 0`, at most 2^20).
+- `__csr` sets the indexes listed in each Bootloader payload item's `csrUpgrade` and in the `p` of each `rsrcMap`
+  entry that counts. With `BootloaderConfig.phdOn` true only an entry whose `c` is 2 counts; with it false, or
+  without a `BootloaderConfig`, every entry whose `c` is set and not 0. A list looks like `:12,34,56`; the leading
+  colon goes, and every whole number but 0 is an index.
+- The bitmap has a 1 at each index and 0 elsewhere (index 0 is always 0). It is written as the first element's value,
+  then each run of equal values as the Elias-gamma code of its length (its binary digits after one `0` per digit past
+  the first), padded with `0` to a multiple of 6 bits. Each 6-bit group, read most significant bit first, is one
+  character of `0-9 a-z A-Z - _`. Two worked examples: indexes 2, 3 and 5 give `0 010 010 1 1` →
+  `001001 011000` → `9o`; indexes 1 to 40 give `0 1 00000101000` → `010000 010100 000000` → `gk0`.
+- A field with no index is left out. A page-only reader cannot see the defines that scripts load later, so these
+  match what mautrix sends for the same page, not necessarily what a browser sends after it has loaded its bundles.
+  The browser login therefore records whether its own first GraphQL request from that page sent the same values
+  (below).
 
 | What                 | Operation                    |
 | -------------------- | ---------------------------- |
@@ -133,7 +153,9 @@ of the stored config. It never holds a cookie, token or id value, and it appears
 successful connect prints nothing about the page. For code `1357001`, `[...]` instead lists Instagram's
 `errorSummary`, `errorDescription`, `fbtrace_id` and the path of `redirectTo`, then whether `av` was sent, whether it
 equals `USER_ID`, whether `__user` is the Instagram id (`ds_user_id`), whether it came from `__eqmc`, and the config
-version (`envelope v2`); other errors add the trace id and redirect path. Every sent cookie, token and actor id in
+version (`envelope v3`), then `dynEqual` and `csrEqual`: whether the login browser's own first GraphQL request from
+the stored page sent the same `__dyn` and `__csr` (`yes` or `no`, never the values; `unseen` when the login saw no
+such request or the page was loaded since); other errors add the trace id and redirect path. Every sent cookie, token and actor id in
 them is shown as `[redacted]`. Partial errors beside usable data are ignored, and concurrent reloads share one request.
 
 ### Manual entry: Direct v2 REST
@@ -213,7 +235,10 @@ follows that reading of the protocol, not that Instagram behaves the same; your 
    - the inbox page: termsg reads that page in the login window itself. It opens `/direct/inbox/` there (unless it is already there),
      waits for the page's load event, and reads the document the browser received (else the page's JSON scripts).
      It keeps the page's request tokens and ids (`pageConfig`), every `instagram.com` cookie of the browser at that
-     moment (`cookieJar`) and the browser's `navigator.userAgentData` (`clientHints`). Where the window lands decides
+     moment (`cookieJar`) and the browser's `navigator.userAgentData` (`clientHints`). From the login page on, termsg
+     only listens to the window's network requests (`Network.requestWillBeSent`): if the inbox document it reads
+     sent a GraphQL `POST` of its own, `pageConfig` also records whether that request's `__dyn` and `__csr`
+     equal the ones termsg computes from the same page, as two yes/no flags. Where the window lands decides
      the rest: a challenge or checkpoint is handled as below, `/accounts/onetap/` opens the inbox once more, a second
      one stops with `인스타가 로그인 확인 화면에서 넘어가지 않았어요`, the login page, a suspended account, a consent
      screen or another host stop with the texts above, a page without the two tokens stops with

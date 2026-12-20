@@ -42,21 +42,28 @@ export function htmlScripts(html: string): PageScripts {
 
 const SCHEDULED = new Set(["ScheduledServerJS", "ScheduledServerJSWithCSS"]);
 
+/** What a walk of the page's scripts reports, in document order. */
+export interface ScriptVisitor {
+  /** A define entry `[name, deps, value, id]` with a string name and a numeric id. */
+  define(name: string, value: unknown, id: number): void;
+  /** The payload items of a `["Bootloader", "handlePayload", _, items]` module. */
+  bootloader(items: readonly unknown[]): void;
+}
+
 /**
- * The config entries the scripts define, by name; a later entry wins. Each script is JSON whose
- * `require` lists modules `[name, ...data]`. A `ScheduledServerJS` module `[name, "handle", _,
- * items]` holds items that are either lists of define entries or `{__bbox: {require, define}}`
- * objects, whose `require` is walked the same way. A define entry is `[name, deps, value, id]`,
- * read by position (deps may be anything) and kept only when `id > 0`. Scripts that are not JSON
- * are skipped. (mautrix `pkg/messagix/httpclient/js_module_parser.go:130-156,309-324`,
+ * Walks every JSON script. Each script's `require` lists modules `[name, ...data]`. A
+ * `ScheduledServerJS` module `[name, "handle", _, items]` holds items that are either lists of define
+ * entries or `{__bbox: {require, define}}` objects, whose `require` is walked the same way. A define
+ * entry is `[name, deps, value, id]`, read by position (deps may be anything). A `Bootloader`
+ * module `[name, "handlePayload", _, items]` in any of these `require` lists reports its items.
+ * Scripts that are not JSON are skipped. (mautrix `pkg/messagix/httpclient/js_module_parser.go:130-156,309-332`,
  * `pkg/messagix/httpclient/modules.go:46-69,255-298`.)
  */
-export function configEntries(scripts: readonly string[]): ReadonlyMap<string, unknown> {
-  const entries = new Map<string, unknown>();
+export function visitScripts(scripts: readonly string[], visitor: ScriptVisitor): void {
   function define(entry: unknown): void {
     if (!Array.isArray(entry)) return;
     const [name, , value, id] = entry;
-    if (typeof name === "string" && typeof id === "number" && id > 0) entries.set(name, value);
+    if (typeof name === "string" && typeof id === "number") visitor.define(name, value, id);
   }
   function handle(item: unknown): void {
     if (Array.isArray(item)) {
@@ -73,8 +80,10 @@ export function configEntries(scripts: readonly string[]): ReadonlyMap<string, u
     for (const module of modules) {
       if (!Array.isArray(module)) continue;
       const [name, command, , items] = module;
+      if (!Array.isArray(items)) continue;
+      if (name === "Bootloader" && command === "handlePayload") visitor.bootloader(items);
       if (typeof name !== "string" || !SCHEDULED.has(name) || command !== "handle") continue;
-      if (Array.isArray(items)) for (const item of items) handle(item);
+      for (const item of items) handle(item);
     }
   }
   for (const text of scripts) {
@@ -86,5 +95,16 @@ export function configEntries(scripts: readonly string[]): ReadonlyMap<string, u
     }
     if (isRecord(parsed)) walk(parsed["require"]);
   }
+}
+
+/** The config entries the scripts define, by name, each with an `id > 0`; a later entry wins. */
+export function configEntries(scripts: readonly string[]): ReadonlyMap<string, unknown> {
+  const entries = new Map<string, unknown>();
+  visitScripts(scripts, {
+    define: (name, value, id) => {
+      if (id > 0) entries.set(name, value);
+    },
+    bootloader: () => {},
+  });
   return entries;
 }

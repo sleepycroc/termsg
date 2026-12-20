@@ -11,6 +11,7 @@ import type { Credentials, LoginContext, LoginMethod } from "../../core/adapter.
 import type { Fetch } from "./api.ts";
 import { deviceCookiesOf, preloadCookies } from "./device.ts";
 import { inboxCapture } from "./login-capture.ts";
+import { browserEnvelope, MAX_POST_DATA } from "./login-envelope.ts";
 import { CHALLENGE_TEXT, checkInbox } from "./login-check.ts";
 import {
   DECLINE_COOKIES_SCRIPT,
@@ -47,6 +48,7 @@ function loginWatch(login: InstagramLogin, ctx: LoginContext) {
   let inChallenge = false;
   let userAgent = ctx.userAgent;
   let capture: ReturnType<typeof inboxCapture> | undefined;
+  let browser: ReturnType<typeof browserEnvelope> | undefined;
   let filled: Credentials | undefined;
 
   const challenge = async (session: CdpSession, target: string | undefined): Promise<undefined> => {
@@ -64,12 +66,14 @@ function loginWatch(login: InstagramLogin, ctx: LoginContext) {
       domain: login.domain,
       now: Date.now,
       randomId: () => crypto.randomUUID(),
+      browser: { match: (loaderId, page) => browser?.match(loaderId, page) ?? {} },
     });
     const step = await capture.step(state);
     if (step.kind === "wait") return undefined;
     capture.stop();
     capture = undefined;
     if (step.kind === "challenge") return challenge(session, undefined);
+    browser?.stop();
     const device = deviceCookiesOf(state.cookies, login.domain);
     const deviceField =
       Object.keys(device).length === 0 ? {} : { deviceCookies: JSON.stringify(device) };
@@ -86,6 +90,10 @@ function loginWatch(login: InstagramLogin, ctx: LoginContext) {
         }
       });
       await requestDesktopLayout(session);
+      // From the first page on, so the capture can compare the inbox page's own GraphQL
+      // __dyn/__csr with ours even when the browser opened the inbox itself; it only listens.
+      browser = browserEnvelope(session, new URL("/api/graphql", login.url));
+      await session.call("Network.enable", { maxPostDataSize: MAX_POST_DATA });
       userAgent = (await pageUserAgent(session)) ?? userAgent;
     },
     async done(state: LoginState, session: CdpSession): Promise<Credentials | undefined> {

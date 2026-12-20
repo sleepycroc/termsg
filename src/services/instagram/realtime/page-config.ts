@@ -1,8 +1,9 @@
 import { idField, isRecord, stringField, type JsonObject } from "../wire.ts";
+import { pageBitmaps } from "./page-bitmaps.ts";
 import { configEntries, type PageScripts } from "./page-parse.ts";
 
 /** The `pageConfig` shape this code stores; any other (or none) makes the session load the page. */
-export const PAGE_VERSION = 2;
+export const PAGE_VERSION = 3;
 
 /**
  * What GraphQL and the socket need from the logged-in web inbox page: its config entries and its
@@ -46,6 +47,9 @@ export interface PageConfig {
   readonly hsi: string | undefined;
   /** `WebConnectionClassServerGuess.connectionClass`. */
   readonly connectionClass: string | undefined;
+  /** The page's compressed define-id and Bootloader-resource bitmaps (`pageBitmaps`). */
+  readonly dyn: string | undefined;
+  readonly csr: string | undefined;
 }
 
 /** A page whose tokens belong to the session: it names a logged-in actor (see `provenPage`). */
@@ -59,6 +63,12 @@ export interface ProvenPage extends PageConfig {
 export interface StoredPage extends ProvenPage {
   readonly version: typeof PAGE_VERSION;
   readonly capturedAt: number;
+  /**
+   * Whether the login browser's own first GraphQL request from this page sent the same `__dyn` /
+   * `__csr`; absent when the login saw no such request, and on every config loaded later.
+   */
+  readonly dynEqual?: boolean;
+  readonly csrEqual?: boolean;
 }
 
 const VIEWER = ["username", "viewerEimu", "viewerFbid", "viewerId"] as const;
@@ -116,10 +126,18 @@ export function storedPage(text: string | undefined, dsUserId: string): StoredPa
       spinT: field("spinT"),
       hsi: field("hsi"),
       connectionClass: field("connectionClass"),
+      dyn: field("dyn"),
+      csr: field("csr"),
     },
     dsUserId,
   );
-  return proven === undefined ? undefined : { ...proven, version: PAGE_VERSION, capturedAt };
+  if (proven === undefined) return undefined;
+  const flags = Object.fromEntries(
+    ["dynEqual", "csrEqual"].flatMap((key) =>
+      typeof json[key] === "boolean" ? [[key, json[key]]] : [],
+    ),
+  );
+  return { ...proven, ...flags, version: PAGE_VERSION, capturedAt };
 }
 
 /**
@@ -226,6 +244,7 @@ export function parsePageConfig(
     spinT: idField(site, "__spin_t"),
     hsi: idField(site, "hsi") ?? stringField(site, "hsi"),
     connectionClass: stringField(entry("WebConnectionClassServerGuess"), "connectionClass"),
+    ...pageBitmaps(scripts.json),
   };
   return { config, found };
 }

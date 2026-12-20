@@ -8,6 +8,11 @@ export interface FakeDocument {
   readonly dom?: readonly string[];
   /** The DOM's `<script id="__eqmc">` text, which stays after load. */
   readonly eqmc?: string;
+  /**
+   * The requests the document's own scripts send as it commits, in order, each reported by
+   * `Network.requestWillBeSent` with the document's loader id: `[method, path, form body]`.
+   */
+  readonly sends?: readonly (readonly [string, string, string])[];
 }
 
 export interface FakePageScript {
@@ -47,6 +52,7 @@ const valueOf = (value: unknown) => ({ result: { value } });
 export function fakePage(script: FakePageScript) {
   const wrapped = new WeakMap<CdpSession, CdpSession>();
   const loadListeners = new Set<(params: CdpParams) => void>();
+  const requestListeners = new Set<(params: CdpParams) => void>();
   const navigated: string[] = [];
   const read: string[] = [];
   let url = "about:blank";
@@ -58,6 +64,16 @@ export function fakePage(script: FakePageScript) {
   const commit = (to: string) => {
     url = to;
     loader += 1;
+    for (const [method, path, body] of script.documents[to]?.sends ?? []) {
+      const request = {
+        url: new URL(path, to).href,
+        method,
+        hasPostData: true,
+        postDataEntries: [{ bytes: Buffer.from(body).toString("base64") }],
+      };
+      const params = { requestId: `R${loader}`, loaderId: `L${loader}`, request };
+      for (const listener of requestListeners) listener(params);
+    }
   };
   const document = () => script.documents[url] ?? { html: "<html></html>" };
 
@@ -112,9 +128,15 @@ export function fakePage(script: FakePageScript) {
         return session.call(method, params);
       },
       on(method, listener) {
-        if (method !== "Page.loadEventFired") return session.on(method, listener);
-        loadListeners.add(listener);
-        return () => loadListeners.delete(listener);
+        const own =
+          method === "Page.loadEventFired"
+            ? loadListeners
+            : method === "Network.requestWillBeSent"
+              ? requestListeners
+              : undefined;
+        if (own === undefined) return session.on(method, listener);
+        own.add(listener);
+        return () => own.delete(listener);
       },
     };
     wrapped.set(session, page);
@@ -129,5 +151,11 @@ export function fakePage(script: FakePageScript) {
     pending = undefined;
     fireLoad();
   };
-  return { wrap, tick, navigated, read, listeners: () => loadListeners.size };
+  return {
+    wrap,
+    tick,
+    navigated,
+    read,
+    listeners: () => loadListeners.size + requestListeners.size,
+  };
 }

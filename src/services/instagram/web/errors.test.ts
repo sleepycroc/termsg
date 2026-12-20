@@ -15,7 +15,8 @@ import { BOB_THREAD, startWebSession, type WebSession } from "./session.test-sup
 import { GRAPHQL_PATH, PAGE_PATH } from "./slide-mock.test-support.ts";
 
 const INBOX = "PolarisDirectInboxQuery";
-const ACTOR_FLAGS = "av yes; av = USER_ID no; __user = pk no; __user from __eqmc yes; envelope v2";
+const ACTOR_FLAGS =
+  "av yes; av = USER_ID no; __user = pk no; __user from __eqmc yes; envelope v3; dynEqual unseen; csrEqual unseen";
 const SEND = "IGDirectTextSendMutation";
 const BOB_CHAT = chatId(BOB_THREAD);
 const json = (status: number, body: unknown) => Response.json(body, { status });

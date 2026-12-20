@@ -22,8 +22,18 @@ export const actorRefused = (form: Form): boolean =>
 /** The envelope fields a working client may leave out (instaloader does), so only logged. */
 const CONTRACT = ["jazoest", "__comet_req", "__req"] as const;
 
-export const contractGaps = (form: Form): readonly string[] =>
-  CONTRACT.filter((key) => form[key] === undefined);
+/** The bitmaps of the page the mock serves, with or without its viewer (`PAGE.dyn`, `PAGE.csr`). */
+const BITMAPS: readonly (readonly [string, readonly string[]])[] = [
+  ["__dyn", [PAGE.dyn, PAGE.dynViewerless]],
+  ["__csr", [PAGE.csr]],
+];
+
+export const contractGaps = (form: Form): readonly string[] => [
+  ...CONTRACT.filter((key) => form[key] === undefined).map((key) => `no ${key}`),
+  ...BITMAPS.flatMap(([key, expected]) =>
+    expected.includes(form[key] ?? "") ? [] : [`${key} is not the page's`],
+  ),
+];
 
 const MASKED = new Set(["fb_dtsg", "lsd"]);
 

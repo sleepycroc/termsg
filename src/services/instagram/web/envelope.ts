@@ -17,6 +17,7 @@ export type Envelope = Readonly<Record<string, string>>;
  * The page fields every GraphQL form starts with: `av` is the page's `IG_USER_EIMU` and `__user`
  * its `__eqmc` user, never `ds_user_id`; the `SiteData`, `__eqmc` and connection-class fields go as
  * the page has them, and a field the page lacks is left out (mautrix `httpclient/http.go:361-395`).
+ * `__dyn` and `__csr` are the page's bitmaps, fixed for that page (`httpclient/configs.go:42-45`).
  * `__s` is chosen once per loaded page object and `__req` counts that page's requests in base 36,
  * the first sending `2` (`http.go:65,362,368`), so a reloaded page starts both again.
  */
@@ -37,6 +38,8 @@ export function envelope(sessionId: () => string = webSessionId): (page: StoredP
       ["__rev", page.spinR],
       ["__s", load.s],
       ["__hsi", page.hsi],
+      ["__dyn", page.dyn],
+      ["__csr", page.csr],
       ["__comet_req", page.cometReq],
       ["fb_dtsg", page.dtsg],
       ["jazoest", page.jazoest],

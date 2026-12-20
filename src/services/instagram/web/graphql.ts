@@ -26,10 +26,12 @@ export interface GraphqlClient {
 }
 
 const yes = (flag: boolean): string => (flag ? "yes" : "no");
+const seen = (flag: boolean | undefined): string => (flag === undefined ? "unseen" : yes(flag));
 
 /**
  * What a 1357001 message says about the request, as yes/no only: whether `av` was sent and equals
- * `USER_ID`, whether `__user` is the Instagram pk and came from `__eqmc`, and the config version.
+ * `USER_ID`, whether `__user` is the Instagram pk and came from `__eqmc`, the config version, and
+ * whether the login browser's own request sent the same `__dyn` / `__csr` (`unseen` when unknown).
  */
 function actorFlags(fields: Envelope, page: StoredPage, dsUserId: string): string[] {
   const { av, __user: user } = fields;
@@ -39,6 +41,8 @@ function actorFlags(fields: Envelope, page: StoredPage, dsUserId: string): strin
     `__user = pk ${yes(user === dsUserId)}`,
     `__user from __eqmc ${yes(user !== undefined && user === page.eqmcUser)}`,
     `envelope v${page.version}`,
+    `dynEqual ${seen(page.dynEqual)}`,
+    `csrEqual ${seen(page.csrEqual)}`,
   ];
 }
 

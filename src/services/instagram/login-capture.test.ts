@@ -65,7 +65,9 @@ describe("the login reads the inbox page in its own browser", () => {
       spinT: String(PAGE.spinT),
       hsi: PAGE.hsi,
       connectionClass: PAGE.connectionClass,
-      version: 2,
+      dyn: PAGE.dyn,
+      csr: PAGE.csr,
+      version: 3,
       capturedAt: expect.any(Number),
     });
     expect(JSON.parse(filled["cookieJar"] ?? "")).toEqual({

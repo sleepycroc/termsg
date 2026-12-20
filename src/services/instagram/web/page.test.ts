@@ -6,7 +6,7 @@ import { igSession } from "../profile.ts";
 import type { StoredPage } from "../realtime/page-config.ts";
 import { pageHolder, STALE_TEXT } from "./page.ts";
 import { BROWSER_UA } from "./session.test-support.ts";
-import { slidePage, storedFixture, UNPROVEN_EDITS } from "./slide-fixtures.test-support.ts";
+import { PAGE, slidePage, storedFixture, UNPROVEN_EDITS } from "./slide-fixtures.test-support.ts";
 import { installSlideMock, PAGE_PATH, type SlideMock } from "./slide-mock.test-support.ts";
 import { LOGIN_REDIRECT_TEXT, NO_TOKENS_TEXT, PAGE_ACTOR_TEXT } from "./verdicts.ts";
 
@@ -77,8 +77,17 @@ describe("the held page config", () => {
       dtsg: "dtsg-2",
       lsd: "lsd-2",
       deviceId: "device-qa-1",
+      dyn: PAGE.dynViewerless,
       capturedAt: START,
     });
+  });
+
+  test("a reload drops the login's dynEqual and csrEqual, which described the login's page", async () => {
+    const page = await holder({ ...HELD, dynEqual: true, csrEqual: false }).reload();
+
+    expect(Object.keys(page)).not.toContain("dynEqual");
+    expect(Object.keys(page)).not.toContain("csrEqual");
+    expect(page).toMatchObject({ dyn: PAGE.dyn, csr: PAGE.csr });
   });
 
   test("concurrent reloads share one page request", async () => {
@@ -178,7 +187,7 @@ describe("a page whose actor is unproven", () => {
 
   test("a viewerless page is proven by its actor ids alone", async () => {
     slide.pageViewer = false;
-    expect(await holder().current()).toMatchObject({ viewerId: undefined, version: 2 });
+    expect(await holder().current()).toMatchObject({ viewerId: undefined, version: 3 });
   });
 });
 
