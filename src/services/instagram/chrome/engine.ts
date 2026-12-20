@@ -10,7 +10,6 @@ import {
   pointer,
   readMessage,
   WRITEFUNC_PAUSE,
-  type Curl,
 } from "./curl.ts";
 import { FROM_HELPER, jsonPayload, type FrameType, type RequestHead } from "./ipc.ts";
 
@@ -25,6 +24,36 @@ export interface Engine {
 }
 
 export type Send = (type: FrameType, id: number, payload?: Uint8Array) => void;
+
+type Returned = Pointer | bigint | null;
+
+/** The libcurl calls the engine makes (`Curl` has them all); tests give a fake. */
+export interface EngineCurl {
+  curl_multi_init(): Returned;
+  curl_multi_cleanup(multi: Pointer): number;
+  curl_multi_add_handle(multi: Pointer, easy: Pointer): number;
+  curl_multi_remove_handle(multi: Pointer, easy: Pointer): number;
+  curl_multi_perform(multi: Pointer, running: Pointer): number;
+  curl_multi_poll(multi: Pointer, fds: null, count: number, timeoutMs: number, out: null): number;
+  curl_multi_info_read(multi: Pointer, queued: Pointer): Returned;
+  curl_easy_init(): Returned;
+  curl_easy_cleanup(easy: Pointer): void;
+  curl_easy_impersonate(easy: Pointer, target: string, defaultHeaders: number): number;
+  curl_easy_pause(easy: Pointer, action: number): number;
+  curl_easy_strerror(code: number): string | null;
+  curl_slist_append(list: Pointer | null, line: Uint8Array): Returned;
+  curl_slist_free_all(list: Pointer): void;
+  termsg_setopt_long(easy: Pointer, option: number, value: number): number;
+  termsg_setopt_ptr(easy: Pointer, option: number, value: Pointer | Uint8Array | null): number;
+  termsg_setopt_off(easy: Pointer, option: number, value: number): number;
+  termsg_multi_setopt_long(multi: Pointer, option: number, value: number): number;
+}
+
+/** Builds a data callback for curl (`dataCallback`); tests take the handler to call it directly. */
+export type MakeCallback = (
+  handle: (id: number, bytes: Uint8Array) => number,
+  onError: (error: unknown) => void,
+) => { readonly ptr: Pointer | null; close(): void };
 
 /** Unread bytes a stream may have in flight before its transfer pauses. */
 export const STREAM_CREDIT = 1024 * 1024;
@@ -46,7 +75,12 @@ interface Transfer {
 
 const decoder = new TextDecoder();
 
-export function curlEngine(curl: Curl, send: Send, options: { readonly caFile?: string }): Engine {
+export function curlEngine(
+  curl: EngineCurl,
+  send: Send,
+  options: { readonly caFile?: string },
+  makeCallback: MakeCallback = dataCallback,
+): Engine {
   const multi = pointer(curl.curl_multi_init());
   if (multi === null) throw new Error("curl_multi_init failed");
   curl.termsg_multi_setopt_long(multi, MULTI_PIPELINING, PIPE_MULTIPLEX);
@@ -62,7 +96,7 @@ export function curlEngine(curl: Curl, send: Send, options: { readonly caFile?: 
   };
   const report = (error: unknown) =>
     process.stderr.write(`chrome helper callback: ${String(error)}\n`);
-  const onWrite = dataCallback((id, bytes) => {
+  const onWrite = makeCallback((id, bytes) => {
     const t = transfers.get(id);
     if (t === undefined) return 0;
     if (!t.headSent) sendHead(t);
@@ -74,7 +108,7 @@ export function curlEngine(curl: Curl, send: Send, options: { readonly caFile?: 
     send(FROM_HELPER.resChunk, id, bytes);
     return bytes.length;
   }, report);
-  const onHeader = dataCallback((id, bytes) => {
+  const onHeader = makeCallback((id, bytes) => {
     const t = transfers.get(id);
     if (t === undefined) return 0;
     const line = decoder.decode(bytes).replace(/\r?\n$/, "");
