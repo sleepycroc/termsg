@@ -25,9 +25,9 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - name: Install libcurl-impersonate
+      - name: Install libcurl-impersonate and probe it through FFI
         run: |
-          bun scripts/install-curl-impersonate.ts
+          bun scripts/install-curl-impersonate.ts --probe
           echo "TERMSG_TEST_CURL_CONFIG=$XDG_CONFIG_HOME/termsg" >> "$GITHUB_ENV"
         env:
           XDG_CONFIG_HOME: ${{ runner.temp }}/curl-config

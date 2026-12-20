@@ -22,10 +22,12 @@ function encode(params: IgParams): URLSearchParams {
   );
 }
 
+/** `fetcher(request)`; a failure is `network`, except an `AdapterError`, which keeps its own text. */
 export async function exchange(fetcher: Fetch, request: Request): Promise<Response> {
   try {
     return await fetcher(request);
   } catch (error) {
+    if (error instanceof AdapterError) throw error;
     throw new AdapterError("network", `Instagram could not be reached: ${String(error)}`, {
       cause: error,
     });

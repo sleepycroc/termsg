@@ -78,7 +78,7 @@ describe("the headers of a browser login's requests", () => {
       "upgrade-insecure-requests": "1",
     });
     const keys = Object.keys(headers).map((key) => key.toLowerCase());
-    for (const api of ["x-csrftoken", "x-ig-app-id", "x-fb-lsd", "x-ig-www-claim"]) {
+    for (const api of ["x-csrftoken", "x-ig-app-id", "x-fb-lsd", "x-ig-www-claim", "x-asbd-id"]) {
       expect(keys).not.toContain(api);
     }
   });

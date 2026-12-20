@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { AdapterError } from "../../core/errors.ts";
 import { rejection } from "../../core/fixtures.test-support.ts";
+import { documentHeaders } from "./web/browser-headers.ts";
 import { checkInbox, RATE_LIMITED_TEXT, SUSPENDED_TEXT, type InboxCheck } from "./login-check.ts";
 
 const LOGIN = "https://www.instagram.com/accounts/login/";
@@ -14,6 +16,7 @@ function check(reply: Response): Promise<InboxCheck> {
     domain: "instagram.com",
     cookies: COOKIES,
     userAgent: "UA/1",
+    hints: undefined,
     fetch: async () => reply,
     signal: new AbortController().signal,
   });
@@ -22,19 +25,49 @@ function check(reply: Response): Promise<InboxCheck> {
 const redirect = (location: string) => new Response(null, { status: 302, headers: { location } });
 
 describe("the inbox check of a browser login", () => {
-  test("sends only the session's cookies and the UA, and does not follow redirects", async () => {
+  test("navigates like the browser: its cookies, UA and hints as they are, and no redirect followed", async () => {
     const seen: Request[] = [];
+    const hints = {
+      brands: [{ brand: "Chromium", version: "159" }],
+      platform: "macOS",
+      mobile: false,
+    };
     await checkInbox({
       loginUrl: LOGIN,
       domain: "instagram.com",
       cookies: COOKIES,
       userAgent: "UA/1",
+      hints,
       fetch: async (request) => (seen.push(request), new Response("ok")),
       signal: new AbortController().signal,
     });
-    expect(
-      seen.map((r) => [r.url, r.redirect, r.headers.get("cookie"), r.headers.get("user-agent")]),
-    ).toEqual([["https://www.instagram.com/direct/inbox/", "manual", "sessionid=s-1", "UA/1"]]);
+    expect(seen.map((r) => [r.url, r.redirect])).toEqual([
+      ["https://www.instagram.com/direct/inbox/", "manual"],
+    ]);
+    expect(Object.fromEntries(seen[0]?.headers ?? [])).toEqual({
+      ...documentHeaders({ jar: { sessionid: "s-1" }, userAgent: "UA/1", hints }),
+    });
+    expect(seen[0]?.headers.get("sec-ch-ua")).toBe('"Chromium";v="159"');
+  });
+
+  test("an AdapterError of the transport keeps its own text; anything else is the network text", async () => {
+    const request = (error: unknown) =>
+      checkInbox({
+        loginUrl: LOGIN,
+        domain: "instagram.com",
+        cookies: COOKIES,
+        userAgent: "UA/1",
+        hints: undefined,
+        fetch: () => Promise.reject(error),
+        signal: new AbortController().signal,
+      });
+    const own = new AdapterError("unavailable", "윈도우의 인스타 연결은 아직 지원하지 않아요");
+
+    expect(await rejection(request(own))).toBe(own);
+    expect(await rejection(request(new TypeError("reset")))).toMatchObject({
+      kind: "network",
+      message: "인스타 받은 편지함을 열지 못했어요",
+    });
   });
 
   test.each<[string, Response, InboxCheck]>([

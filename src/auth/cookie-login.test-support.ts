@@ -27,6 +27,8 @@ export interface FakeBrowserScript {
    * any page opened meanwhile and opens its own window on `chrome://newtab/`.
    */
   readonly onboarding?: boolean;
+  /** What `Browser.getVersion` reports; `FAKE_USER_AGENT` by default. */
+  readonly userAgent?: string;
 }
 
 const ONBOARDING_PAGE = "chrome-extension://aside/main.html#/onboarding/splash";
@@ -100,7 +102,7 @@ export function fakeBrowser(script: FakeBrowserScript = {}) {
           }
           reply({});
         } else if (method === "Browser.getVersion") {
-          reply({ product: "Fake/1.0", userAgent: FAKE_USER_AGENT });
+          reply({ product: "Fake/1.0", userAgent: script.userAgent ?? FAKE_USER_AGENT });
         } else if (method === "Storage.setCookies") {
           preloaded.push(...(Array.isArray(params["cookies"]) ? params["cookies"] : []));
           reply({});

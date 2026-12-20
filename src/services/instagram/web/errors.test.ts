@@ -16,7 +16,7 @@ import { GRAPHQL_PATH, PAGE_PATH } from "./slide-mock.test-support.ts";
 
 const INBOX = "PolarisDirectInboxQuery";
 const ACTOR_FLAGS =
-  "av yes; av = USER_ID no; __user = pk no; __user from __eqmc yes; envelope v3; dynEqual unseen; csrEqual unseen";
+  "av yes; av = USER_ID no; __user = pk no; __user from __eqmc yes; envelope v3; dynEqual unseen; csrEqual unseen; transport=bun; uaMajor=140";
 const SEND = "IGDirectTextSendMutation";
 const BOB_CHAT = chatId(BOB_THREAD);
 const json = (status: number, body: unknown) => Response.json(body, { status });
@@ -194,12 +194,15 @@ describe("a send that may have left is never retried", () => {
     const sends: Request[] = [];
     const adapter = s.adapter({
       ...s.mock.options,
-      fetch: async (request) => {
-        if ((await request.clone().text()).includes(SEND)) {
-          sends.push(request);
-          throw new TypeError("socket hang up");
-        }
-        return s.mock.options.fetch(request);
+      webFetch: {
+        kind: "bun",
+        fetch: async (request) => {
+          if ((await request.clone().text()).includes(SEND)) {
+            sends.push(request);
+            throw new TypeError("socket hang up");
+          }
+          return s.mock.fetch(request);
+        },
       },
     });
 

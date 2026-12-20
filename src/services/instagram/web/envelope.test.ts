@@ -172,7 +172,7 @@ describe("the mock's actor rule (main's envelope gets 1357001)", () => {
       lsd: TOKENS.lsd,
       fb_api_req_friendly_name: "PolarisDirectInboxQuery",
     });
-    const response = await s.mock.options.fetch(
+    const response = await s.mock.fetch(
       new Request(`https://www.instagram.com${GRAPHQL_PATH}`, { method: "POST", body: form }),
     );
     expect(await response.json()).toEqual(NOT_LOGGED_IN);

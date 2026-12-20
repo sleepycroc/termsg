@@ -3,7 +3,7 @@ import type { LoginState } from "../../auth/cookie-login.ts";
 import type { Credentials } from "../../core/adapter.ts";
 import { AdapterError } from "../../core/errors.ts";
 import type { BrowserMatch } from "./login-envelope.ts";
-import { evaluate } from "./login-page.ts";
+import { CLIENT_HINTS, evaluate } from "./login-page.ts";
 import { PAGE_VERSION, provenPage, type PageConfig } from "./realtime/page-config.ts";
 import { htmlScripts, type PageScripts } from "./realtime/page-parse.ts";
 import { parseClientHints } from "./web/browser-headers.ts";
@@ -24,10 +24,6 @@ const DOM_SCRIPTS = `(() => {
     title: document.title,
     bytes: document.documentElement.outerHTML.length,
   });
-})()`;
-const CLIENT_HINTS = `(() => {
-  const data = navigator.userAgentData;
-  return data ? JSON.stringify({ brands: data.brands, platform: data.platform, mobile: data.mobile }) : "";
 })()`;
 
 /** What a capture step leaves the login with: keep ticking, a challenge to pass, or the fields. */

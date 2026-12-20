@@ -1,4 +1,5 @@
 import type { CdpSession } from "../../auth/cdp.ts";
+import { parseClientHints, type ClientHints } from "./web/browser-headers.ts";
 import { isRecord } from "./wire.ts";
 
 const LOGGED_IN_PATHS = [
@@ -61,9 +62,22 @@ export async function requestDesktopLayout(session: CdpSession): Promise<void> {
   });
 }
 
-export async function pageUserAgent(session: CdpSession): Promise<string | undefined> {
-  const value = await evaluate(session, "navigator.userAgent");
-  return typeof value === "string" && value !== "" ? value : undefined;
+/** `navigator.userAgentData`'s low-entropy part as JSON, or `""` for a browser without it. */
+export const CLIENT_HINTS = `(() => {
+  const data = navigator.userAgentData;
+  return data ? JSON.stringify({ brands: data.brands, platform: data.platform, mobile: data.mobile }) : "";
+})()`;
+
+/** The live browser's UA and client hints, which the login's requests carry as they are. */
+export async function uaHints(
+  session: CdpSession,
+): Promise<{ readonly userAgent: string | undefined; readonly hints: ClientHints | undefined }> {
+  const userAgent = await evaluate(session, "navigator.userAgent");
+  const hints = await evaluate(session, CLIENT_HINTS);
+  return {
+    userAgent: typeof userAgent === "string" && userAgent !== "" ? userAgent : undefined,
+    hints: parseClientHints(typeof hints === "string" ? hints : undefined),
+  };
 }
 
 export async function watchNavigations(

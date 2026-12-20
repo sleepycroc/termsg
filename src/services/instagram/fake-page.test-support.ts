@@ -29,6 +29,8 @@ export interface FakePageScript {
   readonly staleLoad?: boolean;
   /** `navigator.userAgentData`, or `null` for a browser without it. */
   readonly hints?: unknown;
+  /** `navigator.userAgent`; the browser's own answer otherwise. */
+  readonly userAgent?: string;
 }
 
 const HINTS = {
@@ -115,6 +117,13 @@ export function fakePage(script: FakePageScript) {
         if (method === "Runtime.evaluate" && expression.includes("userAgentData")) {
           const hints = script.hints === undefined ? HINTS : script.hints;
           return valueOf(hints === null ? "" : JSON.stringify(hints));
+        }
+        if (
+          method === "Runtime.evaluate" &&
+          expression === "navigator.userAgent" &&
+          script.userAgent !== undefined
+        ) {
+          return valueOf(script.userAgent);
         }
         if (method === "Runtime.evaluate" && expression === "document.readyState") {
           return valueOf("complete");

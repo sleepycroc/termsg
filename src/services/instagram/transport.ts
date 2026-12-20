@@ -1,6 +1,7 @@
 import type { AdapterContext } from "../../core/adapter.ts";
 import type { ChatId } from "../../core/types.ts";
 import { igClient, sessionCell, type Fetch, type SessionCell } from "./api.ts";
+import { webClient, type WebFetch } from "./chrome/net.ts";
 import type { PollSchedule } from "./poller.ts";
 import { igSession } from "./profile.ts";
 import { storedPage } from "./realtime/page-config.ts";
@@ -38,7 +39,8 @@ export interface IgTransport {
 }
 
 export interface TransportOptions {
-  readonly fetch: Fetch;
+  readonly restFetch: Fetch;
+  readonly webFetch: WebFetch;
   readonly inbox: PollSchedule;
   readonly thread: PollSchedule;
   readonly web: WebEndpoints | undefined;
@@ -66,22 +68,33 @@ export function openTransport(
   const save = credentialWriter((update) => ctx.saveCredentials(update), report);
   const cell = sessionCell(session, save);
   const web = options.web ?? WEB_ENDPOINTS;
+  // Only a browser login's session goes through the web client; a mobile one never opens it.
+  const client =
+    session.profile === "web"
+      ? webClient(options.webFetch, ctx.network, session.userAgent)
+      : { fetch: options.restFetch, transport: "rest" };
   const pages = pageHolder({
     url: web.page,
     cell,
-    fetch: options.fetch,
+    fetch: client.fetch,
     stored: storedPage(ctx.credentials["pageConfig"], session.dsUserId),
     persist: (page) => save({ pageConfig: JSON.stringify(page) }),
     now: Date.now,
     randomId: () => crypto.randomUUID(),
   });
-  const graphql = graphqlClient({ url: web.graphql, cell, pages, fetch: options.fetch });
+  const graphql = graphqlClient({
+    url: web.graphql,
+    cell,
+    pages,
+    fetch: client.fetch,
+    transport: client.transport,
+  });
   const transport =
     session.profile === "web"
       ? webTransport({ session, graphql, pages, inbox: options.inbox })
       : restTransport({
           session,
-          client: igClient(cell, options.fetch),
+          client: igClient(cell, options.restFetch),
           stateDir: ctx.stateDir,
           schedules: options,
         });
