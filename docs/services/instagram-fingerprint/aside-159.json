@@ -1,0 +1,75 @@
+{
+  "provisional": false,
+  "browser": "Aside 2.0.2651.161 (headless, Chrome/159.0.8154.109)",
+  "chromeMajor": 159,
+  "runs": 20,
+  "date": "2026-12-20",
+  "summary": {
+    "document.ja4": ["t13d1517h2_8daaf6152771_cb7bf5808d99"],
+    "document.ja3n": ["bd4930bd9b000ee684830e44bab76fdf"],
+    "document.alps": ["44cd"],
+    "document.alpn": ["h2"],
+    "document.akamai": ["1:65536;2:0;4:6291456;6:262144|15663105|0|m,a,s,p"],
+    "document.headersPriority": ["1:0:255"],
+    "document.names": [
+      "dpr,viewport-width,sec-ch-ua,sec-ch-ua-mobile,sec-ch-ua-platform,sec-ch-prefers-color-scheme,upgrade-insecure-requests,user-agent,accept,sec-fetch-site,sec-fetch-mode,sec-fetch-user,sec-fetch-dest,accept-encoding,accept-language,cookie,cookie,cookie,cookie,priority"
+    ],
+    "document.extensionOrder": ["20"],
+    "graphql.ja4": ["t13d1517h2_8daaf6152771_cb7bf5808d99"],
+    "graphql.ja3n": ["bd4930bd9b000ee684830e44bab76fdf"],
+    "graphql.alps": ["44cd"],
+    "graphql.alpn": ["h2"],
+    "graphql.akamai": ["1:65536;2:0;4:6291456;6:262144|15663105|0|m,a,s,p"],
+    "graphql.headersPriority": ["1:3:219", "1:0:219"],
+    "graphql.names": [
+      "content-length,sec-ch-ua-platform,viewport-width,sec-ch-ua,sec-ch-ua-mobile,x-ig-app-id,x-fb-lsd,accept,content-type,x-csrftoken,x-ig-max-touch-points,x-fb-friendly-name,x-asbd-id,x-mid,dpr,sec-ch-prefers-color-scheme,user-agent,x-ig-www-claim,origin,sec-fetch-site,sec-fetch-mode,sec-fetch-dest,referer,accept-encoding,accept-language,cookie,cookie,cookie,cookie,priority"
+    ],
+    "graphql.extensionOrder": ["20"],
+    "websocket.ja4": ["t13d1517h1_8daaf6152771_c4a234726a38"],
+    "websocket.ja3n": ["7ba7e6930b132dd5369fb20afdd372da"],
+    "websocket.alps": ["none"],
+    "websocket.alpn": ["http/1.1"],
+    "websocket.akamai": [""],
+    "websocket.headersPriority": [""],
+    "websocket.names": [
+      "Host,Connection,Pragma,Cache-Control,User-Agent,Upgrade,Origin,Sec-WebSocket-Version,Accept-Encoding,Accept-Language,Cookie,Sec-WebSocket-Key,Sec-WebSocket-Extensions"
+    ],
+    "websocket.extensionOrder": ["20"],
+    "resumed.ja4": ["t13d1518h2_8daaf6152771_e2d80978ab2e"],
+    "resumed.ja3n": ["fc2a28e7510947164c2a939bf8fd762d"],
+    "resumed.alps": ["44cd"],
+    "resumed.alpn": ["h2"],
+    "resumed.akamai": ["1:65536;2:0;4:6291456;6:262144|15663105|0|m,a,s,p"],
+    "resumed.headersPriority": ["1:0:219", "1:1:219"],
+    "resumed.names": [
+      "sec-ch-ua-platform,dpr,viewport-width,sec-ch-prefers-color-scheme,sec-ch-ua,user-agent,sec-ch-ua-mobile,accept,sec-fetch-site,sec-fetch-mode,sec-fetch-dest,referer,accept-encoding,accept-language,cookie,cookie,cookie,cookie,priority"
+    ],
+    "resumed.extensionOrder": ["20"],
+    "sameConnection": ["true"],
+    "cookieFields": ["4"],
+    "zstd": ["true"],
+    "resumedPsk": ["true"]
+  },
+  "extensionOrders": [
+    "GREASE,0033,0017,ff01,44cd,001b,002d,0012,000a,000b,0005,0010,000d,fe0d,0000,ca34,0023,002b,GREASE",
+    "GREASE,001b,000a,0000,ff01,0012,ca34,002d,002b,0010,0005,0023,0017,000b,fe0d,44cd,0033,000d,GREASE",
+    "GREASE,0010,002b,000b,000d,ca34,000a,001b,0012,0005,0033,002d,0000,0017,fe0d,ff01,0023,44cd,GREASE",
+    "GREASE,002b,002d,000d,fe0d,0010,0017,000a,0005,000b,001b,ff01,44cd,0033,0012,ca34,0000,0023,GREASE",
+    "GREASE,0010,44cd,ff01,0033,001b,000a,ca34,0005,000b,000d,0023,002b,0012,0000,0017,002d,fe0d,GREASE",
+    "GREASE,0023,44cd,000b,002d,000d,ca34,000a,fe0d,002b,0012,0000,0017,0005,001b,0033,ff01,0010,GREASE",
+    "GREASE,0005,001b,0033,ca34,44cd,0012,ff01,0023,002d,0017,000d,000b,000a,0000,002b,fe0d,0010,GREASE",
+    "GREASE,fe0d,0017,000d,44cd,002b,002d,0010,0005,0012,0023,000b,000a,ff01,0000,ca34,001b,0033,GREASE",
+    "GREASE,fe0d,002b,ca34,0005,0017,44cd,0012,000d,0000,002d,ff01,000a,0033,0010,001b,000b,0023,GREASE",
+    "GREASE,ff01,000b,fe0d,ca34,002b,001b,0010,44cd,000a,0005,0017,0012,0023,0033,000d,002d,0000,GREASE",
+    "GREASE,000b,002d,ff01,fe0d,0012,000d,0033,0017,001b,002b,ca34,0023,000a,0010,0005,0000,44cd,GREASE",
+    "GREASE,002b,0005,0017,000a,0010,000d,001b,44cd,002d,ca34,fe0d,000b,0000,ff01,0012,0033,0023,GREASE",
+    "GREASE,000d,44cd,000a,fe0d,0023,0012,002b,001b,0010,0000,ca34,002d,000b,0033,0005,ff01,0017,GREASE",
+    "GREASE,002b,0000,000b,44cd,ff01,0005,0017,0012,0010,000d,002d,0023,000a,001b,fe0d,0033,ca34,GREASE",
+    "GREASE,0010,002b,0023,fe0d,0017,000d,000b,44cd,0012,0033,ff01,002d,0005,000a,0000,ca34,001b,GREASE",
+    "GREASE,002b,0000,ff01,002d,0033,fe0d,0010,000d,000b,0005,000a,0012,0017,001b,0023,ca34,44cd,GREASE",
+    "GREASE,002d,ff01,fe0d,44cd,0005,000a,0017,ca34,002b,000d,001b,0012,0010,0000,000b,0023,0033,GREASE",
+    "GREASE,ca34,000d,0017,002d,0000,ff01,44cd,0012,0033,0005,001b,fe0d,000a,0023,0010,002b,000b,GREASE",
+    "GREASE,0010,0000,000d,0023,002b,0017,fe0d,0033,0005,ca34,002d,0012,44cd,001b,ff01,000a,000b,GREASE",
+    "GREASE,002b,000a,0023,0033,fe0d,ca34,0012,001b,000b,0010,0000,0017,0005,ff01,002d,44cd,000d,GREASE"
+  ]
+}
