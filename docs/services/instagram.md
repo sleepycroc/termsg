@@ -169,6 +169,47 @@ When Instagram refuses a request, termsg shows its reason: the answer's `message
 that was sent replaced by `[redacted]`. `useragent mismatch` shows
 `인스타가 요청 형식을 거절했어요 (useragent mismatch). /연결 인스타 를 다시 해 주세요`.
 
+## Chrome network module (not wired yet)
+
+Bun's own `fetch` and WebSocket send a TLS hello that no browser sends (HTTP/1.1 only, no GREASE, a fixed
+extension order). Issue #88 moves a browser login's web traffic onto
+[curl-impersonate](https://github.com/lexiforest/curl-impersonate) (MIT), which speaks TLS and HTTP/2 the way
+Chrome does. This part is built but **not switched on**: every request still goes through Bun `fetch`, and a
+login downloads nothing.
+
+The module is libcurl-impersonate v2.4.2, used as a shared library. Only two platforms are supported, the two
+whose release tarball and library are both pinned in `src/services/instagram/chrome/pins.ts`:
+
+| Platform           | Tarball SHA-256 | Library SHA-256                                     |
+| ------------------ | --------------- | --------------------------------------------------- |
+| `arm64-macos`      | `5332abcf…f05a` | `53e925db…7527` (`libcurl-impersonate.4.8.0.dylib`) |
+| `x86_64-linux-gnu` | `41ef1eab…8dba` | `17ee6420…f6c8` (`libcurl-impersonate.so.4.8.0`)    |
+
+Every other platform, including musl Linux (found through `/lib/ld-musl-*.so.1`, else `ldd --version`) and
+Windows, gets `이 기기에서는 인스타 크롬 네트워크를 쓸 수 없어요 (<platform>)`.
+
+Installing checks the tarball against its pin before extracting anything, extracts only the library and its
+`LICENSE*` files (curl, BoringSSL, nghttp2/3, ngtcp2, brotli, zstd, zlib, c-ares; on Linux also libidn2's
+LGPL/GPL notices), checks the library against its own pin and writes it atomically to
+`<config>/lib/v2.4.2/libcurl-impersonate.dylib` (`.so` on Linux), next to the LICENSE files. `<config>` is
+`$XDG_CONFIG_HOME/termsg`, else `~/.config/termsg`. The file is hashed again every time it is loaded; a changed
+file gives `인스타 네트워크 모듈 파일이 고정된 해시와 달라요 (<path>)` and is never replaced on its own, and
+nothing is ever updated automatically. A failed download gives `인스타 네트워크 모듈을 받지 못했어요: <reason>`.
+
+To use a library you have instead of the download, name it in `config.json`:
+
+```json
+{ "curlImpersonateLibrary": "/absolute/path/to/libcurl-impersonate.4.8.0.dylib" }
+```
+
+The file must match the library pin of your platform; it is then copied into the same directory and loaded from
+there. A value that is not an absolute path stops termsg with a config error, and saving the config keeps the key.
+
+`bun scripts/pin-curl-impersonate.ts` regenerates the pins for a new release: it checks each tarball against the
+`digest` the GitHub API publishes for the asset and hashes the library inside it.
+`bun scripts/install-curl-impersonate.ts` installs and verifies the library into `$XDG_CONFIG_HOME/termsg`; CI runs
+it before `bun run check`.
+
 ## Risk
 
 This is unofficial. Instagram may ask you to log in again, show a security challenge, or restrict the account.
