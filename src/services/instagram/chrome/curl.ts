@@ -21,6 +21,10 @@ export const OPT = {
   timeoutMs: 155,
   copyPostFields: 10165,
   pipeWait: 237,
+  /** 1-256; HTTP/2 sends it as the byte `weight - 1`. */
+  streamWeight: 239,
+  /** curl-impersonate's exclusive bit for the stream's dependency (always on stream 0 here). */
+  streamExclusive: 1013,
   /** curl-impersonate's comma-separated header order; the target's own order otherwise wins. */
   httpHeaderOrder: 11030,
 } as const;

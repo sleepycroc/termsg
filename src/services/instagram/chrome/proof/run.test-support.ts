@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { sessionCell } from "../../api.ts";
 import { deviceOf, type IgSession } from "../../profile.ts";
-import { documentHeaders } from "../../web/browser-headers.ts";
+import { browserHeaders, documentHeaders } from "../../web/browser-headers.ts";
 import { loadDocument } from "../../web/document-request.ts";
 import { graphqlClient } from "../../web/graphql.ts";
 import { INBOX_QUERY, inboxVariables } from "../../web/protocol.ts";
@@ -101,7 +101,7 @@ const SESSION: IgSession = {
 /**
  * One termsg run against `front`, with the switch on through Deps: a fresh helper (so a fresh
  * ClientHello), the inbox page load and the inbox GraphQL query exactly as a web session sends
- * them, a zstd body, then a dropped connection and a second page load that may resume the session.
+ * them, a zstd body, then a dropped connection and a page `fetch` (as Aside's) that may resume it.
  * Returns whether the zstd body decoded.
  */
 export async function termsgRun(
@@ -143,7 +143,12 @@ export async function termsgRun(
     const again = await fetch(
       new Request(`${origin}${PROOF_PATH.resume}`, {
         redirect: "manual",
-        headers: documentHeaders(cell.get()),
+        headers: {
+          ...browserHeaders(cell.get()),
+          "sec-fetch-dest": "empty",
+          "sec-fetch-mode": "cors",
+          "sec-fetch-site": "same-origin",
+        },
       }),
     );
     await again.body?.cancel();

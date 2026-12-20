@@ -73,6 +73,18 @@ const record = {
   runs,
   date,
 };
+/** How many runs sent each HEADERS priority, per kind: which dependency is the common case. */
+const priorityRuns = (records: readonly RunRecord[]) =>
+  Object.fromEntries(
+    (["document", "graphql", "resumed"] as const).map((kind) => [
+      kind,
+      Object.fromEntries(
+        Map.groupBy(records, (run) => run[kind].headersPriority)
+          .entries()
+          .map(([value, group]) => [value, group.length]),
+      ),
+    ]),
+  );
 const asideSummary = summarize(aside);
 const termsgSummary = summarize(termsg);
 const target = chromeTarget(PROOF_UA);
@@ -83,6 +95,7 @@ await writeFile(
   json({
     ...record,
     summary: asideSummary,
+    headersPriorityRuns: priorityRuns(aside),
     extensionOrders: aside.map((run) => run.document.extensionOrder),
   }),
 );

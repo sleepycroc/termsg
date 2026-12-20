@@ -16,6 +16,8 @@ const show = (values: readonly string[] | undefined) =>
     : values.map((value) => `\`${(value || "(none)").replaceAll("|", "\\|")}\``).join(" / ");
 const same = (a: readonly string[] | undefined, b: readonly string[] | undefined) =>
   a !== undefined && b !== undefined && a.length === b.length && a.every((v, i) => v === b[i]);
+const within = (some: readonly string[] | undefined, all: readonly string[] | undefined) =>
+  some !== undefined && some.length > 0 && some.every((value) => all?.includes(value));
 const namesOf = (summary: Summary, kind: string) =>
   (summary[`${kind}.names`]?.[0] ?? "")
     .split(",")
@@ -42,7 +44,13 @@ export function comparison(aside: Summary, termsg: Summary): string {
     const pending = termsg[`${kind}.ja4`] === undefined;
     for (const [label, field] of COMPONENTS) {
       const key = `${kind}.${field}`;
-      const verdict = pending ? "PR-C" : same(aside[key], termsg[key]) ? "yes" : "no";
+      const verdict = pending
+        ? "PR-C"
+        : same(aside[key], termsg[key])
+          ? "yes"
+          : field === "headersPriority" && within(termsg[key], aside[key])
+            ? "yes on stream 0; Chrome's chaining to an open stream is not expressible"
+            : "no";
       rows.push(`| ${kind} | ${label} | ${show(aside[key])} | ${show(termsg[key])} | ${verdict} |`);
     }
     const orders = `${kind}.extensionOrder`;
@@ -51,7 +59,7 @@ export function comparison(aside: Summary, termsg: Summary): string {
       `| ${kind} | extension order varies | ${aside[orders]?.[0] ?? "-"} distinct | ` +
         `${termsg[orders]?.[0] ?? "-"} distinct | ${pending ? "PR-C" : varies(aside) && varies(termsg) ? "yes (both vary)" : "no"} |`,
     );
-    // The resumed request is a page `fetch` in Aside and a page load in termsg: TLS only.
+    // The resumed request is a bare page `fetch` in Aside and a GraphQL-style one in termsg.
     if (kind === "resumed") continue;
     const [a, t, verdict] = pending ? ["-", "-", "PR-C"] : headerOrder(aside, termsg, kind);
     rows.push(
@@ -70,13 +78,27 @@ export function comparison(aside: Summary, termsg: Summary): string {
   return `${rows.join("\n")}\n`;
 }
 
-/** Chrome's header names per `sec-fetch-mode`, from Aside's runs: a split cookie counts once. */
-export function templatesOf(aside: Summary): Record<"navigate" | "cors", string[]> {
-  const unique = (kind: string) => {
+interface Template {
+  readonly names: string[];
+  readonly weight: number;
+}
+
+/**
+ * Chrome's header names and HTTP/2 stream weight per `sec-fetch-mode`, from Aside's runs: a split
+ * cookie counts once, and the weight is the HEADERS weight byte plus one, which has to be the same
+ * in every run whatever stream the request depended on.
+ */
+export function templatesOf(aside: Summary): Record<"navigate" | "cors", Template> {
+  const unique = (kind: string): Template => {
     const values = aside[`${kind}.names`] ?? [];
     if (values.length !== 1)
       throw new Error(`Aside's ${kind} header order varied: ${values.length}`);
-    return [...new Set(namesOf(aside, kind))];
+    const bytes = new Set(
+      (aside[`${kind}.headersPriority`] ?? []).map((value) => value.split(":")[2] ?? ""),
+    );
+    if (bytes.size !== 1)
+      throw new Error(`Aside's ${kind} stream weight varied: ${[...bytes].join(", ")}`);
+    return { names: [...new Set(namesOf(aside, kind))], weight: Number([...bytes][0]) + 1 };
   };
   return { navigate: unique("document"), cors: unique("graphql") };
 }

@@ -155,6 +155,9 @@ export function curlEngine(
       curl.termsg_setopt_ptr(easy, OPT.httpHeaderOrder, cString(order)),
       curl.termsg_setopt_long(easy, OPT.followLocation, 0),
       curl.termsg_setopt_long(easy, OPT.pipeWait, 1),
+      // After the target, which gives every stream weight 256: Chrome weighs a `fetch` lower.
+      curl.termsg_setopt_long(easy, OPT.streamWeight, head.weight),
+      curl.termsg_setopt_long(easy, OPT.streamExclusive, 1),
       curl.termsg_setopt_long(easy, OPT.noSignal, 1),
       curl.termsg_setopt_long(easy, OPT.timeoutMs, TIMEOUT_MS),
       ...(accept === undefined

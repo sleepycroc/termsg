@@ -253,8 +253,9 @@ A page load no longer sends `x-asbd-id`, which a browser can only add to the pag
 The templates come from the fingerprint proof: names and order only, from 20 headless runs of Aside
 2.0.2651.161 (Chrome 159.0.8154.109) on fresh temporary profiles with every host mapped to 127.0.0.1, committed in
 `src/services/instagram/chrome/expected-client.json`. The same runs compared TLS and HTTP/2 against termsg's
-helper: JA4, JA3N, Akamai's HTTP/2 string and ALPS are equal; the one difference (the HEADERS weight of a page's
-`fetch`) and the WebSocket still to come are in
+helper: JA4, JA3N, Akamai's HTTP/2 string, ALPS and each request kind's HEADERS weight (set per kind with
+`CURLOPT_STREAM_WEIGHT`) are equal; the one difference (Chrome chains a request to a still-open stream, which
+libcurl can no longer express) and the WebSocket still to come are in
 [known differences](instagram-fingerprint/known-differences.md). CI replays termsg's page load and GraphQL request
 against a local front that closes any non-Chrome ClientHello and compares them with that record. Only HTTP/2 is
 used: no HTTP/3 or QUIC, which matches a Chrome whose QUIC is unavailable.

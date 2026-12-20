@@ -1,6 +1,6 @@
 import type { Fetch } from "../api.ts";
 import type { HelperClient } from "./client.ts";
-import { orderedHeaders } from "./templates.ts";
+import { orderedHeaders, streamWeight } from "./templates.ts";
 
 /** Request bodies are buffered whole; GraphQL forms stay far below this. */
 export const MAX_BODY_BYTES = 1024 * 1024;
@@ -25,6 +25,7 @@ export function chromeFetch(client: HelperClient, target: string): Fetch {
       headers,
       target,
       bodyLength: body.length,
+      weight: streamWeight(request.headers),
     };
     return client.request(head, body, request.signal);
   };
