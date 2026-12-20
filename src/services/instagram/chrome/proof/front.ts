@@ -6,7 +6,10 @@ import { createServer as createTlsServer, type TLSSocket } from "node:tls";
 import { parseClientHello, type Hello } from "./client-hello.ts";
 import { h2Opening, type H2Opening } from "./h2-frames.ts";
 
-/** One request as the front saw it: names only, in wire order; no value is ever kept. */
+/**
+ * One request as the front saw it: its names in wire order, and the values of the non-secret names
+ * only (#97 H3), for comparison; no cookie, token or form value is ever kept.
+ */
 export interface SeenRequest {
   readonly connection: number;
   /** The HTTP/2 stream id; 0 over HTTP/1.1. */
@@ -14,7 +17,29 @@ export interface SeenRequest {
   readonly method: string;
   readonly path: string;
   readonly names: readonly string[];
+  /** Lowercased `VALUE_NAMES` the request sent, with their values. */
+  readonly values: Readonly<Record<string, string>>;
 }
+
+/** The only header names whose values the front keeps: none of them carries a secret. */
+export const VALUE_NAMES: readonly string[] = [
+  "accept",
+  "accept-encoding",
+  "accept-language",
+  "sec-ch-ua",
+  "sec-ch-ua-mobile",
+  "sec-ch-ua-platform",
+  "sec-ch-prefers-color-scheme",
+  "sec-fetch-site",
+  "sec-fetch-mode",
+  "sec-fetch-user",
+  "sec-fetch-dest",
+  "priority",
+  "upgrade-insecure-requests",
+  "user-agent",
+  "dpr",
+  "viewport-width",
+];
 
 export interface SeenConnection {
   readonly id: number;
@@ -63,6 +88,16 @@ const close = (server: Server) =>
   });
 
 const namesOf = (raw: readonly string[]) => raw.filter((_, index) => index % 2 === 0);
+const valuesOf = (raw: readonly string[]): Record<string, string> =>
+  Object.fromEntries(
+    raw.flatMap((name, index): [string, string][] => {
+      const lower = name.toLowerCase();
+      const value = raw[index + 1];
+      return index % 2 === 0 && VALUE_NAMES.includes(lower) && value !== undefined
+        ? [[lower, value]]
+        : [];
+    }),
+  );
 
 /**
  * A fingerprinting TLS front on 127.0.0.1 (#88 D13). A raw `net.Server` reads each ClientHello
@@ -98,6 +133,7 @@ export async function startFront(options: FrontOptions): Promise<Front> {
       method,
       path,
       names: namesOf(request.rawHeaders),
+      values: valuesOf(request.rawHeaders),
     });
     request.resume();
     request.on("end", () =>
@@ -123,6 +159,7 @@ export async function startFront(options: FrontOptions): Promise<Front> {
       method: request.method ?? "GET",
       path: request.url ?? "/",
       names: namesOf(request.rawHeaders),
+      values: valuesOf(request.rawHeaders),
     });
     const accept = createHash("sha1")
       .update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`)

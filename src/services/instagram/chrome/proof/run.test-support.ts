@@ -4,7 +4,15 @@ import { sessionCell } from "../../api.ts";
 import { cookieHeader, deviceOf, type IgSession } from "../../profile.ts";
 import { upgradeHeaders } from "../../realtime/connection.ts";
 import type { SocketFactory } from "../../realtime/socket.ts";
-import { acceptLanguageOf, browserHeaders, documentHeaders } from "../../web/browser-headers.ts";
+import {
+  acceptLanguageOf,
+  browserHeaders,
+  documentHeaders,
+  parseClientHints,
+  parseHeaderValues,
+  type ClientHints,
+  type HeaderValues,
+} from "../../web/browser-headers.ts";
 import { loadDocument } from "../../web/document-request.ts";
 import { graphqlClient } from "../../web/graphql.ts";
 import { INBOX_QUERY, inboxVariables } from "../../web/protocol.ts";
@@ -78,28 +86,42 @@ export async function proofCert(parent: string): Promise<ProofCert> {
 /** The cookies of termsg's session, which the start page also sets in Aside: the same four fields. */
 const JAR = { csrftoken: "c", mid: "m", sessionid: "s", ds_user_id: OWNER.id };
 
-export const PROOF_UA =
-  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36";
+/**
+ * What the production capture read in headless Aside on the proof page (#97 R5): the UA
+ * (`liveUserAgent`), the client hints with the page traits (`readClientHints`, R3) and the header
+ * values its navigation and `fetch` sent (`browserHeaderValues`, R2). termsg's runs send these, so
+ * no compared value is ever written by hand.
+ */
+export interface BrowserCapture {
+  readonly userAgent: string;
+  readonly hints: ClientHints;
+  readonly values: HeaderValues;
+}
 
-const SESSION: IgSession = {
+/** A capture as `record.ts` committed it, read by the parsers a stored session goes through. */
+export function storedCapture(json: {
+  readonly userAgent: string;
+  readonly hints: unknown;
+  readonly values: unknown;
+}): BrowserCapture {
+  const hints = parseClientHints(JSON.stringify(json.hints));
+  const values = parseHeaderValues(JSON.stringify(json.values));
+  if (hints === undefined || values === undefined)
+    throw new Error("the committed capture is broken");
+  return { userAgent: json.userAgent, hints, values };
+}
+
+const sessionOf = (browser: BrowserCapture): IgSession => ({
   sessionid: "s",
   csrftoken: "c",
   dsUserId: OWNER.id,
   device: deviceOf(JAR),
   jar: JAR,
-  userAgent: PROOF_UA,
-  hints: {
-    brands: [
-      { brand: "Google Chrome", version: "159" },
-      { brand: "Chromium", version: "159" },
-      { brand: "Not_A Brand", version: "24" },
-    ],
-    platform: "macOS",
-    mobile: false,
-  },
-  values: undefined,
+  userAgent: browser.userAgent,
+  hints: browser.hints,
+  values: browser.values,
   profile: "web",
-};
+});
 
 /** Opens the realtime socket as a web session does, and closes it once the upgrade answered. */
 function openSocket(socket: SocketFactory, url: string, session: IgSession): Promise<void> {
@@ -126,14 +148,16 @@ function openSocket(socket: SocketFactory, url: string, session: IgSession): Pro
 }
 
 /**
- * One termsg run against `front`, with the switch on through Deps: a fresh helper (so a fresh
- * ClientHello), the inbox page load and the inbox GraphQL query exactly as a web session sends
- * them, a zstd body, the realtime WebSocket on a connection of its own, then a dropped connection
- * and a page `fetch` (as Aside's) that may resume it. Returns whether the zstd body decoded.
+ * One termsg run against `front`, with the switch on through Deps and the session of what `browser`
+ * captured: a fresh helper (so a fresh ClientHello), the inbox page load and the inbox GraphQL query
+ * exactly as a web session sends them, a zstd body, the realtime WebSocket on a connection of its
+ * own, then a dropped connection and a page `fetch` (as Aside's) that may resume it. Returns whether
+ * the zstd body decoded.
  */
 export async function termsgRun(
   front: Front,
   setup: { readonly library: string; readonly caFile: string; readonly log: string },
+  browser: BrowserCapture,
 ): Promise<boolean> {
   const net = chromeNet({
     install: async () => setup.library,
@@ -141,9 +165,9 @@ export async function termsgRun(
     clock: REAL_CLOCK,
   });
   const web: ChromeWebFetch = { kind: "chrome", open: () => net };
-  const { fetch, socket } = webClient(web, undefined, PROOF_UA);
+  const { fetch, socket } = webClient(web, undefined, browser.userAgent);
   const origin = `https://localhost:${front.port}`;
-  const cell = sessionCell(SESSION);
+  const cell = sessionCell(sessionOf(browser));
   const page = storedFixture({ dtsg: "d", lsd: "l" }, 0);
   try {
     await loadDocument(`${origin}${PROOF_PATH.document}`, cell, fetch, Date.now, () => "s");

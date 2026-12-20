@@ -8,13 +8,14 @@ import { startFront, type Front } from "../../src/services/instagram/chrome/proo
 import {
   runRecord,
   summarize,
+  valueDifferences,
   type RunRecord,
 } from "../../src/services/instagram/chrome/proof/record.ts";
 import {
-  PROOF_UA,
   proofCert,
   proofRoute,
   termsgRun,
+  type BrowserCapture,
 } from "../../src/services/instagram/chrome/proof/run.test-support.ts";
 import { realLibrary } from "../../src/services/instagram/chrome/real-library.test-support.ts";
 import { chromeTarget } from "../../src/services/instagram/chrome/target.ts";
@@ -41,21 +42,40 @@ const once = async (client: (front: Front) => Promise<boolean>) => {
 
 const aside: RunRecord[] = [];
 const termsg: RunRecord[] = [];
+const captures: BrowserCapture[] = [];
 let product = "";
 try {
   for (let run = 1; run <= runs; run += 1) {
+    let capture: BrowserCapture | undefined;
     aside.push(
       await once(async (front) => {
         const out = await guarded(() => asideRun(front, tmpdir()));
         product = out.product;
+        capture = out.capture;
+        // R7: the stored scheme is the media query's reading; the navigation's header must agree.
+        if (out.sentColorScheme !== out.capture.hints.colorScheme) {
+          throw new Error(
+            `run ${run}: prefers-color-scheme read ${out.capture.hints.colorScheme}, sent ${out.sentColorScheme}`,
+          );
+        }
         return out.zstd;
       }),
     );
-    termsg.push(await once((front) => termsgRun(front, { library, caFile: cert.certFile, log })));
+    if (capture === undefined) throw new Error(`run ${run}: Aside gave no capture`);
+    captures.push(capture);
+    const browser = capture;
+    termsg.push(
+      await once((front) => termsgRun(front, { library, caFile: cert.certFile, log }, browser)),
+    );
     console.error(`run ${run}/${runs} recorded`);
   }
 } finally {
   await cert.remove();
+}
+const [browser] = captures;
+if (browser === undefined) throw new Error("no run recorded");
+if (captures.some((capture) => JSON.stringify(capture) !== JSON.stringify(browser))) {
+  throw new Error("Aside's capture varied between runs");
 }
 
 const version = Bun.spawnSync([
@@ -88,7 +108,14 @@ const priorityRuns = (records: readonly RunRecord[]) =>
   );
 const asideSummary = summarize(aside);
 const termsgSummary = summarize(termsg);
-const target = chromeTarget(PROOF_UA);
+const target = chromeTarget(browser.userAgent);
+const differences = valueDifferences(asideSummary, termsgSummary);
+const asideValues = Object.fromEntries(
+  ["document", "graphql", "websocket"].map((kind) => [
+    `${kind}.values`,
+    asideSummary[`${kind}.values`],
+  ]),
+);
 await mkdir(outDir, { recursive: true });
 const json = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`;
 await writeFile(
@@ -102,8 +129,18 @@ await writeFile(
 );
 await writeFile(
   join(outDir, "expected-client.json"),
-  json({ record, target, templates: templatesOf(asideSummary), client: termsgSummary }),
+  json({
+    record,
+    target,
+    templates: templatesOf(asideSummary),
+    browser,
+    aside: asideValues,
+    client: termsgSummary,
+  }),
 );
 await writeFile(join(outDir, "termsg-runs.json"), json(termsg));
 await writeFile(join(outDir, "comparison.md"), comparison(asideSummary, termsgSummary));
 console.error(`wrote aside-${major}.json, expected-client.json and comparison.md to ${outDir}`);
+if (differences.length > 0) {
+  throw new Error(`termsg's header values differ from Aside's:\n${differences.join("\n")}`);
+}

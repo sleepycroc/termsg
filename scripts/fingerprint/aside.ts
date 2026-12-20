@@ -1,56 +1,19 @@
 import { watch } from "node:fs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
+import { Cdp, isRecord, openSocket, type CdpSession } from "../../src/auth/cdp.ts";
 import type { Front } from "../../src/services/instagram/chrome/proof/front.ts";
 import { PROOF_PATH, ZSTD_TEXT } from "../../src/services/instagram/chrome/proof/record.ts";
-import { PROOF_HOST } from "../../src/services/instagram/chrome/proof/run.test-support.ts";
+import {
+  PROOF_HOST,
+  type BrowserCapture,
+} from "../../src/services/instagram/chrome/proof/run.test-support.ts";
+import { browserHeaderValues } from "../../src/services/instagram/login-headers.ts";
+import { liveUserAgent, readClientHints } from "../../src/services/instagram/login-page.ts";
 
 import { launchContainedAside } from "./launch.ts";
 
 const STEP_MS = 20_000;
-
-interface Cdp {
-  call(method: string, params?: object, sessionId?: string): Promise<Record<string, unknown>>;
-  once(method: string): Promise<void>;
-  close(): void;
-}
-
-async function cdp(url: string): Promise<Cdp> {
-  const ws = new WebSocket(url);
-  await new Promise((resolve, reject) => {
-    ws.onopen = resolve;
-    ws.onerror = reject;
-  });
-  let next = 1;
-  const calls = new Map<number, (message: Record<string, unknown>) => void>();
-  const events = new Map<string, () => void>();
-  ws.onmessage = (event) => {
-    const message: unknown = JSON.parse(String(event.data));
-    if (typeof message !== "object" || message === null) return;
-    const record = Object.fromEntries(Object.entries(message));
-    if (typeof record["id"] === "number") calls.get(record["id"])?.(record);
-    if (typeof record["method"] === "string") events.get(record["method"])?.();
-  };
-  return {
-    // Every call is bounded: a browser that stops answering fails the run instead of hanging it.
-    call: (method, params = {}, sessionId) =>
-      step(
-        method,
-        new Promise((resolve, reject) => {
-          const id = next++;
-          calls.set(id, (record) => {
-            const result = record["result"];
-            if (typeof result === "object" && result !== null) {
-              resolve(Object.fromEntries(Object.entries(result)));
-            } else reject(new Error(`${method}: ${JSON.stringify(record["error"])}`));
-          });
-          ws.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
-        }),
-      ),
-    once: (method) => new Promise((resolve) => events.set(method, () => resolve())),
-    close: () => ws.close(),
-  };
-}
 
 async function within<T>(ms: number, work: Promise<T>, late: () => T | Promise<T>): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -108,16 +71,34 @@ const GRAPHQL_HEADERS = {
   "x-ig-max-touch-points": "0",
 };
 
+/** The login page's session, every call bounded: a browser that stops answering fails the run. */
+const bounded = (session: CdpSession): CdpSession => ({
+  call: (method, params) => step(method, session.call(method, params)),
+  on: (method, listener) => session.on(method, listener),
+});
+
+const stringOf = (result: unknown, key: string): string =>
+  isRecord(result) && typeof result[key] === "string" ? result[key] : "";
+
+/** What the browser and the production capture gave in one run (#97 R5). */
+export interface AsideOutcome {
+  readonly product: string;
+  readonly zstd: boolean;
+  readonly capture: BrowserCapture;
+  /** `sec-ch-prefers-color-scheme` as the navigation sent it: R3's reading must equal it (R7). */
+  readonly sentColorScheme: string | undefined;
+}
+
 /**
- * One run of headless Aside against `front` on a fresh temporary profile: the start page (it sets
- * two cookies and asks for the client hints), the page's GraphQL-style POST and a zstd body, the
- * inbox navigation, a WebSocket, then a dropped connection and a request that may resume. Only the
- * PID spawned here is ever killed. Returns the browser's product and whether zstd decoded.
+ * One run of headless Aside against `front` on a fresh temporary profile, its page session driven
+ * by the login's own CDP client and read by the login's own capture code (#97 R5): the start page
+ * (it sets the cookies and asks for the client hints), where the client hints are read as a login
+ * reads them (R3), then the inbox navigation (`Page.navigate`, browser-initiated, R4), whose
+ * document sends a GraphQL-style POST and fetches a zstd body, a WebSocket, then a dropped
+ * connection and a request that may resume. The R2 listener records the navigation's and the POST's
+ * values. Only the PID spawned here is ever killed.
  */
-export async function asideRun(
-  front: Front,
-  tmp: string,
-): Promise<{ readonly product: string; readonly zstd: boolean }> {
+export async function asideRun(front: Front, tmp: string): Promise<AsideOutcome> {
   const profile = await mkdtemp(join(tmp, "fp-aside-"));
   const proc = launchContainedAside(profile);
   const stderr = new Response(proc.stderr).text();
@@ -128,48 +109,73 @@ export async function asideRun(
   const origin = `https://${PROOF_HOST}:${front.port}`;
   let browser: Cdp | undefined;
   try {
-    browser = await cdp(await step("DevTools", Promise.race([devtoolsUrl(profile), exitedEarly])));
-    const b = browser;
-    const version = await b.call("Browser.getVersion");
-    const { targetId } = await b.call("Target.createTarget", { url: "about:blank" });
-    const { sessionId } = await b.call("Target.attachToTarget", { targetId, flatten: true });
-    const session = typeof sessionId === "string" ? sessionId : "";
-    const evaluate = async (expression: string) => {
-      const out = await b.call("Runtime.evaluate", { expression, awaitPromise: true }, session);
-      const result = out["result"];
-      return typeof result === "object" && result !== null && "value" in result
-        ? result.value
-        : undefined;
+    const url = await step("DevTools", Promise.race([devtoolsUrl(profile), exitedEarly]));
+    const b = new Cdp(await step("the DevTools socket", openSocket(url)), () => undefined);
+    browser = b;
+    const version = await step("Browser.getVersion", b.call("Browser.getVersion"));
+    const target = await step("a page", b.call("Target.createTarget", { url: "about:blank" }));
+    const attached = await step(
+      "attaching",
+      b.call("Target.attachToTarget", { targetId: stringOf(target, "targetId"), flatten: true }),
+    );
+    const session = bounded(b.session(stringOf(attached, "sessionId")));
+    /** Runs `expression` in the page and awaits its promise's value. */
+    const run = async (what: string, expression: string): Promise<unknown> => {
+      const out = await step(
+        what,
+        session.call("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }),
+      );
+      return isRecord(out) && isRecord(out["result"]) ? out["result"]["value"] : undefined;
     };
-    const navigate = async (path: string) => {
-      const loaded = b.once("Page.loadEventFired");
-      await b.call("Page.navigate", { url: `${origin}${path}` }, session);
-      await step(`loading ${path}`, loaded);
+    const navigate = async (path: string): Promise<string> => {
+      const loaded = Promise.withResolvers<void>();
+      const stop = session.on("Page.loadEventFired", () => loaded.resolve());
+      try {
+        const out = await session.call("Page.navigate", { url: `${origin}${path}` });
+        await step(`loading ${path}`, loaded.promise);
+        return stringOf(out, "loaderId");
+      } finally {
+        stop();
+      }
     };
-    await b.call("Page.enable", {}, session);
+    await session.call("Page.enable");
+    const sent = browserHeaderValues(session, new URL(`${origin}${PROOF_PATH.graphql}`));
+    await session.call("Network.enable");
     await navigate(PROOF_PATH.start);
-    const zstd = await step(
+    const userAgent = await liveUserAgent(session);
+    const hints = await readClientHints(session);
+    const loaderId = await navigate(PROOF_PATH.document);
+    const zstd = await run(
       "the page's requests",
-      evaluate(`(async () => {
+      `(async () => {
         await fetch(${JSON.stringify(PROOF_PATH.graphql)}, { method: "POST", body: "a=1",
           headers: ${JSON.stringify(GRAPHQL_HEADERS)} });
         return (await (await fetch(${JSON.stringify(PROOF_PATH.zstd)})).text()) === ${JSON.stringify(ZSTD_TEXT)};
-      })()`),
+      })()`,
     );
-    await navigate(PROOF_PATH.document);
-    await step(
+    await run(
       "the WebSocket",
-      evaluate(`new Promise((done) => {
+      `new Promise((done) => {
         const ws = new WebSocket(${JSON.stringify(`wss://${PROOF_HOST}:${front.port}${PROOF_PATH.socket}`)});
         ws.onopen = () => done(true); ws.onerror = () => done(false);
-      })`),
+      })`,
     );
     front.drop();
-    await step(
+    await run(
       "the resumed request",
-      evaluate(`fetch(${JSON.stringify(PROOF_PATH.resume)}).then(() => true)`),
+      `fetch(${JSON.stringify(PROOF_PATH.resume)}).then(() => true)`,
     );
-    return { product: String(version["product"]), zstd: zstd === true };
+    const recorded = sent.of(loaderId);
+    sent.stop();
+    if (userAgent === undefined || hints === undefined || recorded === undefined) {
+      throw new Error("the login's capture read nothing on the proof page");
+    }
+    return {
+      product: stringOf(version, "product"),
+      zstd: zstd === true,
+      capture: { userAgent, hints, values: recorded.values },
+      sentColorScheme: recorded.colorScheme,
+    };
   } finally {
     browser?.close();
     proc.kill("SIGTERM");

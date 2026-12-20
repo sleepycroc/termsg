@@ -5,11 +5,12 @@ import { connect } from "node:tls";
 import expected from "../expected-client.json";
 import { realLibrary } from "../real-library.test-support.ts";
 import { startFront, type Front } from "./front.ts";
-import { runRecord, summarize, type RunRecord } from "./record.ts";
+import { runRecord, summarize, valueDifferences, type RunRecord } from "./record.ts";
 import {
   PROOF_HOST,
   proofCert,
   proofRoute,
+  storedCapture,
   termsgRun,
   type ProofCert,
 } from "./run.test-support.ts";
@@ -41,11 +42,11 @@ describe.skipIf(library === undefined)("termsg's web client against the fingerpr
         accept: (hello) => chromeJa4.has(hello.ja4),
       });
       try {
-        const zstd = await termsgRun(front, {
-          library: library ?? "",
-          caFile: cert.certFile,
-          log: join(cert.dir, "helper.log"),
-        });
+        const zstd = await termsgRun(
+          front,
+          { library: library ?? "", caFile: cert.certFile, log: join(cert.dir, "helper.log") },
+          storedCapture(expected.browser),
+        );
         runs.push(runRecord(front, zstd));
         rejected.push(...front.rejected.map((hello) => hello.ja4));
       } finally {
@@ -68,8 +69,39 @@ describe.skipIf(library === undefined)("termsg's web client against the fingerpr
     expect(stable(summary)).toEqual(stable(client));
   });
 
+  test("sends Aside's header values per request kind, driven by what the login's capture read in Aside", () => {
+    expect(valueDifferences(expected.aside, summarize(runs))).toEqual([]);
+  });
+
   test(`shuffles its extension order over ${RUNS} fresh connections`, () => {
     expect(Number(summarize(runs)["document.extensionOrder"]?.[0])).toBeGreaterThan(1);
+  });
+});
+
+describe("the value comparison", () => {
+  const kind = (values: Record<string, string>) => [JSON.stringify(values)];
+  const aside = {
+    "document.values": kind({ accept: "a", "accept-language": "ko" }),
+    "graphql.values": kind({ accept: "*/*" }),
+  };
+  const known = { document: ["viewport-width"], graphql: [] };
+
+  test("names every value that differs, or that only one client sent, outside the known list", () => {
+    const termsg = {
+      "document.values": kind({ accept: "b", "accept-language": "ko", "viewport-width": "1" }),
+      "graphql.values": kind({}),
+    };
+    expect(valueDifferences(aside, termsg, known)).toEqual([
+      "document accept: Aside a / termsg b",
+      "graphql accept: Aside */* / termsg (none)",
+    ]);
+  });
+
+  test("finds nothing when every value is equal, and fails a kind one client never recorded", () => {
+    expect(valueDifferences(aside, aside, known)).toEqual([]);
+    expect(valueDifferences(aside, { "document.values": aside["document.values"] }, known)).toEqual(
+      ["graphql: not recorded for both clients"],
+    );
   });
 });
 
