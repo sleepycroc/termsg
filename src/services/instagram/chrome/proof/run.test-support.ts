@@ -4,7 +4,7 @@ import { sessionCell } from "../../api.ts";
 import { cookieHeader, deviceOf, type IgSession } from "../../profile.ts";
 import { upgradeHeaders } from "../../realtime/connection.ts";
 import type { SocketFactory } from "../../realtime/socket.ts";
-import { browserHeaders, documentHeaders } from "../../web/browser-headers.ts";
+import { acceptLanguageOf, browserHeaders, documentHeaders } from "../../web/browser-headers.ts";
 import { loadDocument } from "../../web/document-request.ts";
 import { graphqlClient } from "../../web/graphql.ts";
 import { INBOX_QUERY, inboxVariables } from "../../web/protocol.ts";
@@ -97,6 +97,7 @@ const SESSION: IgSession = {
     platform: "macOS",
     mobile: false,
   },
+  values: undefined,
   profile: "web",
 };
 
@@ -105,7 +106,11 @@ function openSocket(socket: SocketFactory, url: string, session: IgSession): Pro
   const opened = Promise.withResolvers<void>();
   const ws = socket(
     url,
-    upgradeHeaders({ cookie: cookieHeader(session), userAgent: session.userAgent }),
+    upgradeHeaders({
+      cookie: cookieHeader(session),
+      userAgent: session.userAgent,
+      acceptLanguage: acceptLanguageOf(session),
+    }),
     {
       open() {
         ws.close(1000);

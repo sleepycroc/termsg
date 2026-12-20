@@ -2,7 +2,12 @@ import { join } from "node:path";
 import type { Credentials } from "../../core/adapter.ts";
 import { AdapterError } from "../../core/errors.ts";
 import { DEVICE_COOKIES, parseDeviceCookies, type DeviceCookies } from "./device.ts";
-import { parseClientHints, type ClientHints } from "./web/browser-headers.ts";
+import {
+  parseClientHints,
+  parseHeaderValues,
+  type ClientHints,
+  type HeaderValues,
+} from "./web/browser-headers.ts";
 import { jarHeader, parseJar, type CookieJar } from "./web/cookie-jar.ts";
 
 /**
@@ -38,6 +43,8 @@ export interface IgSession {
   readonly jar: CookieJar;
   readonly userAgent: string;
   readonly hints: ClientHints | undefined;
+  /** The login browser's own `accept` and `accept-language` (#97); none before #97. */
+  readonly values: HeaderValues | undefined;
   readonly profile: IgProfile;
 }
 
@@ -86,6 +93,7 @@ export function igSession(credentials: Credentials): IgSession {
     jar,
     userAgent: stored ?? IG_PROFILE.userAgent,
     hints: parseClientHints(credentials["clientHints"]),
+    values: parseHeaderValues(credentials["headerValues"]),
     profile: stored === undefined || stored.startsWith("Instagram ") ? "mobile" : "web",
   };
 }

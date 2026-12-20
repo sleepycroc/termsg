@@ -25,6 +25,7 @@ const setupFor = (gateway: FakeGateway): SocketSetup => ({
   url: gateway.url,
   cookie: "sessionid=111%3Aabc; csrftoken=csrf-xyz",
   userAgent: UA,
+  acceptLanguage: "ko-KR,ko;q=0.9,en-US;q=0.8,en;q=0.7",
   page: { appId: "936619743392459", viewerFbid: "9111", deviceId: "dev-1" },
   seqId: 400n,
   seqAtMs: 1_000,

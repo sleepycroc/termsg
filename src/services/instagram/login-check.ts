@@ -2,7 +2,7 @@ import type { Cookie } from "../../auth/cookie-login.ts";
 import { AdapterError } from "../../core/errors.ts";
 import type { Fetch } from "./api.ts";
 import { isLoggedInUrl } from "./login-page.ts";
-import { documentHeaders, type ClientHints } from "./web/browser-headers.ts";
+import { documentHeaders, type ClientHints, type HeaderValues } from "./web/browser-headers.ts";
 import { jarOf } from "./web/cookie-jar.ts";
 
 export const CHALLENGE_TEXT = "인스타가 본인 확인을 원해요. 창을 다시 열게요";
@@ -20,9 +20,13 @@ export interface InboxRequest {
   readonly loginUrl: string;
   readonly domain: string;
   readonly cookies: readonly Cookie[];
-  /** The live browser's UA and client hints, sent as they are. */
+  /**
+   * The live browser's UA and client hints, and the header values its current page's navigation
+   * sent, all sent as they are.
+   */
   readonly userAgent: string;
-  readonly hints: ClientHints | undefined;
+  readonly hints: ClientHints;
+  readonly values: HeaderValues | undefined;
   readonly fetch: Fetch;
   readonly signal: AbortSignal;
 }
@@ -38,6 +42,7 @@ export async function checkInbox(request: InboxRequest): Promise<InboxCheck> {
     jar: jarOf(request.cookies, request.domain),
     userAgent: request.userAgent,
     hints: request.hints,
+    values: request.values,
   };
   const response = await request
     .fetch(

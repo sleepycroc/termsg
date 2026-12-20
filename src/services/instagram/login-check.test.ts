@@ -9,6 +9,11 @@ const COOKIES = [
   { name: "sessionid", value: "s-1", domain: ".instagram.com" },
   { name: "sessionid", value: "other", domain: ".facebook.com" },
 ];
+const HINTS = {
+  brands: [{ brand: "Chromium", version: "159" }],
+  platform: "macOS",
+  mobile: false,
+};
 
 function check(reply: Response): Promise<InboxCheck> {
   return checkInbox({
@@ -16,7 +21,8 @@ function check(reply: Response): Promise<InboxCheck> {
     domain: "instagram.com",
     cookies: COOKIES,
     userAgent: "UA/1",
-    hints: undefined,
+    hints: HINTS,
+    values: undefined,
     fetch: async () => reply,
     signal: new AbortController().signal,
   });
@@ -25,19 +31,16 @@ function check(reply: Response): Promise<InboxCheck> {
 const redirect = (location: string) => new Response(null, { status: 302, headers: { location } });
 
 describe("the inbox check of a browser login", () => {
-  test("navigates like the browser: its cookies, UA and hints as they are, and no redirect followed", async () => {
+  test("navigates like the browser: its cookies, UA, hints and header values as they are, and no redirect followed", async () => {
     const seen: Request[] = [];
-    const hints = {
-      brands: [{ brand: "Chromium", version: "159" }],
-      platform: "macOS",
-      mobile: false,
-    };
+    const values = { navigationAccept: "text/html,image/jxl", acceptLanguage: "ko-KR,ko;q=0.9" };
     await checkInbox({
       loginUrl: LOGIN,
       domain: "instagram.com",
       cookies: COOKIES,
       userAgent: "UA/1",
-      hints,
+      hints: HINTS,
+      values,
       fetch: async (request) => (seen.push(request), new Response("ok")),
       signal: new AbortController().signal,
     });
@@ -45,9 +48,11 @@ describe("the inbox check of a browser login", () => {
       ["https://www.instagram.com/direct/inbox/", "manual"],
     ]);
     expect(Object.fromEntries(seen[0]?.headers ?? [])).toEqual({
-      ...documentHeaders({ jar: { sessionid: "s-1" }, userAgent: "UA/1", hints }),
+      ...documentHeaders({ jar: { sessionid: "s-1" }, userAgent: "UA/1", hints: HINTS, values }),
     });
     expect(seen[0]?.headers.get("sec-ch-ua")).toBe('"Chromium";v="159"');
+    expect(seen[0]?.headers.get("accept")).toBe(values.navigationAccept);
+    expect(seen[0]?.headers.get("accept-language")).toBe(values.acceptLanguage);
   });
 
   test("an AdapterError of the transport keeps its own text; anything else is the network text", async () => {
@@ -57,7 +62,8 @@ describe("the inbox check of a browser login", () => {
         domain: "instagram.com",
         cookies: COOKIES,
         userAgent: "UA/1",
-        hints: undefined,
+        hints: HINTS,
+        values: undefined,
         fetch: () => Promise.reject(error),
         signal: new AbortController().signal,
       });

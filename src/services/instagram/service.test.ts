@@ -15,13 +15,14 @@ describe("the Instagram service definition", () => {
       "pageConfig",
       "cookieJar",
       "clientHints",
+      "headerValues",
     ]);
     expect(login?.skips).toEqual([]);
     expect(login?.available({})).toBe(true);
     expect(login?.provider({})).toBeUndefined();
   });
 
-  test("declares the device cookies, page config and jar as hidden secrets, the UA and hints as hidden fields", () => {
+  test("declares the device cookies, page config and jar as hidden secrets, the UA, hints and header values as hidden fields", () => {
     const fields = createInstagramService().credentials;
     expect(fields.filter((field) => field.hidden === true)).toMatchObject([
       { key: "deviceCookies", secret: true },
@@ -29,6 +30,7 @@ describe("the Instagram service definition", () => {
       { key: "pageConfig", secret: true },
       { key: "cookieJar", secret: true },
       { key: "clientHints", secret: false },
+      { key: "headerValues", secret: false },
     ]);
   });
 });

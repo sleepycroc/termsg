@@ -76,6 +76,13 @@ export function createInstagramService(
         hidden: true,
         help: "navigator.userAgentData of the browser that logged in, as JSON",
       },
+      {
+        key: "headerValues",
+        label: "browser header values",
+        secret: false,
+        hidden: true,
+        help: "the accept and accept-language the browser that logged in sent, as JSON",
+      },
     ],
     logins: [browserLogin(login)],
     notice: () => NOTICE,

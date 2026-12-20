@@ -9,6 +9,7 @@ import { bunSocket, type SocketFactory } from "./realtime/socket.ts";
 import { restTransport } from "./rest-transport.ts";
 import { graphqlClient, type GraphqlClient } from "./web/graphql.ts";
 import { pageHolder, type PageHolder } from "./web/page.ts";
+import { usesDefaultValues } from "./web/browser-headers.ts";
 import { WEB_ENDPOINTS, type WebEndpoints } from "./web/protocol.ts";
 import { webTransport } from "./web/transport.ts";
 import type { IgItem, IgThread, IgUser } from "./wire.ts";
@@ -39,6 +40,10 @@ export interface IgTransport {
   polls(openThread: () => ChatId | undefined): readonly TransportPoll[];
 }
 
+/** What a web session stored before #97 logs once: its requests carry Chrome's default values. */
+export const HEADER_VALUES_TEXT =
+  "인스타 연결을 새로 하면 브라우저와 같은 헤더를 보내요. /연결 인스타 를 다시 해 주세요";
+
 export interface TransportOptions {
   readonly restFetch: Fetch;
   readonly webFetch: WebFetch;
@@ -68,6 +73,7 @@ export function openTransport(
   report?: (error: Error) => void,
 ): OpenedTransport {
   const session = igSession(ctx.credentials);
+  if (session.profile === "web" && usesDefaultValues(session)) ctx.log(HEADER_VALUES_TEXT);
   const save = credentialWriter((update) => ctx.saveCredentials(update), report);
   const cell = sessionCell(session, save);
   const web = options.web ?? WEB_ENDPOINTS;

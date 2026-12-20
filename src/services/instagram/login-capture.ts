@@ -3,10 +3,10 @@ import type { LoginState } from "../../auth/cookie-login.ts";
 import type { Credentials } from "../../core/adapter.ts";
 import { AdapterError } from "../../core/errors.ts";
 import type { BrowserMatch } from "./login-envelope.ts";
-import { CLIENT_HINTS, evaluate } from "./login-page.ts";
+import { evaluate } from "./login-page.ts";
 import { PAGE_VERSION, provenPage, type PageConfig } from "./realtime/page-config.ts";
 import { htmlScripts, type PageScripts } from "./realtime/page-parse.ts";
-import { parseClientHints } from "./web/browser-headers.ts";
+import type { ClientHints, HeaderValues } from "./web/browser-headers.ts";
 import { jarOf } from "./web/cookie-jar.ts";
 import { fingerprintText, readPage, type Fingerprint, type PageSource } from "./web/fingerprint.ts";
 import { noTokens, otherHost, unprovenPage, verdictError, verdictOf } from "./web/verdicts.ts";
@@ -40,6 +40,10 @@ export interface CaptureOptions {
   readonly randomId: () => string;
   /** The login's passive record of the page's own GraphQL requests (`browserEnvelope`). */
   readonly browser: { match(loaderId: string | undefined, page: PageConfig): BrowserMatch };
+  /** The login's one read of the client hints (#97 R3); it throws when they were never read. */
+  readonly hints: () => ClientHints;
+  /** The login's passive record of the header values each document's requests sent (#97 R2). */
+  readonly sent: { of(loaderId: string | undefined): HeaderValues | undefined };
 }
 
 interface MainFrame {
@@ -49,7 +53,7 @@ interface MainFrame {
   readonly loaderId: string | undefined;
 }
 
-async function mainFrame(session: CdpSession): Promise<MainFrame> {
+export async function mainFrame(session: CdpSession): Promise<MainFrame> {
   const result = await session.call("Page.getFrameTree");
   const tree = isRecord(result) ? result["frameTree"] : undefined;
   const main = isRecord(tree) && isRecord(tree["frame"]) ? tree["frame"] : {};
@@ -116,7 +120,8 @@ const emptyPrint = (path: string): Fingerprint => ({
  * it listens for `Page.loadEventFired` before navigating (unless the main frame already shows the
  * loaded inbox), then judges the frame's final URL by the redirect rules, reads the received main
  * document (`Page.getResourceContent`, else the DOM's JSON scripts), and returns the page config,
- * the domain's whole cookie jar of that tick and the browser's client hints. A second
+ * the domain's whole cookie jar of that tick, the login's client hints and the `accept` and
+ * `accept-language` the read document's navigation and first GraphQL `fetch` sent. A second
  * `/accounts/onetap/`, a page without tokens, a page `provenPage` does not accept for the jar's
  * `ds_user_id`, or 30 ticks without a loaded page fail the login, with nothing stored. The stored
  * config also says whether the read document's own first GraphQL request, when the browser sent
@@ -187,8 +192,7 @@ export function inboxCapture(session: CdpSession, options: CaptureOptions) {
     if (config === undefined) throw noTokens(fingerprint);
     const proven = provenPage(config, jar["ds_user_id"] ?? "");
     if (proven === undefined) throw unprovenPage();
-    const hintsText = await evaluate(session, CLIENT_HINTS);
-    const hints = parseClientHints(typeof hintsText === "string" ? hintsText : undefined);
+    const values = options.sent.of(frame.loaderId);
     const fields: Record<string, string> = {
       pageConfig: JSON.stringify({
         ...proven,
@@ -197,8 +201,9 @@ export function inboxCapture(session: CdpSession, options: CaptureOptions) {
         capturedAt: options.now(),
       }),
       cookieJar: JSON.stringify(jar),
+      clientHints: JSON.stringify(options.hints()),
     };
-    if (hints !== undefined) fields["clientHints"] = JSON.stringify(hints);
+    if (values !== undefined) fields["headerValues"] = JSON.stringify(values);
     return { kind: "done", fields };
   };
   return { step, stop };

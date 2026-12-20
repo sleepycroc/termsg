@@ -27,20 +27,39 @@ export interface FakePageScript {
    * commits and loads only two ticks later.
    */
   readonly staleLoad?: boolean;
-  /** `navigator.userAgentData`, or `null` for a browser without it. */
+  /**
+   * What the client hints read gives on an HTTPS page (`userAgentData` with the page traits), or
+   * `null` for a browser without it. Like Chrome, a page that is not HTTPS (about:blank) has none.
+   */
   readonly hints?: unknown;
+  /**
+   * The header values Chrome's network stack adds, reported only by
+   * `Network.requestWillBeSentExtraInfo` (#97 R2 probe): each navigation's `accept` and
+   * `accept-language`, and each sent request's `accept`. Every one also carries a cookie.
+   */
+  readonly sent?: { readonly navigationAccept: string; readonly fetchAccept: string };
   /** `navigator.userAgent`; the browser's own answer otherwise. */
   readonly userAgent?: string;
 }
 
-const HINTS = {
+export const PAGE_HINTS = {
   brands: [
     { brand: "Chromium", version: "141" },
     { brand: "Not?A_Brand", version: "8" },
   ],
   platform: "macOS",
   mobile: false,
+  maxTouchPoints: 0,
+  devicePixelRatio: 2,
+  colorScheme: "dark",
 };
+export const PAGE_SENT = {
+  navigationAccept: "text/html,application/xhtml+xml,image/jxl,*/*;q=0.8",
+  fetchAccept: "*/*",
+};
+export const PAGE_LANGUAGE = "ko-KR,ko;q=0.9,en-US;q=0.8,en;q=0.7";
+/** The cookie every fake request carries in its extra info; it must never leave a listener. */
+export const PAGE_COOKIE = "sessionid=111%3Aabc; csrftoken=csrf-1";
 
 const valueOf = (value: unknown) => ({ result: { value } });
 
@@ -55,6 +74,8 @@ export function fakePage(script: FakePageScript) {
   const wrapped = new WeakMap<CdpSession, CdpSession>();
   const loadListeners = new Set<(params: CdpParams) => void>();
   const requestListeners = new Set<(params: CdpParams) => void>();
+  const extraListeners = new Set<(params: CdpParams) => void>();
+  const sent = script.sent ?? PAGE_SENT;
   const navigated: string[] = [];
   const read: string[] = [];
   let url = "about:blank";
@@ -63,18 +84,30 @@ export function fakePage(script: FakePageScript) {
   const fireLoad = () => {
     for (const listener of loadListeners) listener({});
   };
+  const report = (requestId: string, params: CdpParams, accept: string) => {
+    // The extra info comes first here, as Chrome may send it before the request.
+    const headers = { Accept: accept, "Accept-Language": PAGE_LANGUAGE, Cookie: PAGE_COOKIE };
+    for (const listener of extraListeners) listener({ requestId, headers });
+    for (const listener of requestListeners) listener(params);
+  };
   const commit = (to: string) => {
     url = to;
     loader += 1;
-    for (const [method, path, body] of script.documents[to]?.sends ?? []) {
+    const loaderId = `L${loader}`;
+    report(
+      loaderId,
+      { requestId: loaderId, loaderId, type: "Document", request: { url: to, method: "GET" } },
+      sent.navigationAccept,
+    );
+    for (const [index, [method, path, body]] of (script.documents[to]?.sends ?? []).entries()) {
       const request = {
         url: new URL(path, to).href,
         method,
         hasPostData: true,
         postDataEntries: [{ bytes: Buffer.from(body).toString("base64") }],
       };
-      const params = { requestId: `R${loader}`, loaderId: `L${loader}`, request };
-      for (const listener of requestListeners) listener(params);
+      const requestId = `R${loader}.${index}`;
+      report(requestId, { requestId, loaderId, type: "Fetch", request }, sent.fetchAccept);
     }
   };
   const document = () => script.documents[url] ?? { html: "<html></html>" };
@@ -115,8 +148,9 @@ export function fakePage(script: FakePageScript) {
         }
         const expression = typeof params["expression"] === "string" ? params["expression"] : "";
         if (method === "Runtime.evaluate" && expression.includes("userAgentData")) {
-          const hints = script.hints === undefined ? HINTS : script.hints;
-          return valueOf(hints === null ? "" : JSON.stringify(hints));
+          const hints = script.hints === undefined ? PAGE_HINTS : script.hints;
+          const secure = url.startsWith("https:");
+          return valueOf(hints === null || !secure ? "" : JSON.stringify(hints));
         }
         if (
           method === "Runtime.evaluate" &&
@@ -142,7 +176,9 @@ export function fakePage(script: FakePageScript) {
             ? loadListeners
             : method === "Network.requestWillBeSent"
               ? requestListeners
-              : undefined;
+              : method === "Network.requestWillBeSentExtraInfo"
+                ? extraListeners
+                : undefined;
         if (own === undefined) return session.on(method, listener);
         own.add(listener);
         return () => own.delete(listener);
@@ -165,6 +201,6 @@ export function fakePage(script: FakePageScript) {
     tick,
     navigated,
     read,
-    listeners: () => loadListeners.size + requestListeners.size,
+    listeners: () => loadListeners.size + requestListeners.size + extraListeners.size,
   };
 }

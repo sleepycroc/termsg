@@ -19,6 +19,29 @@ import {
 export const BROWSER_UA =
   "Mozilla/5.0 (Macintosh) AppleWebKit/537.36 Chrome/140.0.0.0 Safari/537.36";
 export const BOB_THREAD = "340001";
+/** What a #97 login stores: the browser's hints with its page traits, and its header values. */
+export const WEB_HINTS = {
+  brands: [
+    { brand: "Chromium", version: "140" },
+    { brand: "Not/A)Brand", version: "8" },
+  ],
+  platform: "macOS",
+  mobile: false,
+  maxTouchPoints: 5,
+  devicePixelRatio: 2,
+  colorScheme: "dark",
+};
+export const WEB_VALUES = {
+  navigationAccept:
+    "text/html,application/xhtml+xml,application/xml;q=0.9,image/jxl,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7",
+  fetchAccept: "*/*",
+  acceptLanguage: "ko-KR,ko;q=0.9,en-US;q=0.8,en;q=0.7",
+};
+/** The credential fields a #97 login adds; a session stored before #97 has none of them. */
+export const BROWSER_VALUES = {
+  clientHints: JSON.stringify(WEB_HINTS),
+  headerValues: JSON.stringify(WEB_VALUES),
+};
 
 export const text = (id: string, sender: string, ms: number, body: string): MockMessage => ({
   id,
@@ -49,8 +72,14 @@ export interface WebSession {
   stop(): Promise<void>;
 }
 
-/** A browser login's session against the enforcing GraphQL mock; polling only, no socket. */
-export async function startWebSession(threads: MockThread[] = [bobThread()]): Promise<WebSession> {
+/**
+ * A browser login's session against the enforcing GraphQL mock; polling only, no socket. `stored`
+ * replaces the credential fields a #97 login adds (`BROWSER_VALUES`), e.g. `{}` for an older one.
+ */
+export async function startWebSession(
+  threads: MockThread[] = [bobThread()],
+  stored: Credentials = BROWSER_VALUES,
+): Promise<WebSession> {
   const mock = startInstagramMock();
   const slide = installSlideMock(mock, threads);
   const temp = await tempContext();
@@ -61,7 +90,12 @@ export async function startWebSession(threads: MockThread[] = [bobThread()]): Pr
     log: (line: string) => {
       logs.push(line);
     },
-    credentials: { ...COOKIES, userAgent: BROWSER_UA, deviceCookies: '{"mid":"mid-1"}' },
+    credentials: {
+      ...COOKIES,
+      userAgent: BROWSER_UA,
+      deviceCookies: '{"mid":"mid-1"}',
+      ...stored,
+    },
     saveCredentials: async (update: Credentials) => {
       saved.push(update);
     },
