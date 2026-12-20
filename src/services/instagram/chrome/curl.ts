@@ -20,6 +20,8 @@ export const OPT = {
   postFieldSizeLarge: 30120,
   timeoutMs: 155,
   copyPostFields: 10165,
+  connectOnly: 141,
+  wsOptions: 320,
   pipeWait: 237,
   /** 1-256; HTTP/2 sends it as the byte `weight - 1`. */
   streamWeight: 239,
@@ -27,8 +29,21 @@ export const OPT = {
   streamExclusive: 1013,
   /** curl-impersonate's comma-separated header order; the target's own order otherwise wins. */
   httpHeaderOrder: 11030,
+  /** curl-impersonate's switch for the ALPS extension (`curl_easy_option_by_name` names it 1002). */
+  sslEnableAlps: 1002,
 } as const;
 export const INFO_HTTP_VERSION = 0x200000 + 46;
+export const INFO_RESPONSE_CODE = 0x200000 + 2;
+export const HTTP_VERSION_1_1 = 2;
+/** `CONNECT_ONLY=2`: perform the WebSocket upgrade, then hand the connection to `curl_ws_*`. */
+export const CONNECT_ONLY_WS = 2;
+export const CURLE_AGAIN = 81;
+/** `CURLWS_PERMESSAGE_DEFLATE` for `CURLOPT_WS_OPTIONS` (`curl/websockets.h` of the pinned release). */
+export const WS_PERMESSAGE_DEFLATE = 4;
+/** The `curl_ws_frame` flag bits (`curl/websockets.h`). */
+export const WS = { text: 1, binary: 2, cont: 4, close: 8 } as const;
+/** `struct curl_ws_frame` on LP64: `flags` at 4, `bytesleft` at 16 (`curl/websockets.h`). */
+export const WS_FRAME_OFFSETS = { flags: 4, bytesLeft: 16 } as const;
 export const MULTI_PIPELINING = 3;
 export const PIPE_MULTIPLEX = 2;
 export const WRITEFUNC_PAUSE = 0x10000001;
@@ -37,7 +52,7 @@ export const MSG_DONE = 1;
 /** `struct CURLMsg` on LP64: `msg` at 0, `easy_handle` at 8, `data.result` at 16. */
 export const MSG_OFFSETS = { msg: 0, easy: 8, result: 16 } as const;
 
-const { ptr: P, i32, i64, u64, cstring, void: none } = FFIType;
+const { ptr: P, i32, i64, u32, u64, cstring, void: none } = FFIType;
 
 const SYMBOLS = {
   curl_global_init: { args: [i64], returns: i32 },
@@ -56,6 +71,8 @@ const SYMBOLS = {
   curl_multi_perform: { args: [P, P], returns: i32 },
   curl_multi_poll: { args: [P, P, u64, i32, P], returns: i32 },
   curl_multi_info_read: { args: [P, P], returns: P },
+  curl_ws_recv: { args: [P, P, u64, P, P], returns: i32 },
+  curl_ws_send: { args: [P, P, u64, P, i64, u32], returns: i32 },
 } as const;
 
 const SHIM = {
@@ -166,6 +183,21 @@ export function readMessage(message: Pointer): {
     msg: read.i32(message, MSG_OFFSETS.msg),
     easy: read.ptr(message, MSG_OFFSETS.easy),
     result: read.i32(message, MSG_OFFSETS.result),
+  };
+}
+
+/**
+ * The frame `curl_ws_recv` described through its `const struct curl_ws_frame **` out-parameter,
+ * read before the next `curl_ws_*` call reuses it.
+ */
+export function readWsFrame(meta: BigUint64Array): {
+  readonly flags: number;
+  readonly bytesLeft: number;
+} {
+  const at = Number(meta[0]);
+  return {
+    flags: read.i32(at, WS_FRAME_OFFSETS.flags),
+    bytesLeft: Number(read.i64(at, WS_FRAME_OFFSETS.bytesLeft)),
   };
 }
 

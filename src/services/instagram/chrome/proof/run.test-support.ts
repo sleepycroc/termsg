@@ -1,7 +1,9 @@
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { sessionCell } from "../../api.ts";
-import { deviceOf, type IgSession } from "../../profile.ts";
+import { cookieHeader, deviceOf, type IgSession } from "../../profile.ts";
+import { upgradeHeaders } from "../../realtime/connection.ts";
+import type { SocketFactory } from "../../realtime/socket.ts";
 import { browserHeaders, documentHeaders } from "../../web/browser-headers.ts";
 import { loadDocument } from "../../web/document-request.ts";
 import { graphqlClient } from "../../web/graphql.ts";
@@ -98,11 +100,31 @@ const SESSION: IgSession = {
   profile: "web",
 };
 
+/** Opens the realtime socket as a web session does, and closes it once the upgrade answered. */
+function openSocket(socket: SocketFactory, url: string, session: IgSession): Promise<void> {
+  const opened = Promise.withResolvers<void>();
+  const ws = socket(
+    url,
+    upgradeHeaders({ cookie: cookieHeader(session), userAgent: session.userAgent }),
+    {
+      open() {
+        ws.close(1000);
+        opened.resolve();
+      },
+      message: () => undefined,
+      error: () => undefined,
+      close: (code, reason) =>
+        opened.reject(new Error(`the proof socket closed: ${code} ${reason}`)),
+    },
+  );
+  return opened.promise;
+}
+
 /**
  * One termsg run against `front`, with the switch on through Deps: a fresh helper (so a fresh
  * ClientHello), the inbox page load and the inbox GraphQL query exactly as a web session sends
- * them, a zstd body, then a dropped connection and a page `fetch` (as Aside's) that may resume it.
- * Returns whether the zstd body decoded.
+ * them, a zstd body, the realtime WebSocket on a connection of its own, then a dropped connection
+ * and a page `fetch` (as Aside's) that may resume it. Returns whether the zstd body decoded.
  */
 export async function termsgRun(
   front: Front,
@@ -114,7 +136,7 @@ export async function termsgRun(
     clock: REAL_CLOCK,
   });
   const web: ChromeWebFetch = { kind: "chrome", open: () => net };
-  const { fetch } = webClient(web, undefined, PROOF_UA);
+  const { fetch, socket } = webClient(web, undefined, PROOF_UA);
   const origin = `https://localhost:${front.port}`;
   const cell = sessionCell(SESSION);
   const page = storedFixture({ dtsg: "d", lsd: "l" }, 0);
@@ -139,6 +161,7 @@ export async function termsgRun(
       }),
     );
     const decoded = (await zstd.text()) === ZSTD_TEXT;
+    await openSocket(socket, `wss://localhost:${front.port}${PROOF_PATH.socket}`, cell.get());
     front.drop();
     const again = await fetch(
       new Request(`${origin}${PROOF_PATH.resume}`, {

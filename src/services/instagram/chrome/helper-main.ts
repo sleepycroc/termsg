@@ -4,8 +4,8 @@
  * termsg's log file. A start failure (the library or the `cc` shim) is reported as `ERR` id 0.
  */
 import { openCurl } from "./curl.ts";
-import { curlEngine, type Send } from "./engine.ts";
-import { encodeFrame, FROM_HELPER, jsonPayload } from "./ipc.ts";
+import { curlEngine } from "./engine.ts";
+import { encodeFrame, FROM_HELPER, jsonPayload, type Send } from "./ipc.ts";
 import { serve } from "./serve.ts";
 
 const [libraryPath = "", caFile] = process.argv.slice(2);

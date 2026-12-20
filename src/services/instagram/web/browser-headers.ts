@@ -14,6 +14,7 @@ const ASBD_ID = "359341";
 const NAVIGATION_ACCEPT =
   "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7";
 const QUOTE_FREE = /^[^"\r\n\\]*$/;
+export const ACCEPT_LANGUAGE = "en-US,en;q=0.9";
 
 /** The stored `clientHints` JSON; anything else counts as none. */
 export function parseClientHints(text: string | undefined): ClientHints | undefined {
@@ -88,7 +89,7 @@ function pageHeaders(session: HeaderSource): Record<string, string> {
   return {
     "user-agent": session.userAgent,
     cookie: jarHeader(session.jar),
-    "accept-language": "en-US,en;q=0.9",
+    "accept-language": ACCEPT_LANGUAGE,
     dpr: /^\d+(\.\d+)?$/.test(session.jar["dpr"] ?? "") ? (session.jar["dpr"] ?? "1") : "1",
     "viewport-width": width ?? "1920",
     ...clientHintHeaders(session),

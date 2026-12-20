@@ -1,5 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { ACCEPT_ENCODING, orderedHeaders, TEMPLATES } from "./templates.ts";
+import {
+  ACCEPT_ENCODING,
+  orderedHeaders,
+  TEMPLATES,
+  upgradeOrder,
+  WEBSOCKET_TEMPLATE,
+} from "./templates.ts";
 
 const named = (headers: [string, string][]) => headers.map(([name]) => name);
 const sorted = (names: readonly string[]) => names.toSorted((a, b) => a.localeCompare(b));
@@ -56,4 +62,28 @@ describe("the header templates", () => {
       "인스타 크롬 헤더 템플릿에 없는 헤더예요: sec-fetch-mode (none)",
     );
   });
+
+  test("a WebSocket upgrade goes out in the template's order and casing, whatever the caller's", () => {
+    const out = upgradeOrder([
+      ["cookie", "a=1"],
+      ["user-agent", "UA"],
+      ["PRAGMA", "no-cache"],
+    ]);
+
+    expect(out.headers).toEqual([
+      ["Pragma", "no-cache"],
+      ["User-Agent", "UA"],
+      ["Cookie", "a=1"],
+    ]);
+    expect(out.order).toEqual([...WEBSOCKET_TEMPLATE]);
+  });
+
+  test.each(["Sec-Fetch-Mode", "Sec-WebSocket-Key", "Host"])(
+    "a WebSocket upgrade with %s, which the template leaves to curl or Chrome never sends, is an error",
+    (name) => {
+      expect(() => upgradeOrder([[name, "x"]])).toThrow(
+        `인스타 크롬 헤더 템플릿에 없는 헤더예요: ${name.toLowerCase()}`,
+      );
+    },
+  );
 });

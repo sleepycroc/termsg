@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { ptr } from "bun:ffi";
-import { OPT, PAUSE_CONT, WRITEFUNC_PAUSE } from "./curl.ts";
+import { ptr, toArrayBuffer, type Pointer } from "bun:ffi";
+import { CURLE_AGAIN, MSG_DONE, MSG_OFFSETS, OPT, PAUSE_CONT, WRITEFUNC_PAUSE } from "./curl.ts";
 import { curlEngine, STREAM_CREDIT, type EngineCurl } from "./engine.ts";
 import { FROM_HELPER, type FrameType } from "./ipc.ts";
 
@@ -14,6 +14,34 @@ const HEAD = {
 };
 const encode = (text: string) => new TextEncoder().encode(text);
 
+const handle = () => ptr(new Uint8Array(8));
+
+/** A curl that does nothing and succeeds, with some calls replaced. */
+const fakeCurl = (overrides: Partial<EngineCurl>): EngineCurl => ({
+  curl_multi_init: handle,
+  curl_multi_cleanup: () => 0,
+  curl_multi_add_handle: () => 0,
+  curl_multi_remove_handle: () => 0,
+  curl_multi_perform: () => 0,
+  curl_multi_poll: () => 0,
+  curl_multi_info_read: () => null,
+  curl_easy_init: handle,
+  curl_easy_cleanup: () => undefined,
+  curl_easy_impersonate: () => 0,
+  curl_easy_pause: () => 0,
+  curl_easy_strerror: () => "",
+  curl_slist_append: handle,
+  curl_slist_free_all: () => undefined,
+  termsg_setopt_long: () => 0,
+  termsg_setopt_ptr: () => 0,
+  termsg_setopt_off: () => 0,
+  termsg_multi_setopt_long: () => 0,
+  termsg_getinfo: () => 0,
+  curl_ws_recv: () => 0,
+  curl_ws_send: () => 0,
+  ...overrides,
+});
+
 /**
  * The engine over a curl that records `curl_easy_pause` and does nothing else; the test calls the
  * engine's write and header callbacks itself, the way curl would from `curl_multi_perform`.
@@ -21,33 +49,16 @@ const encode = (text: string) => new TextEncoder().encode(text);
 function setup(head = HEAD) {
   const pauses: number[] = [];
   const longs: [number, number][] = [];
-  const handle = () => ptr(new Uint8Array(8));
-  const curl: EngineCurl = {
-    curl_multi_init: handle,
-    curl_multi_cleanup: () => 0,
-    curl_multi_add_handle: () => 0,
-    curl_multi_remove_handle: () => 0,
-    curl_multi_perform: () => 0,
-    curl_multi_poll: () => 0,
-    curl_multi_info_read: () => null,
-    curl_easy_init: handle,
-    curl_easy_cleanup: () => undefined,
-    curl_easy_impersonate: () => 0,
+  const curl = fakeCurl({
     curl_easy_pause: (_easy, action) => {
       pauses.push(action);
       return 0;
     },
-    curl_easy_strerror: () => "",
-    curl_slist_append: handle,
-    curl_slist_free_all: () => undefined,
     termsg_setopt_long: (_easy, option, value) => {
       longs.push([option, value]);
       return 0;
     },
-    termsg_setopt_ptr: () => 0,
-    termsg_setopt_off: () => 0,
-    termsg_multi_setopt_long: () => 0,
-  };
+  });
   const handlers: ((id: number, bytes: Uint8Array) => number)[] = [];
   const sent: FrameType[] = [];
   const engine = curlEngine(
@@ -89,6 +100,65 @@ describe("the helper engine's stream credit", () => {
     s.engine.credit(1, 10);
 
     expect(s.pauses).toEqual([]);
+  });
+});
+
+describe("the helper engine's sockets", () => {
+  test("a closed socket leaves the multi, is cleaned up, and the loop goes idle", () => {
+    const easy = ptr(new Uint8Array(8));
+    const message = new Uint8Array(24);
+    const view = new DataView(message.buffer);
+    view.setInt32(MSG_OFFSETS.msg, MSG_DONE, true);
+    view.setBigUint64(MSG_OFFSETS.easy, BigInt(easy), true);
+    view.setInt32(MSG_OFFSETS.result, 0, true);
+    const calls: string[] = [];
+    let finished = false;
+    const curl = fakeCurl({
+      curl_easy_init: () => easy,
+      curl_multi_add_handle(_multi, added) {
+        calls.push(`add ${added === easy}`);
+        return 0;
+      },
+      curl_multi_remove_handle(_multi, removed) {
+        calls.push(`remove ${removed === easy}`);
+        return 0;
+      },
+      curl_easy_cleanup: (cleaned) => void calls.push(`cleanup ${cleaned === easy}`),
+      curl_multi_info_read: () => {
+        if (finished) return null;
+        finished = true;
+        return ptr(message);
+      },
+      termsg_getinfo: (_easy, _info, out: Pointer) => {
+        new BigInt64Array(toArrayBuffer(out, 0, 8))[0] = 101n;
+        return 0;
+      },
+      curl_ws_recv: () => CURLE_AGAIN,
+    });
+    const sent: FrameType[] = [];
+    const engine = curlEngine(
+      curl,
+      (type) => sent.push(type),
+      {},
+      () => ({
+        ptr: null,
+        close: () => undefined,
+      }),
+    );
+    engine.wsOpen(1, {
+      url: "wss://127.0.0.1/ws",
+      headers: [],
+      order: ["Host"],
+      target: "chrome154",
+    });
+
+    expect(engine.step(0)).toBe(true);
+    expect(sent).toEqual([FROM_HELPER.wsUp]);
+    engine.wsClose(1, 1000, "");
+
+    expect(calls).toEqual(["add true", "remove true", "cleanup true"]);
+    expect(sent).toEqual([FROM_HELPER.wsUp, FROM_HELPER.wsClosed]);
+    expect(engine.step(0)).toBe(false);
   });
 });
 

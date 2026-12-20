@@ -1,4 +1,4 @@
-import type { Engine, Send } from "./engine.ts";
+import type { Engine } from "./engine.ts";
 import {
   FROM_HELPER,
   frameReader,
@@ -8,10 +8,20 @@ import {
   TO_HELPER,
   type Frame,
   type RequestHead,
+  type Send,
+  type SocketClose,
+  type SocketHead,
 } from "./ipc.ts";
 
 /** How long a poll may block while transfers run; with none, the loop waits for the next frame. */
 export const BUSY_POLL_MS = 5;
+
+const isPairs = (value: unknown): value is [string, string][] =>
+  Array.isArray(value) &&
+  value.every(
+    (pair: unknown) =>
+      Array.isArray(pair) && pair.length === 2 && pair.every((part) => typeof part === "string"),
+  );
 
 const isHead = (value: unknown): value is RequestHead =>
   typeof value === "object" &&
@@ -27,11 +37,28 @@ const isHead = (value: unknown): value is RequestHead =>
   "weight" in value &&
   typeof value.weight === "number" &&
   "headers" in value &&
-  Array.isArray(value.headers) &&
-  value.headers.every(
-    (pair: unknown) =>
-      Array.isArray(pair) && pair.length === 2 && pair.every((part) => typeof part === "string"),
-  );
+  isPairs(value.headers);
+
+const isSocketHead = (value: unknown): value is SocketHead =>
+  typeof value === "object" &&
+  value !== null &&
+  "url" in value &&
+  typeof value.url === "string" &&
+  "target" in value &&
+  typeof value.target === "string" &&
+  "order" in value &&
+  Array.isArray(value.order) &&
+  value.order.every((name: unknown) => typeof name === "string") &&
+  "headers" in value &&
+  isPairs(value.headers);
+
+const isClose = (value: unknown): value is SocketClose =>
+  typeof value === "object" &&
+  value !== null &&
+  "code" in value &&
+  typeof value.code === "number" &&
+  "reason" in value &&
+  typeof value.reason === "string";
 
 /**
  * The helper's loop: frames from `input` drive `engine`, and every step runs perform → info_read
@@ -80,6 +107,20 @@ export async function serve(
       engine.abort(id);
     } else if (type === TO_HELPER.credit) {
       engine.credit(id, readU32(payload));
+    } else if (type === TO_HELPER.wsOpen) {
+      const head = readJson(payload);
+      if (isSocketHead(head)) engine.wsOpen(id, head);
+      else
+        send(
+          FROM_HELPER.wsClosed,
+          id,
+          jsonPayload({ code: 1006, reason: "malformed socket head" }),
+        );
+    } else if (type === TO_HELPER.wsSend) {
+      engine.wsSend(id, payload[0] ?? 0, payload.slice(1));
+    } else if (type === TO_HELPER.wsClose) {
+      const close = readJson(payload);
+      if (isClose(close)) engine.wsClose(id, close.code, close.reason);
     } else if (type === TO_HELPER.ping) {
       send(FROM_HELPER.pong, id);
     } else if (type === TO_HELPER.shutdown) {

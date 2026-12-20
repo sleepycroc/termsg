@@ -16,8 +16,15 @@ import {
 
 const library = await realLibrary();
 const RUNS = 20;
-/** The JA4s the committed record names for Chrome's target: a fresh and a resumed hello. */
-const chromeJa4 = new Set([...expected.client["document.ja4"], ...expected.client["resumed.ja4"]]);
+/**
+ * The JA4s the committed record names for Chrome's target: a fresh and a resumed hello, and the
+ * WebSocket's fresh HTTP/1.1 hello without ALPS.
+ */
+const chromeJa4 = new Set([
+  ...expected.client["document.ja4"],
+  ...expected.client["resumed.ja4"],
+  ...expected.client["websocket.ja4"],
+]);
 
 describe.skipIf(library === undefined)("termsg's web client against the fingerprint front", () => {
   let cert: ProofCert;

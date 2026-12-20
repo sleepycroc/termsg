@@ -8,7 +8,7 @@ import {
   type LoginState,
 } from "../../auth/cookie-login.ts";
 import type { Credentials, LoginContext, LoginMethod } from "../../core/adapter.ts";
-import { BUN_WEB_FETCH, webClient, type WebFetch } from "./chrome/net.ts";
+import { CHROME_WEB_FETCH, webClient, type WebFetch } from "./chrome/net.ts";
 import { chromeTarget } from "./chrome/target.ts";
 import { deviceCookiesOf, preloadCookies } from "./device.ts";
 import { inboxCapture } from "./login-capture.ts";
@@ -27,8 +27,8 @@ import type { ClientHints } from "./web/browser-headers.ts";
 export type InstagramLogin = Pick<CookieLoginOptions<unknown>, "url"> & {
   readonly domain: string;
   /**
-   * The switch of #88: Bun `fetch` (the default until PR-C) or the Chrome helper, which also runs
-   * the login's preflight before the login page opens.
+   * The switch of #88: the Chrome helper (the default), which also runs the login's preflight
+   * before the login page opens, or Bun `fetch`.
    */
   readonly webFetch?: WebFetch;
   /** Tests only: stands in for the login page's document calls on its CDP session. */
@@ -54,7 +54,7 @@ function loginWatch(login: InstagramLogin, ctx: LoginContext) {
   let inChallenge = false;
   let userAgent = ctx.userAgent;
   let hints: ClientHints | undefined;
-  const web = login.webFetch ?? BUN_WEB_FETCH;
+  const web = login.webFetch ?? CHROME_WEB_FETCH;
   let capture: ReturnType<typeof inboxCapture> | undefined;
   let browser: ReturnType<typeof browserEnvelope> | undefined;
   let filled: Credentials | undefined;

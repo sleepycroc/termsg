@@ -1,9 +1,11 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { rejection } from "../../../core/fixtures.test-support.ts";
 import { COOKIES } from "../mock.test-support.ts";
 import { startWebSession, type WebSession } from "./session.test-support.ts";
 import { NOT_LOGGED_IN } from "./slide-envelope.test-support.ts";
-import { createInstagramAdapter } from "../adapter.ts";
+import { createInstagramAdapter, DEFAULT_INSTAGRAM_OPTIONS } from "../adapter.ts";
+import { CHROME_WEB_FETCH, netOver } from "../chrome/net.ts";
+import { switchedOn } from "../chrome/switched-on.test-support.ts";
 import { PAGE, storedFixture } from "./slide-fixtures.test-support.ts";
 import { GRAPHQL_LOGIN_TEXT } from "./verdicts.ts";
 
@@ -25,6 +27,33 @@ describe("what a GraphQL failure says", () => {
       kind: "auth",
       message: `${GRAPHQL_LOGIN_TEXT} [summary "Not Logged In"; description "Please log in to continue."; fbtrace_id AbC123xyz; redirect /accounts/login/; av yes; av = USER_ID no; __user = pk no; __user from __eqmc yes; envelope v3; dynEqual unseen; csrEqual unseen; transport=bun; uaMajor=140]`,
     });
+  });
+
+  test("on the production default, 1357001 names the Chrome helper's target and the UA's major", async () => {
+    s = await startWebSession();
+    const helper = switchedOn(s.mock.fetch).helper;
+    const open = spyOn(CHROME_WEB_FETCH, "open").mockImplementation(() => netOver(helper));
+    const userAgent =
+      "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36";
+    const options = {
+      ...DEFAULT_INSTAGRAM_OPTIONS,
+      ...s.mock.options,
+      webFetch: DEFAULT_INSTAGRAM_OPTIONS.webFetch,
+    };
+    const adapter = createInstagramAdapter(
+      { ...s.ctx, credentials: { ...s.ctx.credentials, userAgent } },
+      options,
+    );
+    s.slide.inject(INBOX, NOT_LOGGED_IN);
+    let message: string;
+    try {
+      message = messageOf(await rejection(adapter.listChats()));
+    } finally {
+      open.mockRestore();
+      await adapter.close();
+    }
+
+    expect(message).toEndWith("; transport=curl/chrome154; uaMajor=159]");
   });
 
   test("1357001 says whether the login browser's own request sent the same __dyn and __csr, never the values", async () => {

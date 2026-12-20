@@ -1,4 +1,5 @@
 import { AdapterError } from "../../../core/errors.ts";
+import type { Socket, SocketEvents } from "../realtime/socket.ts";
 import {
   encodeFrame,
   FROM_HELPER,
@@ -10,7 +11,9 @@ import {
   type Frame,
   type FrameType,
   type RequestHead,
+  type SocketHead,
 } from "./ipc.ts";
+import { binaryMessage, deferredSocket, socketFrame } from "./socket.ts";
 import { responseOf, type Stream, streamOf } from "./stream.ts";
 import { HELPER_STOPPED_TEXT, helperError } from "./texts.ts";
 
@@ -33,6 +36,8 @@ export interface HelperClock {
 
 export interface HelperClient {
   request(head: RequestHead, body: Uint8Array, signal: AbortSignal | null): Promise<Response>;
+  /** A WebSocket through the helper; a crash ends it with close 1006 and the stopped text. */
+  socket(head: SocketHead, events: SocketEvents): Socket;
   /** Starts the helper and waits for its first `PONG`: the library loaded and the shim compiled. */
   ready(): Promise<void>;
   close(): Promise<void>;
@@ -53,6 +58,7 @@ interface Pending {
 interface Live {
   readonly proc: HelperProcess;
   readonly pending: Map<number, Pending>;
+  readonly sockets: Map<number, SocketEvents>;
   readonly started: Promise<void>;
   missed: number;
 }
@@ -98,6 +104,8 @@ export function helperClient(deps: {
       started.reject(helperError(message));
       return;
     }
+    const socket = l.sockets.get(frame.id);
+    if (socket !== undefined) return socketFrame(l.sockets, frame, socket);
     const pending = l.pending.get(frame.id);
     if (pending === undefined) return;
     if (frame.type === FROM_HELPER.resHead) pending.head(frame);
@@ -123,7 +131,13 @@ export function helperClient(deps: {
     }
     const started = Promise.withResolvers<void>();
     started.promise.catch(() => undefined);
-    const l: Live = { proc, pending: new Map(), started: started.promise, missed: 0 };
+    const l: Live = {
+      proc,
+      pending: new Map(),
+      sockets: new Map(),
+      started: started.promise,
+      missed: 0,
+    };
     send(l, TO_HELPER.ping, 0);
     const read = frameReader();
     void (async () => {
@@ -141,6 +155,9 @@ export function helperClient(deps: {
         else pending.stream.fail(stopped());
       }
       l.pending.clear();
+      const sockets = [...l.sockets.values()];
+      l.sockets.clear();
+      for (const socket of sockets) socket.close(1006, HELPER_STOPPED_TEXT);
       if (live !== l) return;
       live = undefined;
       if (closing) return;
@@ -172,6 +189,25 @@ export function helperClient(deps: {
     async ready() {
       const l = await ensure();
       await l.started;
+    },
+    socket(head, events) {
+      const open =
+        (l: Live) =>
+        (inner: SocketEvents): Socket => {
+          const id = nextId++;
+          l.sockets.set(id, inner);
+          send(l, TO_HELPER.wsOpen, id, jsonPayload(head));
+          return {
+            send(bytes) {
+              if (l.sockets.has(id)) send(l, TO_HELPER.wsSend, id, binaryMessage(bytes));
+            },
+            close(code) {
+              if (l.sockets.delete(id))
+                send(l, TO_HELPER.wsClose, id, jsonPayload({ code, reason: "" }));
+            },
+          };
+        };
+      return deferredSocket(ensure().then(open), events);
     },
     async request(head, body, signal) {
       signal?.throwIfAborted();

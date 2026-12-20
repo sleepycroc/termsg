@@ -2,7 +2,7 @@ import type { Adapter, AdapterContext, MessagePage } from "../../core/adapter.ts
 import { AdapterError } from "../../core/errors.ts";
 import type { AdapterEvent, ChatId, Message, MessageId } from "../../core/types.ts";
 import type { Fetch } from "./api.ts";
-import { BUN_WEB_FETCH, type WebFetch } from "./chrome/net.ts";
+import { CHROME_WEB_FETCH, type WebFetch } from "./chrome/net.ts";
 import { realWait, runPolling, type PollSchedule, type PollTiming } from "./poller.ts";
 import type { LiveMessage } from "./realtime/deltas.ts";
 import {
@@ -17,7 +17,7 @@ import { openTransport, type Snapshot, type TransportOptions } from "./transport
 export interface InstagramOptions extends PollTiming {
   /** The mobile REST profile's transport: always Bun `fetch`. */
   readonly restFetch: Fetch;
-  /** A browser login's web traffic: Bun `fetch` until #88 PR-C switches the default on. */
+  /** A browser login's web traffic and realtime socket: the Chrome helper unless switched off. */
   readonly webFetch: WebFetch;
   readonly inbox: PollSchedule;
   readonly thread: PollSchedule;
@@ -27,7 +27,7 @@ export interface InstagramOptions extends PollTiming {
 
 export const DEFAULT_INSTAGRAM_OPTIONS: InstagramOptions = {
   restFetch: (request) => fetch(request),
-  webFetch: BUN_WEB_FETCH,
+  webFetch: CHROME_WEB_FETCH,
   wait: realWait,
   random: Math.random,
   inbox: { intervalMs: 30_000, jitterMs: 10_000 },
@@ -55,7 +55,11 @@ export function createInstagramAdapter(ctx: AdapterContext, options: InstagramOp
     for (const listener of listeners) listener(event);
   };
   const report = (error: Error): void => emit({ type: "error", error });
-  const { cell, transport, pages, graphql } = openTransport(ctx, transportOptions(options), report);
+  const { cell, transport, pages, graphql, socket } = openTransport(
+    ctx,
+    transportOptions(options),
+    report,
+  );
   const store = createThreadStore(cell.get().dsUserId);
   const deliver = (messages: readonly Message[]): void => {
     for (const message of messages) emit({ type: "message", message });
@@ -102,7 +106,7 @@ export function createInstagramAdapter(ctx: AdapterContext, options: InstagramOp
     };
     runRealtime(
       endpoints.gateway,
-      { cell, pages, graphql, timing: options, hooks },
+      { cell, pages, graphql, timing: options, hooks, socket },
       controller.signal,
     ).catch(report);
     return controller;

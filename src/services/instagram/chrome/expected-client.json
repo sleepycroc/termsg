@@ -84,6 +84,16 @@
       "content-length,sec-ch-ua-platform,viewport-width,sec-ch-ua,sec-ch-ua-mobile,x-ig-app-id,x-fb-lsd,accept,content-type,x-csrftoken,x-ig-max-touch-points,x-fb-friendly-name,x-asbd-id,x-mid,dpr,sec-ch-prefers-color-scheme,user-agent,x-ig-www-claim,origin,sec-fetch-site,sec-fetch-mode,sec-fetch-dest,referer,accept-encoding,accept-language,cookie,cookie,cookie,cookie,priority"
     ],
     "graphql.extensionOrder": ["20"],
+    "websocket.ja4": ["t13d1517h1_8daaf6152771_c4a234726a38"],
+    "websocket.ja3n": ["7ba7e6930b132dd5369fb20afdd372da"],
+    "websocket.alps": ["none"],
+    "websocket.alpn": ["http/1.1"],
+    "websocket.akamai": [""],
+    "websocket.headersPriority": [""],
+    "websocket.names": [
+      "Host,Connection,Pragma,Cache-Control,User-Agent,Upgrade,Origin,Sec-WebSocket-Version,Accept-Encoding,Accept-Language,Cookie,Sec-WebSocket-Key,Sec-WebSocket-Extensions"
+    ],
+    "websocket.extensionOrder": ["20"],
     "resumed.ja4": ["t13d1518h2_8daaf6152771_e2d80978ab2e"],
     "resumed.ja3n": ["fc2a28e7510947164c2a939bf8fd762d"],
     "resumed.alps": ["44cd"],
