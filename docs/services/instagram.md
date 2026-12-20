@@ -207,8 +207,63 @@ there. A value that is not an absolute path stops termsg with a config error, an
 
 `bun scripts/pin-curl-impersonate.ts` regenerates the pins for a new release: it checks each tarball against the
 `digest` the GitHub API publishes for the asset and hashes the library inside it.
-`bun scripts/install-curl-impersonate.ts` installs and verifies the library into `$XDG_CONFIG_HOME/termsg`; CI runs
-it before `bun run check`.
+`bun scripts/install-curl-impersonate.ts [--probe]` installs and verifies the library into `$XDG_CONFIG_HOME/termsg`
+and, with `--probe`, loads it through the FFI shim and prints its version; CI runs it before `bun run check` and
+points the real-library tests at it with `TERMSG_TEST_CURL_CONFIG`. Without that variable those tests skip with a
+stated reason, and with `CI=true` a missing library fails them.
+
+### The helper
+
+The library runs in a helper process (`src/services/instagram/chrome/helper-main.ts`), one per termsg process,
+started with the same Bun on the first web request or by a login's preflight. Its stderr goes to `termsg.log`,
+never the terminal. termsg and the helper exchange length-prefixed frames over stdin and stdout
+(`u32 length | u8 type | u32 id | payload`; heads as JSON, bodies as raw bytes). The helper drives one curl multi
+handle (perform, read finished transfers, poll 5 ms while transfers run, otherwise wait for the next frame), with
+HTTP/2 multiplexing and `PIPEWAIT`, so a page load and the GraphQL calls share one connection. curl's own cookie
+engine stays off; the session's jar is the only one. libcurl's variadic `setopt`/`getinfo` calls go through a
+small C shim built at run time by `bun:ffi`'s `cc` (TinyCC inside Bun), bound with `dlsym` to the pinned library
+so no other libcurl in the process can answer for it.
+
+- A request body is at most 1 MiB; a response streams with 1 MiB of unread credit, after which its transfer
+  pauses until termsg reads on. The body arrives decoded (gzip, deflate, br, zstd), without `content-encoding`
+  and `content-length`, and every `Set-Cookie` line is kept.
+- Redirects are never followed by the helper: callers send `redirect: "manual"`, and `redirect: "follow"` is
+  refused as a programming error.
+- termsg pings the helper every 10 s. Three missed answers kill it, and any exit termsg did not ask for fails
+  every pending request with `인스타 네트워크 도우미가 멈췄어요. 다시 시도해 주세요` (`network`); nothing is sent
+  again. A new helper starts after 1 s, doubling up to 30 s. Quitting asks the helper to stop, closes its stdin,
+  and kills that PID only after 2 s. The helper also exits when its stdin closes, so it never outlives termsg.
+- A start failure (the library does not load, the shim does not compile) is
+  `인스타 네트워크 도우미를 시작하지 못했어요: <reason>`.
+
+### Target and headers
+
+The curl-impersonate target follows the browser that logged in: the newest target at or below its Chrome major,
+the `_macos` variant for a macOS UA when that major has one (Chrome 159 on macOS or Linux uses `chrome154`). The
+UA, `sec-ch-ua` and the client hints always carry the browser's real values. A Windows UA gives
+`윈도우의 인스타 연결은 아직 지원하지 않아요`; a Chrome major below `chrome142`, or more than 8 above the chosen
+target, gives `브라우저 크롬 <n> 버전에 맞는 네트워크 프로필이 없어요. termsg를 업데이트해 주세요`.
+
+Each request kind has one ordered list of header names, keyed by `sec-fetch-mode`: `navigate` for a page,
+`cors` for GraphQL. The helper sends exactly that order (`CURLOPT_HTTPHEADER_ORDER`), with `priority`
+(`u=0, i` for a page, `u=1, i` for GraphQL), `accept-encoding: gzip, deflate, br, zstd` and the cookie as one
+field per crumb, as Chrome sends it over HTTP/2. A header a template does not name is an error, never appended.
+A page load no longer sends `x-asbd-id`, which a browser can only add to the page's own `fetch` calls.
+
+The templates are **provisional**: names and order only, from five headless runs of Aside
+2.0.2651.161 (Chrome 159.0.8154.109) on a fresh temporary profile with every host mapped to 127.0.0.1, all five
+identical. #88 PR-B replaces them with a reviewed record and compares TLS and HTTP/2 against Chrome. Only HTTP/2 is
+used: no HTTP/3 or QUIC, which matches a Chrome whose QUIC is unavailable.
+
+### The switch
+
+`webFetch` in the Instagram options decides how a browser login's session talks to Instagram: Bun `fetch` (the
+default) or the helper. A manual-entry session always uses Bun `fetch`. With the helper on, a browser login first
+runs a preflight right after the browser starts and before the login page opens: the browser's Chrome major must
+have a target, the library must be installed and verified, and the helper must start. The inbox check of the
+login then sends a page load's headers with the live browser's cookies, UA and hints. A GraphQL failure's
+diagnostics name `transport=bun` or `transport=curl/<target>` and `uaMajor=<n>`. Until #88 PR-C turns the switch
+on, termsg downloads nothing, starts no helper and refuses no browser.
 
 ## Risk
 
