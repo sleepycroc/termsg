@@ -65,7 +65,8 @@ describe("instagram realtime", () => {
       fb_api_req_friendly_name: "PolarisDirectInboxQuery",
       fb_dtsg: "dtsg-qa",
       lsd: "lsd-qa",
-      __user: "111",
+      __user: "17841400000000111",
+      av: "9111",
     });
     expect(JSON.parse(mailbox?.form["variables"] ?? "{}")).toMatchObject({
       device_id_for_iris_subscription: "device-qa-1",

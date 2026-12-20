@@ -11,7 +11,7 @@ import {
   text,
   type WebSession,
 } from "./session.test-support.ts";
-import { slidePage } from "./slide-fixtures.test-support.ts";
+import { PAGE, slidePage } from "./slide-fixtures.test-support.ts";
 import { BOB, GRAPHQL_PATH, OWNER, PAGE_PATH } from "./slide-mock.test-support.ts";
 
 let s: WebSession;
@@ -262,7 +262,8 @@ describe("sending from a browser login's session", () => {
       expect(request.form).toMatchObject({
         __a: "1",
         __d: "www",
-        __user: "111",
+        __user: PAGE.userId,
+        av: PAGE.eimu,
         server_timestamps: "true",
       });
     }

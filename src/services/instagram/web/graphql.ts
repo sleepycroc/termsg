@@ -1,10 +1,11 @@
 import { AdapterError } from "../../../core/errors.ts";
 import { exchange, sentSecrets, type Fetch, type SessionCell } from "../api.ts";
 import { classify } from "../failure.ts";
-import type { PageConfig } from "../realtime/page-config.ts";
+import type { PageConfig, StoredPage } from "../realtime/page-config.ts";
 import { titleOf } from "../realtime/page-parse.ts";
 import { isRecord, stringField, type JsonObject } from "../wire.ts";
 import { browserHeaders } from "./browser-headers.ts";
+import { envelope, type Envelope } from "./envelope.ts";
 import type { PageHolder } from "./page.ts";
 import { WEB_APP_ID, WEB_ORIGIN, type GraphqlOperation, type Variables } from "./protocol.ts";
 import { GRAPHQL_LOGIN_TEXT, sessionEnded, verdictError, verdictOf } from "./verdicts.ts";
@@ -122,7 +123,7 @@ function notJson(response: Response, text: string): AdapterError {
 
 /**
  * The web GraphQL client of one session: `POST /api/graphql`, form-encoded, with the inbox page's
- * tokens and a browser's headers. `X-IG-WWW-Claim` starts at `0` and follows
+ * envelope (`envelope`) and a browser's headers. `X-IG-WWW-Claim` starts at `0` and follows
  * `x-ig-set-www-claim`; every cookie an answer sets goes into the session's jar.
  */
 export function graphqlClient(deps: {
@@ -131,21 +132,26 @@ export function graphqlClient(deps: {
   readonly pages: PageHolder;
   readonly fetch: Fetch;
   readonly now?: () => number;
+  /** `__s` of each loaded page; random unless a test fixes it. */
+  readonly sessionId?: () => string;
 }): GraphqlClient {
   const { cell } = deps;
   const now = deps.now ?? Date.now;
+  const fieldsOf = envelope(deps.sessionId);
   let claim = "0";
 
-  const request = (operation: GraphqlOperation, variables: Variables, page: PageConfig) =>
-    new Request(deps.url, {
+  const request = (
+    operation: GraphqlOperation,
+    variables: Variables,
+    page: PageConfig,
+    fields: Envelope,
+  ) => {
+    const mid = cell.get().jar["mid"];
+    return new Request(deps.url, {
       method: "POST",
       redirect: "manual",
       body: new URLSearchParams({
-        __a: "1",
-        __d: "www",
-        __user: cell.get().dsUserId,
-        fb_dtsg: page.dtsg,
-        lsd: page.lsd,
+        ...fields,
         fb_api_caller_class: "RelayModern",
         fb_api_req_friendly_name: operation.name,
         variables: JSON.stringify(variables),
@@ -161,6 +167,8 @@ export function graphqlClient(deps: {
         "X-FB-Friendly-Name": operation.name,
         "X-IG-App-ID": page.webAppId ?? WEB_APP_ID,
         "X-IG-WWW-Claim": claim,
+        ...(mid === undefined ? {} : { "X-Mid": mid }),
+        "X-IG-Max-Touch-Points": "0",
         Origin: WEB_ORIGIN,
         Referer: `${WEB_ORIGIN}/direct/inbox/`,
         "Sec-Fetch-Dest": "empty",
@@ -169,15 +177,17 @@ export function graphqlClient(deps: {
       },
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
+  };
 
-  const once = async (operation: GraphqlOperation, variables: Variables, page: PageConfig) => {
+  const once = async (operation: GraphqlOperation, variables: Variables, page: StoredPage) => {
     const secrets = [
       ...sentSecrets(cell.get()),
       page.dtsg,
       page.lsd,
       ...(claim === "0" ? [] : [claim]),
     ];
-    const response = await exchange(deps.fetch, request(operation, variables, page));
+    const fields = fieldsOf(page);
+    const response = await exchange(deps.fetch, request(operation, variables, page, fields));
     const ended = sessionEnded(response, now());
     if (ended !== undefined) throw ended;
     cell.absorb(response);
