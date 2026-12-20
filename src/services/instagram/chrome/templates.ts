@@ -1,16 +1,11 @@
+import expected from "./expected-client.json";
 import { unknownHeaderError } from "./texts.ts";
 
 /**
- * Where the templates come from: a throwaway headless capture (#88 D14), names and order only.
- * PR-B replaces them with the reviewed `expected-client.json`.
+ * Where the templates come from: the reviewed fingerprint proof (#88 D13), names and order only,
+ * from headless Aside's runs (`bun scripts/fingerprint/record.ts`).
  */
-export const TEMPLATE_RECORD = {
-  provisional: true,
-  browser: "Aside 2.0.2651.161 (headless, Chrome/159.0.8154.109)",
-  chromeMajor: 159,
-  runs: 5,
-  date: "2026-12-20",
-} as const;
+export const TEMPLATE_RECORD = expected.record;
 
 export const ACCEPT_ENCODING = "gzip, deflate, br, zstd";
 
@@ -23,60 +18,8 @@ interface Template {
 
 /** Keyed by `sec-fetch-mode`: `navigate` is a document load, `cors` a GraphQL `fetch`. */
 export const TEMPLATES: Readonly<Record<string, Template>> = {
-  navigate: {
-    names: [
-      "dpr",
-      "viewport-width",
-      "sec-ch-ua",
-      "sec-ch-ua-mobile",
-      "sec-ch-ua-platform",
-      "sec-ch-prefers-color-scheme",
-      "upgrade-insecure-requests",
-      "user-agent",
-      "accept",
-      "sec-fetch-site",
-      "sec-fetch-mode",
-      "sec-fetch-user",
-      "sec-fetch-dest",
-      "accept-encoding",
-      "accept-language",
-      "cookie",
-      "priority",
-    ],
-    priority: "u=0, i",
-  },
-  cors: {
-    names: [
-      "content-length",
-      "sec-ch-ua-platform",
-      "viewport-width",
-      "sec-ch-ua",
-      "sec-ch-ua-mobile",
-      "x-ig-app-id",
-      "x-fb-lsd",
-      "accept",
-      "content-type",
-      "x-csrftoken",
-      "x-ig-max-touch-points",
-      "x-fb-friendly-name",
-      "x-asbd-id",
-      "x-mid",
-      "dpr",
-      "sec-ch-prefers-color-scheme",
-      "user-agent",
-      "x-ig-www-claim",
-      "origin",
-      "sec-fetch-site",
-      "sec-fetch-mode",
-      "sec-fetch-dest",
-      "referer",
-      "accept-encoding",
-      "accept-language",
-      "cookie",
-      "priority",
-    ],
-    priority: "u=1, i",
-  },
+  navigate: { names: expected.templates.navigate, priority: "u=0, i" },
+  cors: { names: expected.templates.cors, priority: "u=1, i" },
 };
 
 /**
