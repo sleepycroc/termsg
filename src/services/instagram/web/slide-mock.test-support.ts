@@ -41,7 +41,10 @@ export interface SlideMock {
   /** Whether the inbox document carries `DTSGInitData` and `LSD`. */
   pageTokens: boolean;
   now: number;
-  /** Each accepted request's missing contract fields, as `<operation>: no <field>`. */
+  /**
+   * Each accepted request's contract gaps: `<operation>: no <field>` for a missing field, and
+   * `<operation>: <field> is not the page's` for a `__dyn` or `__csr` other than the page's.
+   */
   readonly contract: string[];
   /** The next request of `name` gets `reply` instead. */
   inject(name: string, reply: Reply): void;
@@ -196,7 +199,7 @@ export function installSlideMock(mock: InstagramMock, threads: MockThread[]): Sl
     const fresh = r.form["fb_dtsg"] === state.tokens.dtsg && r.form["lsd"] === state.tokens.lsd;
     if (!fresh) return { error: 1357004, errorSummary: "Please reload the page" };
     if (actorRefused(r.form)) return NOT_LOGGED_IN;
-    state.contract.push(...contractGaps(r.form).map((key) => `${name}: no ${key}`));
+    state.contract.push(...contractGaps(r.form).map((gap) => `${name}: ${gap}`));
     const checks: [boolean, string][] = [
       [r.headers.get("x-fb-lsd") === state.tokens.lsd, "x-fb-lsd"],
       [r.headers.get("x-ig-app-id") === "936619743392459", "app id"],

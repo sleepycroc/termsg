@@ -114,6 +114,7 @@ describe("the stored page config", () => {
   test.each([
     ["an older version", JSON.stringify({ ...stored, version: undefined })],
     ["another version", JSON.stringify({ ...stored, version: 1 })],
+    ["a version 2 one", JSON.stringify({ ...stored, version: 2 })],
     ["an unproven one", JSON.stringify({ ...stored, eqmcUser: "0" })],
     ["one without capturedAt", JSON.stringify({ ...stored, capturedAt: "5" })],
     ["no JSON", "{"],

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { rejection } from "../../../core/fixtures.test-support.ts";
 import { createInstagramService } from "../service.ts";
 import { startWebSession, type WebSession } from "./session.test-support.ts";
-import { slidePage, storedFixture, UNPROVEN_EDITS } from "./slide-fixtures.test-support.ts";
+import { PAGE, slidePage, storedFixture, UNPROVEN_EDITS } from "./slide-fixtures.test-support.ts";
 import { GRAPHQL_PATH, PAGE_PATH } from "./slide-mock.test-support.ts";
 import { PAGE_ACTOR_TEXT } from "./verdicts.ts";
 
@@ -44,6 +44,21 @@ describe("verify with the page config a browser login stored", () => {
     expect(storedConfigs().map((config) => JSON.parse(config))).toEqual([
       { ...storedFixture(s.slide.tokens, 0), capturedAt: expect.any(Number) },
     ]);
+  });
+
+  test("a version 2 config, without __dyn and __csr, gets one proven fresh load saved as version 3", async () => {
+    s = await startWebSession();
+    const { dyn: _dyn, csr: _csr, ...v2 } = { ...storedFixture(s.slide.tokens, 1), version: 2 };
+
+    expect(await verifyWith(JSON.stringify(v2))).toEqual({ account: "owner.ig" });
+    expect(paths()).toEqual([`www.instagram.com${PAGE_PATH}`, `www.instagram.com${GRAPHQL_PATH}`]);
+    expect(storedConfigs().map((config) => JSON.parse(config))).toEqual([
+      { ...storedFixture(s.slide.tokens, 0), version: 3, capturedAt: expect.any(Number) },
+    ]);
+    expect(s.mock.requestsTo(GRAPHQL_PATH)[0]?.form).toMatchObject({
+      __dyn: PAGE.dyn,
+      __csr: PAGE.csr,
+    });
   });
 
   test("an older version's config whose fresh page is unproven is auth, without GraphQL", async () => {

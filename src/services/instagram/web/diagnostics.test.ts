@@ -22,7 +22,7 @@ describe("what a GraphQL failure says", () => {
 
     expect(await rejection(s.adapter().listChats())).toMatchObject({
       kind: "auth",
-      message: `${GRAPHQL_LOGIN_TEXT} [summary "Not Logged In"; description "Please log in to continue."; fbtrace_id AbC123xyz; redirect /accounts/login/; av yes; av = USER_ID no; __user = pk no; __user from __eqmc yes; envelope v2]`,
+      message: `${GRAPHQL_LOGIN_TEXT} [summary "Not Logged In"; description "Please log in to continue."; fbtrace_id AbC123xyz; redirect /accounts/login/; av yes; av = USER_ID no; __user = pk no; __user from __eqmc yes; envelope v3]`,
     });
   });
 

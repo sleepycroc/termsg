@@ -34,6 +34,8 @@ describe("the GraphQL form of a browser login's session", () => {
       __rev: String(PAGE.spinR),
       __s: expect.stringMatching(S_FORMAT),
       __hsi: PAGE.hsi,
+      __dyn: PAGE.dyn,
+      __csr: PAGE.csr,
       __comet_req: PAGE.cometReq,
       fb_dtsg: TOKENS.dtsg,
       jazoest: PAGE.jazoest,
@@ -132,6 +134,8 @@ describe("the page envelope", () => {
       spinT: undefined,
       hsi: undefined,
       connectionClass: undefined,
+      dyn: undefined,
+      csr: undefined,
     };
     expect(Object.keys(envelope(() => "s")(page))).toEqual([
       "av",
