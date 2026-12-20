@@ -91,7 +91,7 @@
     "websocket.akamai": [""],
     "websocket.headersPriority": [""],
     "websocket.names": [
-      "Host,Connection,Pragma,Cache-Control,User-Agent,Upgrade,Origin,Sec-WebSocket-Version,Accept-Encoding,Accept-Language,Cookie,Sec-WebSocket-Key"
+      "Host,Connection,Pragma,Cache-Control,User-Agent,Upgrade,Origin,Sec-WebSocket-Version,Accept-Encoding,Accept-Language,Cookie,Sec-WebSocket-Key,Sec-WebSocket-Extensions"
     ],
     "websocket.extensionOrder": ["20"],
     "resumed.ja4": ["t13d1518h2_8daaf6152771_e2d80978ab2e"],

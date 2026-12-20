@@ -4,29 +4,36 @@ Recorded on 2026-12-20 (UTC) with `bun scripts/fingerprint/record.ts <out> 20` o
 Aside 2.0.2651.161 (Chrome/159.0.8154.109) and 20 runs of termsg's web client with the Chrome switch on (the
 helper, libcurl-impersonate v2.4.2, target `chrome154`). Both ran against the local fingerprint front on
 127.0.0.1 (`src/services/instagram/chrome/proof/`). Only header names and their order were kept; no value was
-stored. This record (2026-12-21 00:27:26–00:27:45 KST, #88 PR-C, now with termsg's WebSocket through the helper)
-ran every Aside launch contained (see [Containment](#containment)), a read-only guard showed none of the owner's
-watched files changed, and the owner's `updater.log` gained no line. Aside's summary equals the previous record's
-(2026-12-21 00:14:50–00:15:09 KST). Earlier recordings were not contained; see [Disclosure](#disclosure).
+stored. This record (2026-12-21 00:49:04–00:49:21 KST, #88 PR-C, with termsg's WebSocket through the helper
+offering permessage-deflate) ran every Aside launch contained (see [Containment](#containment)), a read-only guard
+showed none of the owner's watched files changed, and the owner's `updater.log` gained no line. Aside's summary
+equals the previous contained records' (2026-12-21 00:14:50–00:15:09 and 00:27:26–00:27:45 KST) except that no
+GraphQL request chained this time. Earlier recordings were not contained; see [Disclosure](#disclosure).
 
 The human-readable capture is [aside-159.json](aside-159.json). CI compares termsg against the committed
 [expected-client.json](../../../src/services/instagram/chrome/expected-client.json), never against Aside.
 
 ## Does `chrome154` equal the current Aside major?
 
-| component                                   | Aside 159                                                               | termsg `chrome154`                     | equal?                                                       |
-| ------------------------------------------- | ----------------------------------------------------------------------- | -------------------------------------- | ------------------------------------------------------------ |
-| JA4, fresh connection                       | `t13d1517h2_8daaf6152771_cb7bf5808d99`                                  | `t13d1517h2_8daaf6152771_cb7bf5808d99` | yes                                                          |
-| JA4, resumed connection (PSK)               | `t13d1518h2_8daaf6152771_e2d80978ab2e`                                  | `t13d1518h2_8daaf6152771_e2d80978ab2e` | yes                                                          |
-| JA3N, fresh / resumed                       | `bd4930bd9b000ee684830e44bab76fdf` / `fc2a28e7510947164c2a939bf8fd762d` | same                                   | yes                                                          |
-| Akamai H2                                   | `1:65536;2:0;4:6291456;6:262144\|15663105\|0\|m,a,s,p`                  | same                                   | yes                                                          |
-| ALPS codepoint                              | `44cd` (new)                                                            | `44cd`                                 | yes                                                          |
-| HEADERS priority, page load                 | `1:0:255` (20 of 20 runs)                                               | `1:0:255`                              | yes                                                          |
-| HEADERS priority, GraphQL `fetch`           | `1:0:219` (19 of 20 runs), `1:3:219` (1 of 20)                          | `1:0:219`                              | yes on stream 0; see 1 below                                 |
-| HEADERS priority, `fetch` after a reconnect | `1:0:219` (20 of 20 runs here; an earlier record saw `1:1:219`)         | `1:0:219`                              | yes on stream 0; chaining can also happen there, see 1 below |
-| WebSocket JA4 (fresh, ALPN `http/1.1`)      | `t13d1517h1_8daaf6152771_c4a234726a38`                                  | `t13d1517h1_8daaf6152771_c4a234726a38` | yes                                                          |
-| WebSocket JA3N / ALPS                       | `7ba7e6930b132dd5369fb20afdd372da` / none                               | same                                   | yes                                                          |
-| WebSocket upgrade header order              | 13 names (`Host` … `Sec-WebSocket-Key`, `Sec-WebSocket-Extensions`)     | the first 12, same order and casing    | yes except `Sec-WebSocket-Extensions`, see 2 below           |
+| component                                   | Aside 159                                                                | termsg `chrome154`                     | equal?                                                       |
+| ------------------------------------------- | ------------------------------------------------------------------------ | -------------------------------------- | ------------------------------------------------------------ |
+| JA4, fresh connection                       | `t13d1517h2_8daaf6152771_cb7bf5808d99`                                   | `t13d1517h2_8daaf6152771_cb7bf5808d99` | yes                                                          |
+| JA4, resumed connection (PSK)               | `t13d1518h2_8daaf6152771_e2d80978ab2e`                                   | `t13d1518h2_8daaf6152771_e2d80978ab2e` | yes                                                          |
+| JA3N, fresh / resumed                       | `bd4930bd9b000ee684830e44bab76fdf` / `fc2a28e7510947164c2a939bf8fd762d`  | same                                   | yes                                                          |
+| Akamai H2                                   | `1:65536;2:0;4:6291456;6:262144\|15663105\|0\|m,a,s,p`                   | same                                   | yes                                                          |
+| ALPS codepoint                              | `44cd` (new)                                                             | `44cd`                                 | yes                                                          |
+| HEADERS priority, page load                 | `1:0:255` (20 of 20 runs)                                                | `1:0:255`                              | yes                                                          |
+| HEADERS priority, GraphQL `fetch`           | `1:0:219` (20 of 20 runs here; earlier records saw `1:3:219` in 1 of 20) | `1:0:219`                              | yes on stream 0; see 1 below                                 |
+| HEADERS priority, `fetch` after a reconnect | `1:0:219` (20 of 20 runs here; an earlier record saw `1:1:219`)          | `1:0:219`                              | yes on stream 0; chaining can also happen there, see 1 below |
+| WebSocket JA4 (fresh, ALPN `http/1.1`)      | `t13d1517h1_8daaf6152771_c4a234726a38`                                   | `t13d1517h1_8daaf6152771_c4a234726a38` | yes                                                          |
+| WebSocket JA3N / ALPS                       | `7ba7e6930b132dd5369fb20afdd372da` / none                                | same                                   | yes                                                          |
+| WebSocket upgrade header order              | 13 names (`Host` … `Sec-WebSocket-Key`, `Sec-WebSocket-Extensions`)      | the same 13, same order and casing     | yes                                                          |
+
+The WebSocket has no difference left. Since #88 PR-C it goes through the helper (`CONNECT_ONLY=2`, HTTP/1.1,
+`SSL_ENABLE_ALPS=0`, `CURLOPT_HTTPHEADER_ORDER`, `CURLOPT_WS_OPTIONS` = `CURLWS_PERMESSAGE_DEFLATE`): its hello
+equals Aside's, and its upgrade sends Aside's 13 names in Aside's order and casing, curl writing
+`Sec-WebSocket-Extensions` last as Chrome does. curl inflates and deflates the messages itself. Header values are
+not compared.
 
 Also equal: the extension order is shuffled on every connection by both (20 distinct orders in 20 runs each),
 the cookie goes out as one field per crumb, a document load and a GraphQL request share one h2 connection, a
@@ -39,21 +46,14 @@ and of a GraphQL request come in the same order.
    255 on every stream, so the helper sets `CURLOPT_STREAM_WEIGHT` per request kind from the recorded runs (page
    load 256, `fetch` 220: the byte plus one) and `CURLOPT_STREAM_EXCLUSIVE` to 1. What is left is Chrome's
    chaining: a request issued while an earlier stream of the same or higher priority is still open depends on that
-   stream, exclusively (`1:3:219` in 1 of 20 GraphQL runs, when another of the page's requests was in flight).
+   stream, exclusively (`1:3:219` in 1 of 20 GraphQL runs of the earlier records, when another of the page's
+   requests was in flight; none in this one).
    termsg always sends dependency 0. The libcurl 8.23 in curl-impersonate v2.4.2 marks `CURLOPT_STREAM_DEPENDS`
    and `CURLOPT_STREAM_DEPENDS_E` deprecated since 8.21.0 with "Has no function" (`include/curl/curl.h` of the
    release), so no option can make a stream depend on another one. When no such stream is open, as for each of
    termsg's requests here, the HEADERS priority equals Chrome's. Akamai's string does not carry it (its priority
    field lists PRIORITY frames, `0` for both).
-2. **WebSocket: no permessage-deflate.** Since #88 PR-C the socket goes through the helper (`CONNECT_ONLY=2`,
-   HTTP/1.1, `SSL_ENABLE_ALPS=0`, `CURLOPT_HTTPHEADER_ORDER`), and its hello equals Aside's (JA4
-   `t13d1517h1_8daaf6152771_c4a234726a38`, JA3N `7ba7e6930b132dd5369fb20afdd372da`, ALPN `http/1.1` only, no ALPS).
-   Its upgrade sends Aside's names in Aside's order and casing, `Host, Connection, Pragma, Cache-Control,
-   User-Agent, Upgrade, Origin, Sec-WebSocket-Version, Accept-Encoding, Accept-Language, Cookie,
-   Sec-WebSocket-Key`, but not Aside's last one, `Sec-WebSocket-Extensions: permessage-deflate`: libcurl cannot
-   decode compressed frames, so termsg does not offer the extension (D8, a recorded deviation). Header values are
-   not compared.
-3. **HTTP/3.** termsg speaks h2 only (D12), as a Chrome whose QUIC is unavailable does.
+2. **HTTP/3.** termsg speaks h2 only (D12), as a Chrome whose QUIC is unavailable does.
 
 ## Containment
 

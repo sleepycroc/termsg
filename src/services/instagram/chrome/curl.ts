@@ -21,6 +21,7 @@ export const OPT = {
   timeoutMs: 155,
   copyPostFields: 10165,
   connectOnly: 141,
+  wsOptions: 320,
   pipeWait: 237,
   /** 1-256; HTTP/2 sends it as the byte `weight - 1`. */
   streamWeight: 239,
@@ -37,6 +38,8 @@ export const HTTP_VERSION_1_1 = 2;
 /** `CONNECT_ONLY=2`: perform the WebSocket upgrade, then hand the connection to `curl_ws_*`. */
 export const CONNECT_ONLY_WS = 2;
 export const CURLE_AGAIN = 81;
+/** `CURLWS_PERMESSAGE_DEFLATE` for `CURLOPT_WS_OPTIONS` (`curl/websockets.h` of the pinned release). */
+export const WS_PERMESSAGE_DEFLATE = 4;
 /** The `curl_ws_frame` flag bits (`curl/websockets.h`). */
 export const WS = { text: 1, binary: 2, cont: 4, close: 8 } as const;
 /** `struct curl_ws_frame` on LP64: `flags` at 4, `bytesleft` at 16 (`curl/websockets.h`). */

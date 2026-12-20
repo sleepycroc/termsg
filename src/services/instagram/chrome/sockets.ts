@@ -10,6 +10,7 @@ import {
   pointer,
   readWsFrame,
   WS,
+  WS_PERMESSAGE_DEFLATE,
 } from "./curl.ts";
 import { FROM_HELPER, jsonPayload, MAX_FRAME_BYTES, type Send, type SocketHead } from "./ipc.ts";
 
@@ -103,7 +104,8 @@ const closePayload = (code: number, reason: string): Uint8Array => {
 };
 
 /**
- * The upgrade runs as a multi transfer with `CONNECT_ONLY=2` over HTTP/1.1 without ALPS. Once it
+ * The upgrade runs as a multi transfer with `CONNECT_ONLY=2` over HTTP/1.1 without ALPS, offering
+ * permessage-deflate as Chrome does (curl inflates and deflates the messages itself). Once it
  * completes with 101 the socket is live and its easy handle **stays in the multi**: a removed
  * handle answers `curl_ws_recv` with 43 and `curl_ws_send` with 1 (#88 D8 amendment). Each tick
  * then reads every frame curl holds (reassembling fragments; text messages are dropped) and retries
@@ -162,7 +164,7 @@ export function helperSockets(
       const chunk = buffer.slice(0, Number(got[0]));
       if ((frame.flags & WS.close) !== 0) {
         s.closing.push(chunk);
-        if (frame.bytesLeft > 0) continue;
+        if (frame.bytesLeft !== 0) continue;
         const end = closeOf(Buffer.concat(s.closing));
         return closed(s, end.code, end.reason);
       }
@@ -170,7 +172,8 @@ export function helperSockets(
       s.parts.push(chunk);
       s.size += chunk.length;
       if (s.size > MAX_MESSAGE_BYTES) return closed(s, TOO_BIG, "message too big");
-      if (frame.bytesLeft > 0 || (frame.flags & WS.cont) !== 0) continue;
+      // A compressed chunk reports -1 bytes left: only 0 ends a frame.
+      if (frame.bytesLeft !== 0 || (frame.flags & WS.cont) !== 0) continue;
       if ((frame.flags & WS.binary) !== 0) send(FROM_HELPER.wsMsg, s.id, Buffer.concat(s.parts));
       s.parts = [];
       s.size = 0;
@@ -188,6 +191,7 @@ export function helperSockets(
       curl.termsg_setopt_long(easy, OPT.connectOnly, CONNECT_ONLY_WS),
       curl.termsg_setopt_long(easy, OPT.httpVersion, HTTP_VERSION_1_1),
       curl.termsg_setopt_long(easy, OPT.sslEnableAlps, 0),
+      curl.termsg_setopt_long(easy, OPT.wsOptions, WS_PERMESSAGE_DEFLATE),
       curl.termsg_setopt_long(easy, OPT.noSignal, 1),
       ...(options.caFile === undefined
         ? []

@@ -97,7 +97,7 @@ describe.skipIf(library === undefined)("the real helper's WebSocket against a lo
     await client.close();
     await server.stop();
   });
-  test("the upgrade goes out over HTTP/1.1 in Chrome's order and casing, without permessage-deflate", async () => {
+  test("the upgrade goes out over HTTP/1.1 in Chrome's order and casing, offering permessage-deflate last", async () => {
     const { socket } = await open(client, server, "/order?x=1");
     socket.close(1000);
 
@@ -113,6 +113,33 @@ describe.skipIf(library === undefined)("the real helper's WebSocket against a lo
 
     socket.send(text("from termsg"));
     expect(new TextDecoder().decode(await connection.message(0))).toBe("from termsg");
+    socket.close(1000);
+  });
+
+  test("with permessage-deflate agreed, a large compressed message arrives whole and termsg's send goes out compressed", async () => {
+    const { r, socket, connection } = await open(client, server, "/deflate");
+    const big = Buffer.from(Array.from({ length: 1024 * 1024 }, (_, i) => (i * 7919) % 251));
+    connection.frame(OP.binary, big);
+    connection.frame(OP.binary, text("after"));
+
+    expect(new TextDecoder().decode(await r.message(1))).toBe("after");
+    expect(connection.deflate).toBe(true);
+    expect(r.messages).toHaveLength(2);
+    expect(Buffer.from(r.messages[0] ?? new Uint8Array()).equals(big)).toBe(true);
+    socket.send(text("from termsg, compressed"));
+    expect(new TextDecoder().decode(await connection.message(0))).toBe("from termsg, compressed");
+    expect(connection.compressed()).toBe(1);
+    socket.close(1000);
+  });
+
+  test("a server that declines permessage-deflate gets plain frames both ways", async () => {
+    const { r, socket, connection } = await open(client, server, "/plain");
+    connection.frame(OP.binary, text("plain"));
+    expect(new TextDecoder().decode(await r.message(0))).toBe("plain");
+    socket.send(text("plain back"));
+
+    expect(new TextDecoder().decode(await connection.message(0))).toBe("plain back");
+    expect([connection.deflate, connection.compressed()]).toEqual([false, 0]);
     socket.close(1000);
   });
 

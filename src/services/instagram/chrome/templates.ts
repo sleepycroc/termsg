@@ -34,9 +34,9 @@ export const streamWeight = (headers: Headers): number => templateOf(headers).we
 
 /**
  * Chrome 159's WebSocket upgrade over HTTP/1.1, names in wire order and casing (headless Aside,
- * five runs, all identical; #88 PR-C). curl writes `Host` and `Sec-WebSocket-Key` itself and adds
- * `Connection`, `Upgrade` and `Sec-WebSocket-Version`; `Sec-WebSocket-Extensions`
- * (permessage-deflate) is left out, because libcurl cannot decode compressed frames.
+ * 20 runs, all identical; #88 PR-C). curl writes `Host`, `Sec-WebSocket-Key` and, with
+ * `CURLWS_PERMESSAGE_DEFLATE`, Chrome's `Sec-WebSocket-Extensions` itself, and adds `Connection`,
+ * `Upgrade` and `Sec-WebSocket-Version`.
  */
 export const WEBSOCKET_TEMPLATE: readonly string[] = [
   "Host",
@@ -51,8 +51,10 @@ export const WEBSOCKET_TEMPLATE: readonly string[] = [
   "Accept-Language",
   "Cookie",
   "Sec-WebSocket-Key",
+  "Sec-WebSocket-Extensions",
 ];
 const CURL_WRITES = new Set([
+  "sec-websocket-extensions",
   "host",
   "connection",
   "upgrade",
