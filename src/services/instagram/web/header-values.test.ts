@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { chatId } from "../../../core/types.ts";
-import { COOKIES } from "../mock.test-support.ts";
+import { createInstagramAdapter } from "../adapter.ts";
+import { COOKIES, startInstagramMock, tempContext } from "../mock.test-support.ts";
 import {
   BOB_THREAD,
   BROWSER_UA,
@@ -82,5 +83,21 @@ describe("the header values of a browser login's session (#97)", () => {
       expect(request?.headers.get("viewport-width")).toBe("1920");
     }
     expect(session.logs).toEqual([HEADER_VALUES_TEXT]);
+  });
+
+  test("a manual-entry mobile session never logs the hint to connect again", async () => {
+    const mock = startInstagramMock();
+    const temp = await tempContext();
+    const logs: string[] = [];
+    const ctx = { ...temp, credentials: { ...COOKIES }, log: (line: string) => logs.push(line) };
+    const adapter = createInstagramAdapter(ctx, mock.options);
+    try {
+      await adapter.listChats().catch(() => undefined);
+    } finally {
+      await adapter.close();
+      await mock.stop();
+      await temp.cleanup();
+    }
+    expect(logs).not.toContain(HEADER_VALUES_TEXT);
   });
 });

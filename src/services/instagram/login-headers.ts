@@ -7,7 +7,7 @@ const ALLOWED = ["accept", "accept-language", "sec-ch-prefers-color-scheme"] as 
 type Allowed = Partial<Record<(typeof ALLOWED)[number], string>>;
 
 /** The allowlisted names of a CDP `Network.Headers` object, whatever their casing. */
-function allowedOf(headers: unknown): Allowed {
+export function allowedOf(headers: unknown): Allowed {
   if (!isRecord(headers)) return {};
   const out: Allowed = {};
   for (const [name, value] of Object.entries(headers)) {

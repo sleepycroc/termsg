@@ -113,6 +113,15 @@ describe("instagram realtime", () => {
     expect(h.mock.requestsTo(GRAPHQL)[0]?.headers.get("cookie")).toBe(header);
   });
 
+  test("the socket's upgrade sends the login browser's stored accept-language (#97)", async () => {
+    const values = { navigationAccept: "text/html", acceptLanguage: "ko-KR,ko;q=0.9,en;q=0.7" };
+    h = await startHarness({ userAgent: "Mozilla/5.0 QA", headerValues: JSON.stringify(values) });
+    await h.openLive();
+
+    expect(h.gateway.upgrades[0]?.headers.get("accept-language")).toBe(values.acceptLanguage);
+    expect(h.mock.requestsTo(PAGE)[0]?.headers.get("accept-language")).toBe(values.acceptLanguage);
+  });
+
   test("a pushed message reaches the open chat in under 1 s without any poll call", async () => {
     h = await startHarness();
     await h.openLive();
