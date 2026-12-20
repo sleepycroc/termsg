@@ -20,6 +20,7 @@ try {
   engine = curlEngine(openCurl(libraryPath), send, caFile === undefined ? {} : { caFile });
 } catch (error) {
   const message = error instanceof Error ? error.message : String(error);
+  process.stderr.write(`chrome helper could not start: ${message}\n`);
   send(FROM_HELPER.err, 0, jsonPayload({ curlCode: -1, message }));
   await out.flush();
   process.exit(1);
