@@ -29,6 +29,7 @@ export const WEB_HINTS = {
   mobile: false,
   maxTouchPoints: 5,
   devicePixelRatio: 2,
+  innerWidth: 1440,
   colorScheme: "dark",
 };
 export const WEB_VALUES = {

@@ -56,6 +56,7 @@ describe("the login's header values (#97 R2)", () => {
       expect(check?.get("accept")).toBe(PAGE_SENT.navigationAccept);
       expect(check?.get("accept-language")).toBe(PAGE_LANGUAGE);
       expect(graphql?.headers.get("x-ig-max-touch-points")).toBe("0");
+      expect(graphql?.headers.get("viewport-width")).toBe(String(PAGE_HINTS.innerWidth));
     } finally {
       await session?.stop();
     }
@@ -76,7 +77,7 @@ describe("the login's client hints (#97 R1, R3)", () => {
   });
 
   test("hints without the page traits count as unread", async () => {
-    const { maxTouchPoints: _touch, ...partial } = PAGE_HINTS;
+    const { innerWidth: _width, ...partial } = PAGE_HINTS;
     const run = await runLogin({ navigations: FROM_HOME, page: { hints: partial } });
     expect(run.error).toMatchObject({ kind: "unavailable" });
   });

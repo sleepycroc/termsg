@@ -4,7 +4,7 @@ import { jarHeader } from "./cookie-jar.ts";
 
 /**
  * `navigator.userAgentData` of the browser that logged in (its low-entropy part), and what the
- * same read saw of the page: `navigator.maxTouchPoints`, `devicePixelRatio` and the
+ * same read saw of the page: `navigator.maxTouchPoints`, `devicePixelRatio`, `innerWidth` and the
  * `prefers-color-scheme` media query. Credentials stored before #97 have the hints only.
  */
 export interface ClientHints {
@@ -13,6 +13,7 @@ export interface ClientHints {
   readonly mobile: boolean;
   readonly maxTouchPoints?: number;
   readonly devicePixelRatio?: number;
+  readonly innerWidth?: number;
   readonly colorScheme?: "light" | "dark";
 }
 
@@ -50,14 +51,16 @@ const parseJson = (text: string | undefined): unknown => {
 /** The page traits stored with the hints, each only when it has the type the read gives. */
 function traitsOf(
   parsed: Readonly<Record<string, unknown>>,
-): Pick<ClientHints, "maxTouchPoints" | "devicePixelRatio" | "colorScheme"> {
-  const { maxTouchPoints, devicePixelRatio, colorScheme } = parsed;
+): Pick<ClientHints, "maxTouchPoints" | "devicePixelRatio" | "innerWidth" | "colorScheme"> {
+  const { maxTouchPoints, devicePixelRatio, innerWidth, colorScheme } = parsed;
   const touch =
     typeof maxTouchPoints === "number" && Number.isInteger(maxTouchPoints) && maxTouchPoints >= 0;
+  const width = typeof innerWidth === "number" && Number.isInteger(innerWidth) && innerWidth > 0;
   const scheme = colorScheme === "light" || colorScheme === "dark" ? colorScheme : undefined;
   return {
     ...(touch ? { maxTouchPoints } : {}),
     ...(typeof devicePixelRatio === "number" && devicePixelRatio > 0 ? { devicePixelRatio } : {}),
+    ...(width ? { innerWidth } : {}),
     ...(scheme === undefined ? {} : { colorScheme: scheme }),
   };
 }
@@ -137,6 +140,7 @@ export function headerValueFlags(session: Pick<HeaderSource, "hints" | "values">
     hints?.colorScheme !== undefined &&
     hints.devicePixelRatio !== undefined &&
     hints.maxTouchPoints !== undefined &&
+    hints.innerWidth !== undefined &&
     values !== undefined;
   return [
     `headerValues=${browser ? "browser" : "default"}`,
@@ -152,7 +156,7 @@ export const usesDefaultValues = (session: Pick<HeaderSource, "hints" | "values"
  * What every request of a browser on instagram.com carries (mautrix
  * `pkg/messagix/httpclient/http.go:709-748`): the UA, the whole jar, the login browser's language,
  * `dpr` from the `dpr` cookie (else the browser's `devicePixelRatio`, else 1), `viewport-width` from
- * the `wd` cookie (else 1920) and the client hints.
+ * the `wd` cookie (else the browser's `innerWidth`, else 1920) and the client hints.
  */
 function pageHeaders(session: HeaderSource): Record<string, string> {
   const width = /^(\d+)x\d+$/.exec(session.jar["wd"] ?? "")?.[1];
@@ -162,7 +166,7 @@ function pageHeaders(session: HeaderSource): Record<string, string> {
     cookie: jarHeader(session.jar),
     "accept-language": acceptLanguageOf(session),
     dpr: /^\d+(\.\d+)?$/.test(cookieDpr) ? cookieDpr : String(session.hints?.devicePixelRatio ?? 1),
-    "viewport-width": width ?? "1920",
+    "viewport-width": width ?? String(session.hints?.innerWidth ?? 1920),
     ...clientHintHeaders(session),
   };
 }

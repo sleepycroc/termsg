@@ -66,8 +66,9 @@ export const BROWSER_INFO_TEXT =
   "브라우저에서 크롬 정보를 읽지 못했어요. /연결 인스타 를 다시 해 주세요";
 
 /**
- * `navigator.userAgentData`'s low-entropy part with the page's touch points, pixel ratio and color
- * scheme as JSON, or `""` where the page has no `userAgentData` (about:blank, plain http).
+ * `navigator.userAgentData`'s low-entropy part with the page's touch points, pixel ratio, inner
+ * width and color scheme as JSON, or `""` where the page has no `userAgentData` (about:blank, plain
+ * http).
  */
 export const CLIENT_HINTS = `(() => {
   const data = navigator.userAgentData;
@@ -77,6 +78,7 @@ export const CLIENT_HINTS = `(() => {
     mobile: data.mobile,
     maxTouchPoints: navigator.maxTouchPoints,
     devicePixelRatio: window.devicePixelRatio,
+    innerWidth: window.innerWidth,
     colorScheme: matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light",
   }) : "";
 })()`;
@@ -88,8 +90,8 @@ export async function liveUserAgent(session: CdpSession): Promise<string | undef
 }
 
 /**
- * The live page's client hints with its touch points, pixel ratio and color scheme (#97 R3), or
- * `undefined` when the page cannot give them all; read on an HTTPS page only.
+ * The live page's client hints with its touch points, pixel ratio, inner width and color scheme
+ * (#97 R3), or `undefined` when the page cannot give them all; read on an HTTPS page only.
  */
 export async function readClientHints(session: CdpSession): Promise<ClientHints | undefined> {
   const text = await evaluate(session, CLIENT_HINTS);
@@ -97,6 +99,7 @@ export async function readClientHints(session: CdpSession): Promise<ClientHints 
   const complete =
     hints?.maxTouchPoints !== undefined &&
     hints.devicePixelRatio !== undefined &&
+    hints.innerWidth !== undefined &&
     hints.colorScheme !== undefined;
   return complete ? hints : undefined;
 }

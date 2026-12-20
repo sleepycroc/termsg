@@ -5,6 +5,7 @@ import {
   BOB_THREAD,
   BROWSER_UA,
   startWebSession,
+  WEB_HINTS,
   WEB_VALUES,
   type WebSession,
 } from "./session.test-support.ts";
@@ -36,6 +37,7 @@ describe("the header values of a browser login's session (#97)", () => {
       accept: WEB_VALUES.navigationAccept,
       "accept-language": WEB_VALUES.acceptLanguage,
       "sec-ch-prefers-color-scheme": "dark",
+      "viewport-width": String(WEB_HINTS.innerWidth),
     });
     for (const request of session.mock.requestsTo(GRAPHQL_PATH)) {
       expect(Object.fromEntries(request.headers)).toMatchObject({
@@ -48,7 +50,7 @@ describe("the header values of a browser login's session (#97)", () => {
         "sec-ch-ua-platform": '"macOS"',
         "sec-ch-ua-mobile": "?0",
         "sec-ch-prefers-color-scheme": "dark",
-        "viewport-width": "1920",
+        "viewport-width": String(WEB_HINTS.innerWidth),
         dpr: "2",
         "x-ig-www-claim": "0",
         origin: "https://www.instagram.com",
@@ -77,6 +79,7 @@ describe("the header values of a browser login's session (#97)", () => {
         [...(request?.headers.keys() ?? [])].filter((name) => name.startsWith("sec-ch")),
       ).toEqual([]);
       expect(request?.headers.get("dpr")).toBe("1");
+      expect(request?.headers.get("viewport-width")).toBe("1920");
     }
     expect(session.logs).toEqual([HEADER_VALUES_TEXT]);
   });

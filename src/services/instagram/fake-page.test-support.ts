@@ -51,6 +51,7 @@ export const PAGE_HINTS = {
   mobile: false,
   maxTouchPoints: 0,
   devicePixelRatio: 2,
+  innerWidth: 1280,
   colorScheme: "dark",
 };
 export const PAGE_SENT = {

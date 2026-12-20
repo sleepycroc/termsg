@@ -1,15 +1,15 @@
 import type { Front, SeenConnection, SeenRequest } from "./front.ts";
+import { akamai } from "./h2-frames.ts";
 
 /**
- * The header values termsg may send unlike Aside, per request kind; each has its reason in
+ * The header values termsg may send unlike Aside, per request kind; each would have its reason in
  * `docs/services/instagram-fingerprint/known-differences.md`. Every other value must be equal.
  */
 export const KNOWN_VALUE_DIFFERENCES: Readonly<Record<string, readonly string[]>> = {
-  document: ["viewport-width"],
-  graphql: ["viewport-width"],
+  document: [],
+  graphql: [],
   websocket: [],
 };
-import { akamai } from "./h2-frames.ts";
 
 /** One request kind of one run: its connection's TLS and HTTP/2 facts and its header names. */
 export interface KindRecord {

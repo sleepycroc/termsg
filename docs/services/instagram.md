@@ -60,8 +60,8 @@ inbox page's config entries, plus the `__user`, `jazoest` and `__comet_req` quer
   device cookies instead.
 - **Client hints.** `sec-ch-ua`, `sec-ch-ua-mobile` and `sec-ch-ua-platform` come from the login browser's
   `navigator.userAgentData` (`clientHints`), read once on its first HTTPS page, and `sec-ch-prefers-color-scheme`
-  from its `prefers-color-scheme` media query; `dpr` falls back to its `devicePixelRatio` and
-  `X-IG-Max-Touch-Points` is its `navigator.maxTouchPoints`. A session without stored hints sends no `sec-ch-ua*`
+  from its `prefers-color-scheme` media query; `dpr` falls back to its `devicePixelRatio`, `viewport-width` (the
+  `wd` cookie's width) to its `innerWidth`, and `X-IG-Max-Touch-Points` is its `navigator.maxTouchPoints`. A session without stored hints sends no `sec-ch-ua*`
   at all; none is ever made up from the user agent. The full version list and platform version are not sent,
   because the stored data cannot give them.
 - **Accept and language.** A page load sends the `accept` and `accept-language` the login browser sent on its own
@@ -292,8 +292,9 @@ helper: JA4, JA3N, Akamai's HTTP/2 string, ALPS and each request kind's HEADERS 
 libcurl can no longer express) is in [known differences](instagram-fingerprint/known-differences.md); the
 WebSocket upgrade matches in full. Since #97 the proof also compares the non-secret header values per request kind
 (`accept`, `accept-language`, the client hints, `sec-fetch-*`, `user-agent` and the like): termsg is driven by
-what the login's own capture code read in the same headless Aside, and every value equals Aside's except
-`viewport-width`, explained there. CI replays termsg's page load, GraphQL request and
+what the login's own capture code read in the same headless Aside, and every value equals Aside's. The one
+value that differs in a real login, the browser's own navigation `viewport-width` under the desktop layout, is
+explained there. CI replays termsg's page load, GraphQL request and
 WebSocket upgrade against a local front that closes any non-Chrome ClientHello and compares them with that record. Only HTTP/2 is
 used: no HTTP/3 or QUIC, which matches a Chrome whose QUIC is unavailable.
 

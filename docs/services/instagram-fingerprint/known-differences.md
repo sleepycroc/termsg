@@ -6,7 +6,7 @@ helper, libcurl-impersonate v2.4.2, target `chrome154`). Both ran against the lo
 127.0.0.1 (`src/services/instagram/chrome/proof/`). Header names and their order were kept, and since #97 the
 values of the non-secret headers only (`VALUE_NAMES` in `front.ts`: `accept`, `accept-encoding`, `accept-language`,
 `sec-ch-ua*`, `sec-ch-prefers-color-scheme`, `sec-fetch-*`, `priority`, `upgrade-insecure-requests`, `user-agent`,
-`dpr`, `viewport-width`); no cookie, token or form value was stored. This record (2026-12-21 01:20:12–01:20:30 KST,
+`dpr`, `viewport-width`); no cookie, token or form value was stored. This record (2026-12-21 01:45:41–01:45:58 KST,
 #97) ran every Aside launch contained (see [Containment](#containment)), and the read-only guard showed none of the
 owner's watched files changed in any run. Aside's TLS, HTTP/2 and header-name summary equals the previous contained
 records' except that one of 20 GraphQL requests chained (`1:7:219`, see 1 below). Earlier recordings were not
@@ -47,21 +47,21 @@ and of a GraphQL request come in the same order.
 Since #97 the proof compares values per request kind (`valueDifferences` in `record.ts`; CI compares termsg's runs
 with Aside's values committed in `expected-client.json`, and `record.ts` fails on any difference outside
 `KNOWN_VALUE_DIFFERENCES`). termsg is never given hand-written values: in each run the login's own capture code
-reads them in the same headless Aside on the proof page (#97 R5), `liveUserAgent` and `readClientHints` (R3) on
-the start page and `browserHeaderValues` (R2) on the compared navigation and its first `fetch`, and termsg's run
+reads them in the same headless Aside on the proof page (#97 R5), `liveUserAgent` and `readClientHints` (R3, with
+`innerWidth`, from which termsg's `viewport-width` falls back when there is no `wd` cookie) on the start page and `browserHeaderValues` (R2) on the compared navigation and its first `fetch`, and termsg's run
 that follows sends them. The 20 captures were identical, and the media query's color scheme equalled the
 navigation's `sec-ch-prefers-color-scheme` in every run (R7).
 
-| kind                          | header                                                                                  | Aside 159                                                                                                                                           | termsg | equal?          |
-| ----------------------------- | --------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- | ------ | --------------- |
-| page load                     | `accept`                                                                                | `text/html,application/xhtml+xml,application/xml;q=0.9,image/jxl,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7` | same   | yes             |
-| page load, `fetch`, WebSocket | `accept-language`                                                                       | `ko-KR,ko;q=0.9,en-US;q=0.8,en;q=0.7`                                                                                                               | same   | yes             |
-| page load, `fetch`            | `sec-ch-ua` / `-mobile` / `-platform`                                                   | `"Chromium";v="159", "Not/A)Brand";v="8"` / `?0` / `"macOS"`                                                                                        | same   | yes             |
-| page load, `fetch`            | `sec-ch-prefers-color-scheme`, `dpr`                                                    | `light`, `1`                                                                                                                                        | same   | yes             |
-| page load                     | `sec-fetch-site` / `-mode` / `-user` / `-dest`, `upgrade-insecure-requests`, `priority` | `none` / `navigate` / `?1` / `document`, `1`, `u=0, i`                                                                                              | same   | yes             |
-| `fetch`                       | `accept`, `sec-fetch-site` / `-mode` / `-dest`, `priority`                              | `*/*`, `same-origin` / `cors` / `empty`, `u=1, i`                                                                                                   | same   | yes             |
-| all                           | `user-agent`, `accept-encoding`                                                         | the browser's UA, `gzip, deflate, br, zstd`                                                                                                         | same   | yes             |
-| page load, `fetch`            | `viewport-width`                                                                        | `748` or `756` (the headless window)                                                                                                                | `1920` | no, see 3 below |
+| kind                          | header                                                                                  | Aside 159                                                                                                                                           | termsg | equal? |
+| ----------------------------- | --------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- | ------ | ------ |
+| page load                     | `accept`                                                                                | `text/html,application/xhtml+xml,application/xml;q=0.9,image/jxl,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7` | same   | yes    |
+| page load, `fetch`, WebSocket | `accept-language`                                                                       | `ko-KR,ko;q=0.9,en-US;q=0.8,en;q=0.7`                                                                                                               | same   | yes    |
+| page load, `fetch`            | `sec-ch-ua` / `-mobile` / `-platform`                                                   | `"Chromium";v="159", "Not/A)Brand";v="8"` / `?0` / `"macOS"`                                                                                        | same   | yes    |
+| page load, `fetch`            | `sec-ch-prefers-color-scheme`, `dpr`                                                    | `light`, `1`                                                                                                                                        | same   | yes    |
+| page load                     | `sec-fetch-site` / `-mode` / `-user` / `-dest`, `upgrade-insecure-requests`, `priority` | `none` / `navigate` / `?1` / `document`, `1`, `u=0, i`                                                                                              | same   | yes    |
+| `fetch`                       | `accept`, `sec-fetch-site` / `-mode` / `-dest`, `priority`                              | `*/*`, `same-origin` / `cors` / `empty`, `u=1, i`                                                                                                   | same   | yes    |
+| all                           | `user-agent`, `accept-encoding`                                                         | the browser's UA, `gzip, deflate, br, zstd`                                                                                                         | same   | yes    |
+| page load, `fetch`            | `viewport-width`                                                                        | the headless window's width (`748` here)                                                                                                            | same   | yes    |
 
 The compared navigation is Aside's CDP `Page.navigate` to the page after the start page, which is browser-initiated
 (R4): `sec-fetch-site: none`, `sec-fetch-user: ?1` and no `referer`, the pattern termsg's document loads model (a
@@ -85,10 +85,14 @@ before `Network.requestWillBeSent`), which is why the R2 listener joins both eve
    termsg's requests here, the HEADERS priority equals Chrome's. Akamai's string does not carry it (its priority
    field lists PRIORITY frames, `0` for both).
 2. **HTTP/3.** termsg speaks h2 only (D12), as a Chrome whose QUIC is unavailable does.
-3. **`viewport-width` on the proof page.** termsg sends the width of Instagram's `wd` cookie, which Instagram's own
-   page script sets from the window size, else 1920. The proof page sets no `wd` cookie, so termsg sends 1920 while
-   headless Aside reports its own layout width (748 or 756 here). On instagram.com the login browser carries the
-   cookie and termsg stores it in the jar.
+3. **`viewport-width` of the login browser's own navigation, under the desktop layout.** The login asks for a
+   1280-wide layout (`requestDesktopLayout`, `Emulation.setDeviceMetricsOverride`) when the window is narrower,
+   as a headless one is. Under that override, headless Aside's navigations still report the real window's width
+   (748 in the PTY runs), while its page reports `innerWidth` 1280 and its own `fetch` calls send
+   `viewport-width: 1280`. termsg sends the `wd` cookie's width, else the stored `innerWidth`: 1280 on every
+   request, equal to the browser's `fetch` and not to its navigation. The proof does not show this, because its
+   `asideRun` never sets that override: there `innerWidth`, the navigation and the `fetch` all report the same
+   width, and the values are equal.
 
 ## Containment
 

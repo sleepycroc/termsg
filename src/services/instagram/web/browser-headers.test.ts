@@ -82,6 +82,16 @@ describe("the headers of a browser login's requests", () => {
     expect(documentHeaders(broken)["accept-language"]).toBe("en-US,en;q=0.9");
   });
 
+  test("take viewport-width from the wd cookie, else the browser's innerWidth, else 1920", () => {
+    const hints = JSON.stringify({ ...HINTS, innerWidth: 1366 });
+    const jar = JSON.stringify({ ...COOKIES, wd: "1440x900" });
+    expect(browserHeaders(session({ clientHints: hints, cookieJar: jar }))["viewport-width"]).toBe(
+      "1440",
+    );
+    expect(documentHeaders(session({ clientHints: hints }))["viewport-width"]).toBe("1366");
+    expect(browserHeaders(session())["viewport-width"]).toBe("1920");
+  });
+
   test("take dpr and viewport-width from the dpr and wd cookies, else 1 and 1920", () => {
     expect(browserHeaders(session())).toMatchObject({ dpr: "1", "viewport-width": "1920" });
     const jar = JSON.stringify({ ...COOKIES, dpr: "2", wd: "1440x900" });
