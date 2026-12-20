@@ -6,12 +6,11 @@ import { NO_TOKENS_TEXT } from "./verdicts.ts";
 import {
   BOB_THREAD,
   bobThread,
-  BROWSER_UA,
   startWebSession,
   text,
   type WebSession,
 } from "./session.test-support.ts";
-import { PAGE, slidePage } from "./slide-fixtures.test-support.ts";
+import { slidePage } from "./slide-fixtures.test-support.ts";
 import { BOB, GRAPHQL_PATH, OWNER, PAGE_PATH } from "./slide-mock.test-support.ts";
 
 let s: WebSession;
@@ -235,38 +234,5 @@ describe("sending from a browser login's session", () => {
     expect(history.at(-1)).toMatchObject({ id: "mid.sent.3", text: "later", fromMe: true });
     const [chat] = await adapter.listChats();
     expect(chat?.lastMessage?.text).toBe("later");
-  });
-
-  test("every GraphQL call carries the browser UA, the cookies and the web headers", async () => {
-    s = await startWebSession();
-    const adapter = s.adapter();
-    await adapter.listChats();
-    await adapter.send(BOB_CHAT, "x");
-
-    for (const request of s.mock.requestsTo(GRAPHQL_PATH)) {
-      expect(Object.fromEntries(request.headers)).toMatchObject({
-        "user-agent": BROWSER_UA,
-        cookie: `sessionid=${COOKIES.sessionid}; csrftoken=${COOKIES.csrftoken}; ds_user_id=111; mid=mid-1`,
-        "x-asbd-id": "359341",
-        "accept-language": "en-US,en;q=0.9",
-        "sec-ch-ua": '"Not-A.Brand";v="99", "Google Chrome";v="140", "Chromium";v="140"',
-        "sec-ch-ua-platform": '"macOS"',
-        "sec-ch-ua-mobile": "?0",
-        "viewport-width": "1920",
-        dpr: "1",
-        "x-ig-www-claim": "0",
-        origin: "https://www.instagram.com",
-        referer: "https://www.instagram.com/direct/inbox/",
-        "sec-fetch-site": "same-origin",
-      });
-      expect(request.form).toMatchObject({
-        __a: "1",
-        __d: "www",
-        __user: PAGE.userId,
-        av: PAGE.eimu,
-        server_timestamps: "true",
-      });
-    }
-    expect(paths().every((path) => !path.includes("/api/v1/"))).toBe(true);
   });
 });

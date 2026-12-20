@@ -1,6 +1,5 @@
 import { ACCEPT_ENCODING } from "../chrome/templates.ts";
 import type { Wait } from "../poller.ts";
-import { ACCEPT_LANGUAGE } from "../web/browser-headers.ts";
 import { WEB_ORIGIN } from "../web/protocol.ts";
 import { DeltaError, parseFrame, type Operation } from "./deltas.ts";
 import { decodeFrames, FrameError, joinFrames, type DgwFrame } from "./frames.ts";
@@ -28,6 +27,8 @@ export interface SocketSetup {
   readonly url: string;
   readonly cookie: string;
   readonly userAgent: string;
+  /** The login browser's `accept-language`, as the session's web requests send it. */
+  readonly acceptLanguage: string;
   readonly page: SocketIds;
   /** The mailbox sequence id to subscribe from, and when termsg learned it. */
   readonly seqId: bigint;
@@ -93,14 +94,14 @@ export function streamInit(setup: SocketSetup): string {
  * `Sec-Fetch-*` on a WebSocket upgrade.
  */
 export const upgradeHeaders = (
-  setup: Pick<SocketSetup, "cookie" | "userAgent">,
+  setup: Pick<SocketSetup, "cookie" | "userAgent" | "acceptLanguage">,
 ): [string, string][] => [
   ["Pragma", "no-cache"],
   ["Cache-Control", "no-cache"],
   ["User-Agent", setup.userAgent],
   ["Origin", WEB_ORIGIN],
   ["Accept-Encoding", ACCEPT_ENCODING],
-  ["Accept-Language", ACCEPT_LANGUAGE],
+  ["Accept-Language", setup.acceptLanguage],
   ["Cookie", setup.cookie],
 ];
 

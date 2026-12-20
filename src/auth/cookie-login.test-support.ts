@@ -170,6 +170,8 @@ export function fakeBrowser(script: FakeBrowserScript = {}) {
     pageEvent: (method: string, params: Readonly<Record<string, unknown>>, sessionId = SESSION) =>
       socket?.send(JSON.stringify({ method, params, sessionId })),
     profile: () => profile,
+    /** The login page's target now shows `url` (`Target.targetInfoChanged`), as after a navigation. */
+    targetUrl: (url: string) => socket?.send(changed("page-1", url)),
     cookieCalls: () => cookieCalls,
     closePage: () => socket?.send(destroyed("page-1")),
     /** The browser closes a page of its own (its blank start page, or the new tab after onboarding). */

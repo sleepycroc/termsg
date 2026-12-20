@@ -112,6 +112,8 @@ export async function runLogin(scenario: Scenario) {
         typeof navigation === "string"
           ? { id: "main", url: navigation }
           : { id: "child", ...navigation };
+      // A main-frame navigation also changes the target's URL, which `done` sees as `state.url`.
+      if (typeof navigation === "string") fake.targetUrl(navigation);
       fake.pageEvent("Page.frameNavigated", { frame });
     },
     ...(scenario.webFetch === "default"

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { rejection } from "../../../core/fixtures.test-support.ts";
 import { COOKIES } from "../mock.test-support.ts";
-import { startWebSession, type WebSession } from "./session.test-support.ts";
+import { startWebSession, WEB_HINTS, WEB_VALUES, type WebSession } from "./session.test-support.ts";
 import { NOT_LOGGED_IN } from "./slide-envelope.test-support.ts";
 import { createInstagramAdapter, DEFAULT_INSTAGRAM_OPTIONS } from "../adapter.ts";
 import { CHROME_WEB_FETCH, netOver } from "../chrome/net.ts";
@@ -25,8 +25,27 @@ describe("what a GraphQL failure says", () => {
 
     expect(await rejection(s.adapter().listChats())).toMatchObject({
       kind: "auth",
-      message: `${GRAPHQL_LOGIN_TEXT} [summary "Not Logged In"; description "Please log in to continue."; fbtrace_id AbC123xyz; redirect /accounts/login/; av yes; av = USER_ID no; __user = pk no; __user from __eqmc yes; envelope v3; dynEqual unseen; csrEqual unseen; transport=bun; uaMajor=140]`,
+      message: `${GRAPHQL_LOGIN_TEXT} [summary "Not Logged In"; description "Please log in to continue."; fbtrace_id AbC123xyz; redirect /accounts/login/; av yes; av = USER_ID no; __user = pk no; __user from __eqmc yes; envelope v3; dynEqual unseen; csrEqual unseen; transport=bun; uaMajor=140; headerValues=browser; fetchAccept=browser]`,
     });
+  });
+
+  test.each([
+    ["a session stored before #97", {}, "headerValues=default; fetchAccept=default]"],
+    [
+      "a login that saw no GraphQL fetch",
+      {
+        clientHints: JSON.stringify(WEB_HINTS),
+        headerValues: JSON.stringify({ ...WEB_VALUES, fetchAccept: undefined }),
+      },
+      "headerValues=browser; fetchAccept=default]",
+    ],
+  ])("1357001 flags %s, with no value", async (_what, stored, flags) => {
+    s = await startWebSession(undefined, stored);
+    s.slide.inject(INBOX, NOT_LOGGED_IN);
+
+    const message = messageOf(await rejection(s.adapter().listChats()));
+    expect(message).toEndWith(`; uaMajor=140; ${flags}`);
+    expect(message).not.toContain("en-US");
   });
 
   test("on the production default, 1357001 names the Chrome helper's target and the UA's major", async () => {
@@ -53,7 +72,9 @@ describe("what a GraphQL failure says", () => {
       await adapter.close();
     }
 
-    expect(message).toEndWith("; transport=curl/chrome154; uaMajor=159]");
+    expect(message).toEndWith(
+      "; transport=curl/chrome154; uaMajor=159; headerValues=browser; fetchAccept=browser]",
+    );
   });
 
   test("1357001 says whether the login browser's own request sent the same __dyn and __csr, never the values", async () => {
@@ -70,7 +91,7 @@ describe("what a GraphQL failure says", () => {
     }
 
     expect(message).toEndWith(
-      "; envelope v3; dynEqual no; csrEqual yes; transport=bun; uaMajor=140]",
+      "; envelope v3; dynEqual no; csrEqual yes; transport=bun; uaMajor=140; headerValues=browser; fetchAccept=browser]",
     );
     expect(message).not.toContain(PAGE.dyn);
     expect(message).not.toContain(PAGE.csr);

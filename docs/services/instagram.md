@@ -58,15 +58,27 @@ inbox page's config entries, plus the `__user`, `jazoest` and `__comet_req` quer
 - **Cookies.** Every request sends the whole `instagram.com` cookie jar of the browser login (`cookieJar`), and every
   cookie Instagram sets is merged into it and saved; an expired one is dropped. Older logins send the session and
   device cookies instead.
-- **Client hints.** `sec-ch-ua`, `sec-ch-ua-mobile` and `sec-ch-ua-platform` come from the browser's
-  `navigator.userAgentData` (`clientHints`), else from the user agent; `sec-ch-prefers-color-scheme: light` is sent
-  too. The full version list and platform version are not, because the stored data cannot give them.
+- **Client hints.** `sec-ch-ua`, `sec-ch-ua-mobile` and `sec-ch-ua-platform` come from the login browser's
+  `navigator.userAgentData` (`clientHints`), read once on its first HTTPS page, and `sec-ch-prefers-color-scheme`
+  from its `prefers-color-scheme` media query; `dpr` falls back to its `devicePixelRatio`, `viewport-width` (the
+  `wd` cookie's width) to its `innerWidth`, and `X-IG-Max-Touch-Points` is its `navigator.maxTouchPoints`. A session without stored hints sends no `sec-ch-ua*`
+  at all; none is ever made up from the user agent. The full version list and platform version are not sent,
+  because the stored data cannot give them.
+- **Accept and language.** A page load sends the `accept` and `accept-language` the login browser sent on its own
+  inbox navigation, and a GraphQL call the `accept` of that page's first GraphQL `fetch` (`headerValues`, recorded
+  passively at login; Chrome's `*/*` when the page sent none). The WebSocket upgrade sends the same
+  `accept-language`.
+- **Sessions stored before #97** lack those values. They keep working with Chrome's own defaults (the navigation
+  `accept` with `image/jxl`, `*/*` for a `fetch`, `en-US,en;q=0.9`, no client hints), log
+  `인스타 연결을 새로 하면 브라우저와 같은 헤더를 보내요. /연결 인스타 를 다시 해 주세요` once, and a `1357001` message
+  says `headerValues=default` (else `browser`) and `fetchAccept=default` or `browser`, with no value. The next
+  browser login records the real values.
 
 Every call is then a form `POST` to `/api/graphql` with the page envelope and the operation, and the headers
 `X-CSRFToken`, `X-FB-LSD`, `X-FB-Friendly-Name`, `X-IG-App-ID` (the page's, else `936619743392459`),
-`X-ASBD-ID: 359341`, `X-IG-WWW-Claim`, `X-Mid` (the `mid` cookie, when there is one), `X-IG-Max-Touch-Points: 0`,
-`Origin`, `Referer` (`/direct/inbox/`), `Sec-Fetch-*` (empty, cors, same-origin) and `Accept: */*`, with the
-browser's user agent, the client hints and the cookie jar.
+`X-ASBD-ID: 359341`, `X-IG-WWW-Claim`, `X-Mid` (the `mid` cookie, when there is one), `X-IG-Max-Touch-Points`,
+`Origin`, `Referer` (`/direct/inbox/`), `Sec-Fetch-*` (empty, cors, same-origin) and the browser's `Accept`, with
+the browser's user agent, language, client hints and the cookie jar.
 
 | Field                                                       | Value                                                                        |
 | ----------------------------------------------------------- | ---------------------------------------------------------------------------- |
@@ -271,14 +283,18 @@ travels both ways, so Instagram's `4003` still ends the session as described und
 `upgrade HTTP <status>`. A helper that stops ends every open socket as a dropped connection, and the usual
 reconnect takes over.
 
-The templates come from the fingerprint proof: names and order only, from 20 headless runs of Aside
+The templates come from the fingerprint proof: names and order, from 20 headless runs of Aside
 2.0.2651.161 (Chrome 159.0.8154.109) on fresh temporary profiles with every host mapped to 127.0.0.1, each launch
 inside a `sandbox-exec` profile that keeps Aside's updater asleep and the network on localhost, committed in
 `src/services/instagram/chrome/expected-client.json`. The same runs compared TLS and HTTP/2 against termsg's
 helper: JA4, JA3N, Akamai's HTTP/2 string, ALPS and each request kind's HEADERS weight (set per kind with
 `CURLOPT_STREAM_WEIGHT`) are equal; the one difference (Chrome chains a request to a still-open stream, which
 libcurl can no longer express) is in [known differences](instagram-fingerprint/known-differences.md); the
-WebSocket upgrade matches in full. CI replays termsg's page load, GraphQL request and
+WebSocket upgrade matches in full. Since #97 the proof also compares the non-secret header values per request kind
+(`accept`, `accept-language`, the client hints, `sec-fetch-*`, `user-agent` and the like): termsg is driven by
+what the login's own capture code read in the same headless Aside, and every value equals Aside's. The one
+value that differs in a real login, the browser's own navigation `viewport-width` under the desktop layout, is
+explained there. CI replays termsg's page load, GraphQL request and
 WebSocket upgrade against a local front that closes any non-Chrome ClientHello and compares them with that record. Only HTTP/2 is
 used: no HTTP/3 or QUIC, which matches a Chrome whose QUIC is unavailable.
 
@@ -355,12 +371,19 @@ follows that reading of the protocol, not that Instagram behaves the same; your 
    `/direct/inbox/`, `/direct/t/<id>/` or `/accounts/onetap/`, read from the page's own navigations) **and**
    `sessionid`, `csrftoken` and `ds_user_id` are all set for `instagram.com`. The cookies alone do not end it.
 4. termsg then opens `https://www.instagram.com/direct/inbox/` once with those cookies and the browser's own
-   user agent, while the window is still open:
+   user agent, client hints and the `accept` and `accept-language` of the window's current page, while the window
+   is still open:
    - the inbox page: termsg reads that page in the login window itself. It opens `/direct/inbox/` there (unless it is already there),
      waits for the page's load event, and reads the document the browser received (else the page's JSON scripts).
      It keeps the page's request tokens and ids (`pageConfig`), every `instagram.com` cookie of the browser at that
-     moment (`cookieJar`) and the browser's `navigator.userAgentData` (`clientHints`). From the login page on, termsg
-     only listens to the window's network requests (`Network.requestWillBeSent`): if the inbox document it reads
+     moment (`cookieJar`), the browser's `navigator.userAgentData` with its touch points, pixel ratio and color
+     scheme (`clientHints`, read once on the first tick the window shows an HTTPS page of the login's site, before
+     the inbox check, and again on later ticks until it can be read; a login that never reads it stops with
+     `브라우저에서 크롬 정보를 읽지 못했어요. /연결 인스타 를 다시 해 주세요`), and the `accept` and `accept-language`
+     the inbox navigation and its first GraphQL `fetch` sent (`headerValues`). From the login page on, termsg
+     only listens to the window's network requests (`Network.requestWillBeSent` and
+     `Network.requestWillBeSentExtraInfo`, keeping only `accept`, `accept-language` and
+     `sec-ch-prefers-color-scheme`; no cookie or token is copied, stored or logged): if the inbox document it reads
      sent a GraphQL `POST` of its own, `pageConfig` also records whether that request's `__dyn` and `__csr`
      equal the ones termsg computes from the same page, as two yes/no flags. Where the window lands decides
      the rest: a challenge or checkpoint is handled as below, `/accounts/onetap/` opens the inbox once more, a second
@@ -379,8 +402,8 @@ follows that reading of the protocol, not that Instagram behaves the same; your 
    (the account check and the risk notice).
 
 The browser login keeps `pageConfig` and `cookieJar` as hidden secrets (JSON, in the credential store like the other
-secrets; a realistic jar is well under 2 KB), and the browser's user agent and `clientHints` as hidden fields in
-`config.json`. It also keeps, as before, the optional cookies `mid`, `ig_did`, `datr`, `shbid`, `shbts` and `rur` as
+secrets; a realistic jar is well under 2 KB), and the browser's user agent, `clientHints` and `headerValues` as
+hidden fields in `config.json`. It also keeps, as before, the optional cookies `mid`, `ig_did`, `datr`, `shbid`, `shbts` and `rur` as
 `deviceCookies`, which older logins rely on. Every Instagram request then uses that user agent and web GraphQL, and
 sends the whole jar. When Instagram sets a cookie, termsg merges it into the jar and saves the jar (and `csrftoken`
 as its own secret); saves happen one at a time and always end with the latest state. The next browser login sets

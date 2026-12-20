@@ -1,6 +1,16 @@
 import type { Front, SeenConnection, SeenRequest } from "./front.ts";
 import { akamai } from "./h2-frames.ts";
 
+/**
+ * The header values termsg may send unlike Aside, per request kind; each would have its reason in
+ * `docs/services/instagram-fingerprint/known-differences.md`. Every other value must be equal.
+ */
+export const KNOWN_VALUE_DIFFERENCES: Readonly<Record<string, readonly string[]>> = {
+  document: [],
+  graphql: [],
+  websocket: [],
+};
+
 /** One request kind of one run: its connection's TLS and HTTP/2 facts and its header names. */
 export interface KindRecord {
   readonly ja4: string;
@@ -13,6 +23,8 @@ export interface KindRecord {
   readonly headersPriority: string;
   /** Header names after the pseudo-headers, in wire order, a split cookie once per field. */
   readonly names: readonly string[];
+  /** The non-secret headers' values (`VALUE_NAMES`), as one JSON object sorted by name. */
+  readonly values: string;
 }
 
 export interface RunRecord {
@@ -62,6 +74,9 @@ const kindOf = (
         ? ""
         : (h2.headersPriority.find(([stream]) => stream === request.stream)?.[1] ?? "unseen"),
     names: request.names.filter((name) => !name.startsWith(":")),
+    values: JSON.stringify(
+      Object.fromEntries(Object.entries(request.values).toSorted(([a], [b]) => a.localeCompare(b))),
+    ),
   };
 };
 
@@ -90,7 +105,16 @@ export function runRecord(front: Front, zstd: boolean): RunRecord {
 /** Every distinct value a field took over the runs, in first-seen order. */
 export type Summary = Readonly<Record<string, readonly string[]>>;
 
-const KIND_FIELDS = ["ja4", "ja3n", "alps", "alpn", "akamai", "headersPriority", "names"] as const;
+const KIND_FIELDS = [
+  "ja4",
+  "ja3n",
+  "alps",
+  "alpn",
+  "akamai",
+  "headersPriority",
+  "names",
+  "values",
+] as const;
 
 /** The runs folded into distinct values per `kind.field`, plus how many extension orders came. */
 export function summarize(runs: readonly RunRecord[]): Summary {
@@ -116,4 +140,42 @@ export function summarize(runs: readonly RunRecord[]): Summary {
       key.endsWith(".extensionOrder") ? [key, [String(values.size)]] : [key, [...values]],
     ),
   );
+}
+
+/** Each distinct value set a kind sent over the runs, by header name. */
+export const parsedValues = (summary: Summary, kind: string): Record<string, string>[] =>
+  (summary[`${kind}.values`] ?? []).map((text) => {
+    const parsed: unknown = JSON.parse(text);
+    return typeof parsed === "object" && parsed !== null
+      ? Object.fromEntries(Object.entries(parsed).map(([name, value]) => [name, String(value)]))
+      : {};
+  });
+
+/**
+ * Every header value of the compared kinds (a page load, a GraphQL `fetch`, the WebSocket upgrade)
+ * that is not the same in every run of both clients, as `kind name: Aside … / termsg …`, unless
+ * `known` lists it. A name only one side sent counts as a difference too.
+ */
+export function valueDifferences(
+  aside: Summary,
+  termsg: Summary,
+  known: Readonly<Record<string, readonly string[]>> = KNOWN_VALUE_DIFFERENCES,
+): string[] {
+  return Object.keys(known).flatMap((kind) => {
+    if (parsedValues(aside, kind).length === 0 || parsedValues(termsg, kind).length === 0) {
+      return [`${kind}: not recorded for both clients`];
+    }
+    const runs = [...parsedValues(aside, kind), ...parsedValues(termsg, kind)];
+    const names = new Set(runs.flatMap((run) => Object.keys(run)));
+    const show = (runsOf: Record<string, string>[], name: string) =>
+      [...new Set(runsOf.map((run) => run[name] ?? "(none)"))].join(" | ");
+    return [...names]
+      .toSorted()
+      .filter((name) => !(known[kind] ?? []).includes(name))
+      .filter((name) => new Set(runs.map((run) => run[name])).size !== 1)
+      .map(
+        (name) =>
+          `${kind} ${name}: Aside ${show(parsedValues(aside, kind), name)} / termsg ${show(parsedValues(termsg, kind), name)}`,
+      );
+  });
 }

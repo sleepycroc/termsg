@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { COOKIES } from "../mock.test-support.ts";
+import { orderedHeaders } from "../chrome/templates.ts";
 import { igSession } from "../profile.ts";
 import { browserHeaders, documentHeaders } from "./browser-headers.ts";
 
@@ -18,40 +19,77 @@ const session = (more: Record<string, string> = {}) =>
   igSession({ ...COOKIES, userAgent: MAC, ...more });
 
 describe("the headers of a browser login's requests", () => {
-  test("take sec-ch-ua from the stored client hints, never the high-entropy ones", () => {
-    const headers = browserHeaders(session({ clientHints: JSON.stringify(HINTS) }));
+  test("take sec-ch-ua and the color scheme from the stored client hints, never the high-entropy ones", () => {
+    const stored = { ...HINTS, maxTouchPoints: 0, devicePixelRatio: 2, colorScheme: "dark" };
+    const headers = browserHeaders(session({ clientHints: JSON.stringify(stored) }));
     expect(headers).toMatchObject({
       "sec-ch-ua": '"Chromium";v="141", "Aside";v="141", "Not?A_Brand";v="8"',
       "sec-ch-ua-mobile": "?0",
       "sec-ch-ua-platform": '"macOS"',
-      "sec-ch-prefers-color-scheme": "light",
+      "sec-ch-prefers-color-scheme": "dark",
+      dpr: "2",
     });
     expect(Object.keys(headers)).not.toContain("sec-ch-ua-full-version-list");
     expect(Object.keys(headers)).not.toContain("sec-ch-ua-platform-version");
   });
 
-  test.each([
-    [MAC, '"macOS"'],
-    ["Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/139.0.0.0", '"Windows"'],
-    ["Mozilla/5.0 (X11; Linux x86_64) Chrome/139.0.0.0", '"Linux"'],
-    ["Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) Chrome/139.0.0.0", '"Chrome OS"'],
-  ])("derive the hints of an older credential from its UA: %s", (userAgent, platform) => {
-    const major = /Chrome\/(\d+)/.exec(userAgent)?.[1] ?? "";
-    expect(browserHeaders(igSession({ ...COOKIES, userAgent }))).toMatchObject({
-      "sec-ch-ua": `"Not-A.Brand";v="99", "Google Chrome";v="${major}", "Chromium";v="${major}"`,
-      "sec-ch-ua-mobile": "?0",
-      "sec-ch-ua-platform": platform,
-    });
-  });
-
-  test("send no client hints for a UA without a Chrome version, or hints with a quote", () => {
+  test("a web session without stored hints sends no sec-ch-ua* at all, never a list made from its UA (#97 R6)", () => {
     const quoted = { ...HINTS, platform: 'mac"OS' };
     for (const headers of [
-      browserHeaders(igSession({ ...COOKIES, userAgent: "Mozilla/5.0 (Fake) FakeBrowser/1.0" })),
-      browserHeaders(session({ clientHints: JSON.stringify(quoted), userAgent: "Mozilla/5.0" })),
+      browserHeaders(session()),
+      documentHeaders(session()),
+      browserHeaders(session({ clientHints: JSON.stringify(quoted) })),
     ]) {
       expect(Object.keys(headers).filter((key) => key.startsWith("sec-ch"))).toEqual([]);
     }
+  });
+
+  test("the helper's templates take a request without the sec-ch-ua* names, and still refuse an unknown one", () => {
+    const page = new Headers(documentHeaders(session()));
+    const sent = orderedHeaders(page, "GET", 0).map(([name]) => name);
+    expect(sent.filter((name) => name.startsWith("sec-ch"))).toEqual([]);
+    expect(sent).toContain("accept-language");
+
+    const api = new Headers({ ...browserHeaders(session()), "sec-fetch-mode": "cors" });
+    expect(orderedHeaders(api, "POST", 1).map(([name]) => name)).toContain("x-asbd-id");
+
+    page.set("x-unknown", "1");
+    expect(() => orderedHeaders(page, "GET", 0)).toThrow(
+      "인스타 크롬 헤더 템플릿에 없는 헤더예요: x-unknown",
+    );
+  });
+
+  test("take accept and accept-language from the stored values, else Chrome's accept and en-US", () => {
+    const values = {
+      navigationAccept: "text/html,image/jxl,*/*;q=0.8",
+      fetchAccept: "application/json",
+      acceptLanguage: "ko-KR,ko;q=0.9",
+    };
+    const stored = session({ headerValues: JSON.stringify(values) });
+    expect(documentHeaders(stored)).toMatchObject({
+      accept: values.navigationAccept,
+      "accept-language": values.acceptLanguage,
+    });
+    expect(browserHeaders(stored)["accept-language"]).toBe(values.acceptLanguage);
+    expect(documentHeaders(session())).toMatchObject({
+      accept:
+        "text/html,application/xhtml+xml,application/xml;q=0.9,image/jxl,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7",
+      "accept-language": "en-US,en;q=0.9",
+    });
+    const broken = session({
+      headerValues: JSON.stringify({ ...values, acceptLanguage: "a\r\nb" }),
+    });
+    expect(documentHeaders(broken)["accept-language"]).toBe("en-US,en;q=0.9");
+  });
+
+  test("take viewport-width from the wd cookie, else the browser's innerWidth, else 1920", () => {
+    const hints = JSON.stringify({ ...HINTS, innerWidth: 1366 });
+    const jar = JSON.stringify({ ...COOKIES, wd: "1440x900" });
+    expect(browserHeaders(session({ clientHints: hints, cookieJar: jar }))["viewport-width"]).toBe(
+      "1440",
+    );
+    expect(documentHeaders(session({ clientHints: hints }))["viewport-width"]).toBe("1366");
+    expect(browserHeaders(session())["viewport-width"]).toBe("1920");
   });
 
   test("take dpr and viewport-width from the dpr and wd cookies, else 1 and 1920", () => {
@@ -69,8 +107,6 @@ describe("the headers of a browser login's requests", () => {
   test("a document request is a top-level navigation without API headers", () => {
     const headers = documentHeaders(session());
     expect(headers).toMatchObject({
-      accept:
-        "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7",
       "sec-fetch-dest": "document",
       "sec-fetch-mode": "navigate",
       "sec-fetch-site": "none",

@@ -41,6 +41,7 @@ const headFor = (url: string) => {
     url,
     cookie: "a=1; b=2",
     userAgent: UA,
+    acceptLanguage: "en-US,en;q=0.9",
     page: { appId: "1", viewerFbid: "2", deviceId: "3" },
     seqId: 0n,
     seqAtMs: 0,

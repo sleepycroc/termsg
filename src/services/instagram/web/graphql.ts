@@ -4,7 +4,13 @@ import { uaMajor } from "../chrome/target.ts";
 import { classify } from "../failure.ts";
 import type { PageConfig, StoredPage } from "../realtime/page-config.ts";
 import type { JsonObject } from "../wire.ts";
-import { browserHeaders } from "./browser-headers.ts";
+import {
+  browserHeaders,
+  fetchAcceptOf,
+  headerValueFlags,
+  maxTouchPointsOf,
+  type HeaderSource,
+} from "./browser-headers.ts";
 import { envelope, type Envelope } from "./envelope.ts";
 import { answerOf, CODE, notJson, parseBody, settle, type Diagnosis } from "./graphql-answer.ts";
 import type { PageHolder } from "./page.ts";
@@ -33,12 +39,16 @@ const seen = (flag: boolean | undefined): string => (flag === undefined ? "unsee
  * What a 1357001 message says about the request, as yes/no only: whether `av` was sent and equals
  * `USER_ID`, whether `__user` is the Instagram pk and came from `__eqmc`, the config version, and
  * whether the login browser's own request sent the same `__dyn` / `__csr` (`unseen` when unknown),
- * and which network stack sent it with the UA's Chrome major (no value of any of them).
+ * which network stack sent it with the UA's Chrome major, and whether the header values are the
+ * login browser's or Chrome's defaults (no value of any of them).
  */
 function actorFlags(
   fields: Envelope,
   page: StoredPage,
-  session: { readonly dsUserId: string; readonly userAgent: string },
+  session: { readonly dsUserId: string; readonly userAgent: string } & Pick<
+    HeaderSource,
+    "hints" | "values"
+  >,
   transport: string,
 ): string[] {
   const { av, __user: user } = fields;
@@ -53,6 +63,7 @@ function actorFlags(
     `csrEqual ${seen(page.csrEqual)}`,
     `transport=${transport}`,
     `uaMajor=${uaMajor(session.userAgent) ?? "-"}`,
+    ...headerValueFlags(session),
   ];
 }
 
@@ -97,7 +108,7 @@ export function graphqlClient(deps: {
       }),
       headers: {
         ...browserHeaders(cell.get()),
-        Accept: "*/*",
+        Accept: fetchAcceptOf(cell.get()),
         "Content-Type": "application/x-www-form-urlencoded",
         "X-CSRFToken": cell.get().csrftoken,
         "X-FB-LSD": page.lsd,
@@ -105,7 +116,7 @@ export function graphqlClient(deps: {
         "X-IG-App-ID": page.webAppId ?? WEB_APP_ID,
         "X-IG-WWW-Claim": claim,
         ...(mid === undefined ? {} : { "X-Mid": mid }),
-        "X-IG-Max-Touch-Points": "0",
+        "X-IG-Max-Touch-Points": maxTouchPointsOf(cell.get()),
         Origin: WEB_ORIGIN,
         Referer: `${WEB_ORIGIN}/direct/inbox/`,
         "Sec-Fetch-Dest": "empty",

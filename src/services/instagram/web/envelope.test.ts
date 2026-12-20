@@ -3,7 +3,7 @@ import { chatId } from "../../../core/types.ts";
 import { createInstagramAdapter } from "../adapter.ts";
 import { COOKIES } from "../mock.test-support.ts";
 import { envelope, webSessionId } from "./envelope.ts";
-import { BOB_THREAD, startWebSession, type WebSession } from "./session.test-support.ts";
+import { BOB_THREAD, startWebSession, WEB_HINTS, type WebSession } from "./session.test-support.ts";
 import { NOT_LOGGED_IN } from "./slide-envelope.test-support.ts";
 import { PAGE, storedFixture } from "./slide-fixtures.test-support.ts";
 import { GRAPHQL_PATH } from "./slide-mock.test-support.ts";
@@ -77,13 +77,17 @@ describe("the GraphQL form of a browser login's session", () => {
     expect(retry?.["__s"]).not.toBe(first?.["__s"]);
   });
 
-  test("carries x-mid from the mid cookie and X-IG-Max-Touch-Points 0", async () => {
+  test("carries x-mid from the mid cookie and X-IG-Max-Touch-Points from the browser, else 0", async () => {
     s = await startWebSession();
     await s.adapter().listChats();
-
     const [request] = s.mock.requestsTo(GRAPHQL_PATH);
     expect(request?.headers.get("x-mid")).toBe("mid-1");
-    expect(request?.headers.get("x-ig-max-touch-points")).toBe("0");
+    expect(request?.headers.get("x-ig-max-touch-points")).toBe(String(WEB_HINTS.maxTouchPoints));
+    await s.stop();
+
+    s = await startWebSession(undefined, {});
+    await s.adapter().listChats();
+    expect(s.mock.requestsTo(GRAPHQL_PATH)[0]?.headers.get("x-ig-max-touch-points")).toBe("0");
   });
 
   test("sends no x-mid without a mid cookie", async () => {

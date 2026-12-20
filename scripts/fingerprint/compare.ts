@@ -1,4 +1,8 @@
-import type { Summary } from "../../src/services/instagram/chrome/proof/record.ts";
+import {
+  KNOWN_VALUE_DIFFERENCES,
+  parsedValues,
+  type Summary,
+} from "../../src/services/instagram/chrome/proof/record.ts";
 
 const KINDS = ["document", "graphql", "websocket", "resumed"] as const;
 const COMPONENTS = [
@@ -66,6 +70,7 @@ export function comparison(aside: Summary, termsg: Summary): string {
       `| ${kind} | header order | ${pending ? `${namesOf(aside, kind).length} names` : a} | ${t} | ${verdict} |`,
     );
   }
+  rows.push(...valueRows(aside, termsg));
   for (const [label, key] of [
     ["cookie fields on the document (split per crumb)", "cookieFields"],
     ["document and GraphQL on one h2 connection", "sameConnection"],
@@ -76,6 +81,25 @@ export function comparison(aside: Summary, termsg: Summary): string {
     rows.push(`| all | ${label} | ${show(aside[key])} | ${show(termsg[key])} | ${verdict} |`);
   }
   return `${rows.join("\n")}\n`;
+}
+
+/** Each compared kind's non-secret header values (#97 H3), one row per name. */
+function valueRows(aside: Summary, termsg: Summary): string[] {
+  return Object.keys(KNOWN_VALUE_DIFFERENCES).flatMap((kind) => {
+    const ours = parsedValues(termsg, kind);
+    const chrome = parsedValues(aside, kind);
+    const names = [...new Set([...chrome, ...ours].flatMap((run) => Object.keys(run)))].toSorted();
+    return names.map((name) => {
+      const a = [...new Set(chrome.map((run) => run[name] ?? "(none)"))];
+      const t = [...new Set(ours.map((run) => run[name] ?? "(none)"))];
+      const verdict = same(a, t)
+        ? "yes"
+        : KNOWN_VALUE_DIFFERENCES[kind]?.includes(name) === true
+          ? "no (known difference)"
+          : "no";
+      return `| ${kind} | value of ${name} | ${show(a)} | ${show(t)} | ${verdict} |`;
+    });
+  });
 }
 
 interface Template {

@@ -260,7 +260,7 @@ export async function cookieLogin<T>(
           cause: error,
         });
       });
-      const state = { url: pages.url(targetId), cookies: cookiesOf(await race(read)) };
+      const state = { cookies: cookiesOf(await race(read)), url: pages.url(targetId) };
       const value = await race(options.done(state, session));
       if (value !== undefined) return { value, userAgent };
     }

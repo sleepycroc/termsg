@@ -62,22 +62,46 @@ export async function requestDesktopLayout(session: CdpSession): Promise<void> {
   });
 }
 
-/** `navigator.userAgentData`'s low-entropy part as JSON, or `""` for a browser without it. */
+export const BROWSER_INFO_TEXT =
+  "브라우저에서 크롬 정보를 읽지 못했어요. /연결 인스타 를 다시 해 주세요";
+
+/**
+ * `navigator.userAgentData`'s low-entropy part with the page's touch points, pixel ratio, inner
+ * width and color scheme as JSON, or `""` where the page has no `userAgentData` (about:blank, plain
+ * http).
+ */
 export const CLIENT_HINTS = `(() => {
   const data = navigator.userAgentData;
-  return data ? JSON.stringify({ brands: data.brands, platform: data.platform, mobile: data.mobile }) : "";
+  return data ? JSON.stringify({
+    brands: data.brands,
+    platform: data.platform,
+    mobile: data.mobile,
+    maxTouchPoints: navigator.maxTouchPoints,
+    devicePixelRatio: window.devicePixelRatio,
+    innerWidth: window.innerWidth,
+    colorScheme: matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light",
+  }) : "";
 })()`;
 
-/** The live browser's UA and client hints, which the login's requests carry as they are. */
-export async function uaHints(
-  session: CdpSession,
-): Promise<{ readonly userAgent: string | undefined; readonly hints: ClientHints | undefined }> {
+/** The live browser's UA, which the login's requests carry as it is; valid on about:blank. */
+export async function liveUserAgent(session: CdpSession): Promise<string | undefined> {
   const userAgent = await evaluate(session, "navigator.userAgent");
-  const hints = await evaluate(session, CLIENT_HINTS);
-  return {
-    userAgent: typeof userAgent === "string" && userAgent !== "" ? userAgent : undefined,
-    hints: parseClientHints(typeof hints === "string" ? hints : undefined),
-  };
+  return typeof userAgent === "string" && userAgent !== "" ? userAgent : undefined;
+}
+
+/**
+ * The live page's client hints with its touch points, pixel ratio, inner width and color scheme
+ * (#97 R3), or `undefined` when the page cannot give them all; read on an HTTPS page only.
+ */
+export async function readClientHints(session: CdpSession): Promise<ClientHints | undefined> {
+  const text = await evaluate(session, CLIENT_HINTS);
+  const hints = parseClientHints(typeof text === "string" ? text : undefined);
+  const complete =
+    hints?.maxTouchPoints !== undefined &&
+    hints.devicePixelRatio !== undefined &&
+    hints.innerWidth !== undefined &&
+    hints.colorScheme !== undefined;
+  return complete ? hints : undefined;
 }
 
 export async function watchNavigations(

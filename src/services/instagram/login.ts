@@ -8,17 +8,21 @@ import {
   type LoginState,
 } from "../../auth/cookie-login.ts";
 import type { Credentials, LoginContext, LoginMethod } from "../../core/adapter.ts";
+import { AdapterError } from "../../core/errors.ts";
 import { CHROME_WEB_FETCH, webClient, type WebFetch } from "./chrome/net.ts";
 import { chromeTarget } from "./chrome/target.ts";
 import { deviceCookiesOf, preloadCookies } from "./device.ts";
-import { inboxCapture } from "./login-capture.ts";
+import { inboxCapture, mainFrame } from "./login-capture.ts";
 import { browserEnvelope, MAX_POST_DATA } from "./login-envelope.ts";
+import { browserHeaderValues } from "./login-headers.ts";
 import { CHALLENGE_TEXT, checkInbox } from "./login-check.ts";
 import {
+  BROWSER_INFO_TEXT,
   DECLINE_COOKIES_SCRIPT,
   isLoggedInUrl,
+  liveUserAgent,
+  readClientHints,
   requestDesktopLayout,
-  uaHints,
   watchNavigations,
 } from "./login-page.ts";
 import type { ClientHints } from "./web/browser-headers.ts";
@@ -57,13 +61,32 @@ function loginWatch(login: InstagramLogin, ctx: LoginContext) {
   const web = login.webFetch ?? CHROME_WEB_FETCH;
   let capture: ReturnType<typeof inboxCapture> | undefined;
   let browser: ReturnType<typeof browserEnvelope> | undefined;
+  let sentValues: ReturnType<typeof browserHeaderValues> | undefined;
   let filled: Credentials | undefined;
+  const loginOrigin = new URL(login.url).origin;
+  /**
+   * The client hints and page traits, read once per login on the first tick whose page is HTTPS on
+   * the login's origin (about:blank has no `userAgentData`), and again on later ticks until they
+   * come (#97 R3, R8): a read that fails, or whose CDP call is rejected (the page navigating away
+   * mid-read), leaves them unread for the next tick. The inbox check needs them: without them by
+   * then, the login fails.
+   */
+  const readHints = async (state: LoginState, session: CdpSession) => {
+    if (hints !== undefined || !URL.canParse(state.url)) return;
+    const page = new URL(state.url);
+    if (page.protocol !== "https:" || page.origin !== loginOrigin) return;
+    hints = await readClientHints(session).catch(() => undefined);
+  };
 
   const challenge = async (session: CdpSession, target: string | undefined): Promise<undefined> => {
     inChallenge = true;
     ctx.show({ kind: "text", text: CHALLENGE_TEXT });
     if (target !== undefined) await session.call("Page.navigate", { url: target });
     return undefined;
+  };
+  const liveHints = () => {
+    if (hints === undefined) throw new AdapterError("unavailable", BROWSER_INFO_TEXT);
+    return hints;
   };
   const captured = async (
     state: LoginState,
@@ -75,6 +98,8 @@ function loginWatch(login: InstagramLogin, ctx: LoginContext) {
       now: Date.now,
       randomId: () => crypto.randomUUID(),
       browser: { match: (loaderId, page) => browser?.match(loaderId, page) ?? {} },
+      hints: liveHints,
+      sent: { of: (loaderId) => sentValues?.of(loaderId)?.values },
     });
     const step = await capture.step(state);
     if (step.kind === "wait") return undefined;
@@ -82,6 +107,7 @@ function loginWatch(login: InstagramLogin, ctx: LoginContext) {
     capture = undefined;
     if (step.kind === "challenge") return challenge(session, undefined);
     browser?.stop();
+    sentValues?.stop();
     const device = deviceCookiesOf(state.cookies, login.domain);
     const deviceField =
       Object.keys(device).length === 0 ? {} : { deviceCookies: JSON.stringify(device) };
@@ -110,25 +136,28 @@ function loginWatch(login: InstagramLogin, ctx: LoginContext) {
       await requestDesktopLayout(session);
       // From the first page on, so the capture can compare the inbox page's own GraphQL
       // __dyn/__csr with ours even when the browser opened the inbox itself; it only listens.
-      browser = browserEnvelope(session, new URL("/api/graphql", login.url));
+      const graphqlUrl = new URL("/api/graphql", login.url);
+      browser = browserEnvelope(session, graphqlUrl);
+      sentValues = browserHeaderValues(session, graphqlUrl);
       await session.call("Network.enable", { maxPostDataSize: MAX_POST_DATA });
-      const live = await uaHints(session);
-      userAgent = live.userAgent ?? userAgent;
-      hints = live.hints;
+      userAgent = (await liveUserAgent(session)) ?? userAgent;
     },
     async done(state: LoginState, session: CdpSession): Promise<Credentials | undefined> {
       if (capture !== undefined) return captured(state, session);
+      await readHints(state, session);
       const named = cookiesNamed(state.cookies, login.domain, SESSION_COOKIES);
       if (!checkDue || named === undefined || !isLoggedInUrl(url, login.url)) {
         return undefined;
       }
       checkDue = false;
+      const current = await mainFrame(session);
       const check = await checkInbox({
         loginUrl: login.url,
         domain: login.domain,
         cookies: state.cookies,
         userAgent,
-        hints,
+        hints: liveHints(),
+        values: sentValues?.of(current.loaderId)?.values,
         fetch: webClient(web, ctx.network, userAgent).fetch,
         signal: ctx.signal,
       });
@@ -150,6 +179,7 @@ export function browserLogin(login: InstagramLogin): LoginMethod {
       "pageConfig",
       "cookieJar",
       "clientHints",
+      "headerValues",
     ],
     skips: [],
     provider: () => undefined,

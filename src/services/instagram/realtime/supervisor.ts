@@ -2,6 +2,7 @@ import { AdapterError } from "../../../core/errors.ts";
 import type { PollTiming } from "../poller.ts";
 import type { SessionCell } from "../api.ts";
 import { cookieHeader } from "../profile.ts";
+import { acceptLanguageOf } from "../web/browser-headers.ts";
 import type { GraphqlClient } from "../web/graphql.ts";
 import type { PageHolder } from "../web/page.ts";
 import { WEB_ENDPOINTS, type WebEndpoints } from "../web/protocol.ts";
@@ -101,6 +102,7 @@ async function attempt(
     url: gateway,
     cookie: cookieHeader(deps.cell.get()),
     userAgent: deps.cell.get().userAgent,
+    acceptLanguage: acceptLanguageOf(deps.cell.get()),
     page,
     seqId: cursor.seq.id,
     seqAtMs: cursor.seq.atMs,

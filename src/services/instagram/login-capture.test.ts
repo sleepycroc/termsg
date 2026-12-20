@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { PAGE_HINTS, PAGE_LANGUAGE, PAGE_SENT } from "./fake-page.test-support.ts";
 import { INBOX_NOT_OPENED_TEXT, ONETAP_TEXT } from "./login-capture.ts";
 import { CHALLENGE_TEXT, SUSPENDED_TEXT } from "./login-check.ts";
 import {
@@ -77,9 +78,10 @@ describe("the login reads the inbox page in its own browser", () => {
       ...DEVICE,
       wd: "800x600",
     });
-    expect(JSON.parse(filled["clientHints"] ?? "")).toMatchObject({
-      platform: "macOS",
-      mobile: false,
+    expect(JSON.parse(filled["clientHints"] ?? "")).toEqual(PAGE_HINTS);
+    expect(JSON.parse(filled["headerValues"] ?? "")).toEqual({
+      navigationAccept: PAGE_SENT.navigationAccept,
+      acceptLanguage: PAGE_LANGUAGE,
     });
     // During a connect the log is the owner's screen: a successful capture leaves it empty.
     expect(run.logs).toEqual([]);
@@ -142,11 +144,6 @@ describe("the login reads the inbox page in its own browser", () => {
     });
     expect(JSON.parse(filledOf(run)["pageConfig"] ?? "")).toMatchObject({ dtsg: "dtsg-qa" });
     expect(run.page.read).toEqual([INBOX]);
-  });
-
-  test("a browser without userAgentData stores no client hints", async () => {
-    const run = await runLogin({ navigations: FROM_HOME, page: { hints: null } });
-    expect(Object.keys(filledOf(run))).not.toContain("clientHints");
   });
 });
 
