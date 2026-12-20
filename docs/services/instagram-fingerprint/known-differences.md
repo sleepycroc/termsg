@@ -4,23 +4,25 @@ Recorded on 2026-12-20 (UTC) with `bun scripts/fingerprint/record.ts <out> 20` o
 Aside 2.0.2651.161 (Chrome/159.0.8154.109) and 20 runs of termsg's web client with the Chrome switch on (the
 helper, libcurl-impersonate v2.4.2, target `chrome154`). Both ran against the local fingerprint front on
 127.0.0.1 (`src/services/instagram/chrome/proof/`). Only header names and their order were kept; no value was
-stored. Nothing touched Instagram or any other remote host.
+stored. This record (2026-12-21 00:14:50–00:15:09 KST) ran every Aside launch contained (see
+[Containment](#containment)), and a read-only guard showed none of the owner's watched files changed. Earlier
+recordings were not contained; see [Disclosure](#disclosure).
 
 The human-readable capture is [aside-159.json](aside-159.json). CI compares termsg against the committed
 [expected-client.json](../../../src/services/instagram/chrome/expected-client.json), never against Aside.
 
 ## Does `chrome154` equal the current Aside major?
 
-| component                                   | Aside 159                                                               | termsg `chrome154`                     | equal?                       |
-| ------------------------------------------- | ----------------------------------------------------------------------- | -------------------------------------- | ---------------------------- |
-| JA4, fresh connection                       | `t13d1517h2_8daaf6152771_cb7bf5808d99`                                  | `t13d1517h2_8daaf6152771_cb7bf5808d99` | yes                          |
-| JA4, resumed connection (PSK)               | `t13d1518h2_8daaf6152771_e2d80978ab2e`                                  | `t13d1518h2_8daaf6152771_e2d80978ab2e` | yes                          |
-| JA3N, fresh / resumed                       | `bd4930bd9b000ee684830e44bab76fdf` / `fc2a28e7510947164c2a939bf8fd762d` | same                                   | yes                          |
-| Akamai H2                                   | `1:65536;2:0;4:6291456;6:262144\|15663105\|0\|m,a,s,p`                  | same                                   | yes                          |
-| ALPS codepoint                              | `44cd` (new)                                                            | `44cd`                                 | yes                          |
-| HEADERS priority, page load                 | `1:0:255` (20 of 20 runs)                                               | `1:0:255`                              | yes                          |
-| HEADERS priority, GraphQL `fetch`           | `1:0:219` (19 of 20 runs), `1:3:219` (1 of 20)                          | `1:0:219`                              | yes on stream 0; see 1 below |
-| HEADERS priority, `fetch` after a reconnect | `1:0:219` (20 of 20 runs)                                               | `1:0:219`                              | yes                          |
+| component                                   | Aside 159                                                               | termsg `chrome154`                     | equal?                                                       |
+| ------------------------------------------- | ----------------------------------------------------------------------- | -------------------------------------- | ------------------------------------------------------------ |
+| JA4, fresh connection                       | `t13d1517h2_8daaf6152771_cb7bf5808d99`                                  | `t13d1517h2_8daaf6152771_cb7bf5808d99` | yes                                                          |
+| JA4, resumed connection (PSK)               | `t13d1518h2_8daaf6152771_e2d80978ab2e`                                  | `t13d1518h2_8daaf6152771_e2d80978ab2e` | yes                                                          |
+| JA3N, fresh / resumed                       | `bd4930bd9b000ee684830e44bab76fdf` / `fc2a28e7510947164c2a939bf8fd762d` | same                                   | yes                                                          |
+| Akamai H2                                   | `1:65536;2:0;4:6291456;6:262144\|15663105\|0\|m,a,s,p`                  | same                                   | yes                                                          |
+| ALPS codepoint                              | `44cd` (new)                                                            | `44cd`                                 | yes                                                          |
+| HEADERS priority, page load                 | `1:0:255` (20 of 20 runs)                                               | `1:0:255`                              | yes                                                          |
+| HEADERS priority, GraphQL `fetch`           | `1:0:219` (19 of 20 runs), `1:3:219` (1 of 20)                          | `1:0:219`                              | yes on stream 0; see 1 below                                 |
+| HEADERS priority, `fetch` after a reconnect | `1:0:219` (20 of 20 runs here; an earlier record saw `1:1:219`)         | `1:0:219`                              | yes on stream 0; chaining can also happen there, see 1 below |
 
 Also equal: the extension order is shuffled on every connection by both (20 distinct orders in 20 runs each),
 the cookie goes out as one field per crumb, a document load and a GraphQL request share one h2 connection, a
@@ -47,6 +49,36 @@ and of a GraphQL request come in the same order.
    D8), a recorded deviation.
 3. **HTTP/3.** termsg speaks h2 only (D12), as a Chrome whose QUIC is unavailable does.
 
+## Containment
+
+A headless Aside wakes its updater: the browser looks up the updater's Mach services
+(`at.studio.AsideUpdater.update`, `at.studio.AsideUpdater.update-internal.<version>`), launchd starts
+`AsideUpdater --server` outside the browser, and that process ignores `--host-resolver-rules` and
+`--disable-background-networking`: it sends Omaha update checks to `browser-omaha.aside.com` and writes
+`updater.log`, `updater_history.jsonl` and `prefs.json` under `~/Library/Application Support/Aside/AsideUpdater`.
+Refused the lookup, the browser starts the updater itself through `AsideUpdater.app/Contents/Helpers/launcher`.
+
+So every launch goes through `scripts/fingerprint/launch.ts`: `sandbox-exec` with `(allow default)`, `deny
+mach-lookup` for `^at.studio.AsideUpdater`, `^at.studio.AsideKeystone` and
+`^at.studio.AsideBrowser.UpdaterPrivilegedHelper`, `deny process-exec` and `deny file-write*` under
+`~/Library/Application Support/Aside`, and `deny network-outbound` except `localhost`. Chrome's own helper sandbox
+cannot start inside it (`forbidden-sandbox-reinit`), so Aside runs with `--no-sandbox`; nothing on the wire
+changes. In this record the unified log shows, per run, the updater lookup denied 3 times, the `launcher` exec
+denied 3 times and one helper connection to a non-loopback `:443` denied. Around each run, `guarded()` compares
+the size and mtime of the owner's `updater_history.jsonl`, `updater.log`, `prefs.json` and every entry under
+`Aside/Crashpad` (stat only) and fails the recording on any change; all 20 runs passed it.
+
+## Disclosure
+
+The earlier recordings were not contained. My headless launches on 2026-12-20 between 23:38 and 23:59:50 KST
+(probes, the first two 20-run records and the 20-run record at 23:59:33–23:59:50), and the reviewer's launches at
+23:58–00:04, woke the owner's updater. It contacted `https://browser-omaha.aside.com` (Omaha requests logged at
+23:39, 23:41–23:43, 23:50, 23:58–23:59, 00:03 and 00:04) and wrote to the owner's AsideUpdater directory. The first
+launches (23:38–23:40) also used the owner's `Aside/Crashpad` database before its location moved into the
+temporary profile. One contained attempt at 00:09:31 KST, before the exec rule existed, started the updater as a
+sandboxed child; the sandbox denied all its writes to the owner's directory and it logged no network attempt.
+Nothing contacted Instagram or any Meta host.
+
 ## Limits of this record
 
 - Header names and order come from headless Aside; headless Chrome names itself `HeadlessChrome` in its UA, which
@@ -63,4 +95,5 @@ After an Aside or library update, install the library (`XDG_CONFIG_HOME=<tmp> bu
 set `TERMSG_TEST_CURL_CONFIG=<tmp>/termsg`, then run `bun scripts/fingerprint/record.ts <out dir> 20`. It writes
 `aside-<major>.json`, `expected-client.json` and `comparison.md`. Review the diff, copy the first two here and to
 `src/services/instagram/chrome/`, and update this page. Aside always runs headless on a fresh temporary profile
-with every host mapped to 127.0.0.1, its crash database inside that profile, and only its own processes are ended.
+with every host mapped to 127.0.0.1, inside the sandbox above, its crash database inside that profile, and only its
+own processes are ended; a run that changes any of the owner's watched files fails the recording.

@@ -5,21 +5,9 @@ import type { Front } from "../../src/services/instagram/chrome/proof/front.ts";
 import { PROOF_PATH, ZSTD_TEXT } from "../../src/services/instagram/chrome/proof/record.ts";
 import { PROOF_HOST } from "../../src/services/instagram/chrome/proof/run.test-support.ts";
 
-export const ASIDE = "/Applications/Aside.app/Contents/MacOS/Aside";
-const STEP_MS = 20_000;
+import { launchContainedAside } from "./launch.ts";
 
-/** The owner's launch rules for any headless browser (#88 D13): never visible, never his profile. */
-export const launchArgs = (profile: string): string[] => [
-  "--headless=new",
-  `--user-data-dir=${profile}`,
-  "--host-resolver-rules=MAP * 127.0.0.1, EXCLUDE localhost",
-  "--disable-background-networking",
-  "--ignore-certificate-errors",
-  "--no-first-run",
-  "--no-default-browser-check",
-  "--remote-debugging-port=0",
-  "about:blank",
-];
+const STEP_MS = 20_000;
 
 interface Cdp {
   call(method: string, params?: object, sessionId?: string): Promise<Record<string, unknown>>;
@@ -44,17 +32,21 @@ async function cdp(url: string): Promise<Cdp> {
     if (typeof record["method"] === "string") events.get(record["method"])?.();
   };
   return {
+    // Every call is bounded: a browser that stops answering fails the run instead of hanging it.
     call: (method, params = {}, sessionId) =>
-      new Promise((resolve, reject) => {
-        const id = next++;
-        calls.set(id, (record) => {
-          const result = record["result"];
-          if (typeof result === "object" && result !== null) {
-            resolve(Object.fromEntries(Object.entries(result)));
-          } else reject(new Error(`${method}: ${JSON.stringify(record["error"])}`));
-        });
-        ws.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
-      }),
+      step(
+        method,
+        new Promise((resolve, reject) => {
+          const id = next++;
+          calls.set(id, (record) => {
+            const result = record["result"];
+            if (typeof result === "object" && result !== null) {
+              resolve(Object.fromEntries(Object.entries(result)));
+            } else reject(new Error(`${method}: ${JSON.stringify(record["error"])}`));
+          });
+          ws.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
+        }),
+      ),
     once: (method) => new Promise((resolve) => events.set(method, () => resolve())),
     close: () => ws.close(),
   };
@@ -127,21 +119,16 @@ export async function asideRun(
   tmp: string,
 ): Promise<{ readonly product: string; readonly zstd: boolean }> {
   const profile = await mkdtemp(join(tmp, "fp-aside-"));
-  const proc = Bun.spawn([ASIDE, ...launchArgs(profile)], {
-    // Crashpad's database in this profile, not the owner's, and no uploads from an unattended run.
-    env: {
-      ...process.env,
-      CHROME_HEADLESS: "1",
-      BREAKPAD_DUMP_LOCATION: join(profile, "crashpad"),
-    },
-    stdin: "ignore",
-    stdout: "ignore",
-    stderr: "ignore",
+  const proc = launchContainedAside(profile);
+  const stderr = new Response(proc.stderr).text();
+  const exitedEarly = proc.exited.then(async (code): Promise<string> => {
+    throw new Error(`sandboxed Aside exited ${code}: ${(await stderr).slice(-2000)}`);
   });
+  exitedEarly.catch(() => undefined);
   const origin = `https://${PROOF_HOST}:${front.port}`;
   let browser: Cdp | undefined;
   try {
-    browser = await cdp(await step("DevTools", devtoolsUrl(profile)));
+    browser = await cdp(await step("DevTools", Promise.race([devtoolsUrl(profile), exitedEarly])));
     const b = browser;
     const version = await b.call("Browser.getVersion");
     const { targetId } = await b.call("Target.createTarget", { url: "about:blank" });

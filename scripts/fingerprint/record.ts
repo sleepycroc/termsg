@@ -19,7 +19,8 @@ import {
 import { realLibrary } from "../../src/services/instagram/chrome/real-library.test-support.ts";
 import { chromeTarget } from "../../src/services/instagram/chrome/target.ts";
 import { comparison, templatesOf } from "./compare.ts";
-import { ASIDE, asideRun } from "./aside.ts";
+import { asideRun } from "./aside.ts";
+import { ASIDE, guarded } from "./launch.ts";
 
 const [outDir, runsArg] = process.argv.slice(2);
 if (outDir === undefined) throw new Error("usage: record.ts <out dir> [runs]");
@@ -45,7 +46,7 @@ try {
   for (let run = 1; run <= runs; run += 1) {
     aside.push(
       await once(async (front) => {
-        const out = await asideRun(front, tmpdir());
+        const out = await guarded(() => asideRun(front, tmpdir()));
         product = out.product;
         return out.zstd;
       }),

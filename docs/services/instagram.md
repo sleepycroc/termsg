@@ -251,7 +251,8 @@ field per crumb, as Chrome sends it over HTTP/2. A header a template does not na
 A page load no longer sends `x-asbd-id`, which a browser can only add to the page's own `fetch` calls.
 
 The templates come from the fingerprint proof: names and order only, from 20 headless runs of Aside
-2.0.2651.161 (Chrome 159.0.8154.109) on fresh temporary profiles with every host mapped to 127.0.0.1, committed in
+2.0.2651.161 (Chrome 159.0.8154.109) on fresh temporary profiles with every host mapped to 127.0.0.1, each launch
+inside a `sandbox-exec` profile that keeps Aside's updater asleep and the network on localhost, committed in
 `src/services/instagram/chrome/expected-client.json`. The same runs compared TLS and HTTP/2 against termsg's
 helper: JA4, JA3N, Akamai's HTTP/2 string, ALPS and each request kind's HEADERS weight (set per kind with
 `CURLOPT_STREAM_WEIGHT`) are equal; the one difference (Chrome chains a request to a still-open stream, which
