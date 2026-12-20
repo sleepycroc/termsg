@@ -1,9 +1,9 @@
 import { AdapterError } from "../../../core/errors.ts";
 import type { Fetch, SessionCell } from "../api.ts";
-import { mergePage, type StoredPage } from "../realtime/page-config.ts";
+import { mergePage, PAGE_VERSION, provenPage, type StoredPage } from "../realtime/page-config.ts";
 import { loadDocument } from "./document-request.ts";
 import { fingerprintText, type Fingerprint, type PageRead } from "./fingerprint.ts";
-import { noTokens } from "./verdicts.ts";
+import { noTokens, unprovenPage } from "./verdicts.ts";
 
 export const STALE_TEXT =
   "인스타 페이지 토큰을 새로 받지 못했어요. 잠시 후 다시 시도해요 (계속되면 /연결 인스타)";
@@ -37,7 +37,9 @@ export interface PageDeps {
  * `pkg/instameow/client.go:201-203,247-248`); meanwhile `current` keeps the held config. Errors the
  * load classifies pass through unchanged; a reload that finds no tokens, or that the backoff
  * blocks, is the stale-token error. A first load that finds no tokens is the missing-token error,
- * and one the backoff blocks repeats the first load's error.
+ * and one the backoff blocks repeats the first load's error. A loaded page is used only when
+ * `provenPage` accepts it: an unproven reload keeps the held config (the stale-token error), and an
+ * unproven first load is the `auth` error that asks for a new connect. Nothing unproven is persisted.
  */
 export function pageHolder(deps: PageDeps): PageHolder {
   let held = deps.stored;
@@ -73,7 +75,13 @@ export function pageHolder(deps: PageDeps): PageHolder {
     }
     lastPrint = read.fingerprint;
     if (read.config === undefined) return fail(first ? noTokens(read.fingerprint) : stale());
-    const page = { ...mergePage(held, read.config), capturedAt: deps.now() };
+    const proven = provenPage(read.config, deps.cell.get().dsUserId);
+    if (proven === undefined) return fail(first ? unprovenPage() : stale());
+    const page: StoredPage = {
+      ...mergePage(held, proven),
+      version: PAGE_VERSION,
+      capturedAt: deps.now(),
+    };
     held = page;
     backoffMs = 0;
     blockedUntil = 0;

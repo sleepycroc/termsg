@@ -6,24 +6,16 @@ import { igSession } from "../profile.ts";
 import type { StoredPage } from "../realtime/page-config.ts";
 import { pageHolder, STALE_TEXT } from "./page.ts";
 import { BROWSER_UA } from "./session.test-support.ts";
-import { slidePage } from "./slide-fixtures.test-support.ts";
+import { slidePage, storedFixture, UNPROVEN_EDITS } from "./slide-fixtures.test-support.ts";
 import { installSlideMock, PAGE_PATH, type SlideMock } from "./slide-mock.test-support.ts";
-import { LOGIN_REDIRECT_TEXT, NO_TOKENS_TEXT } from "./verdicts.ts";
+import { LOGIN_REDIRECT_TEXT, NO_TOKENS_TEXT, PAGE_ACTOR_TEXT } from "./verdicts.ts";
 
 const JAR = JSON.stringify({ ...COOKIES, ig_nrcb: "1" });
 const START = Date.parse("2026-12-19T00:00:00Z");
 const MINUTE = 60_000;
 const HELD: StoredPage = {
-  dtsg: "dtsg-held",
-  lsd: "lsd-held",
+  ...storedFixture({ dtsg: "dtsg-held", lsd: "lsd-held" }, START - 5 * MINUTE),
   deviceId: "device-held",
-  webAppId: "936619743392459",
-  appId: "936619743392459",
-  username: "owner.ig",
-  viewerEimu: "9111",
-  viewerFbid: "17841400000000111",
-  viewerId: "111",
-  capturedAt: START - 5 * MINUTE,
 };
 
 let mock: InstagramMock;
@@ -152,6 +144,41 @@ describe("a reload that fails", () => {
     slide.pageTokens = true;
     expect(await pages.reload()).toMatchObject({ dtsg: "dtsg-qa", viewerFbid: HELD.viewerFbid });
     expect(pageGets()).toBe(3);
+  });
+});
+
+describe("a page whose actor is unproven", () => {
+  const serve = (edit: (html: string) => string) =>
+    mock.handle(
+      "GET",
+      PAGE_PATH,
+      () => new Response(edit(slidePage({ tokens: slide.tokens, viewer: true }))),
+    );
+
+  test.each(UNPROVEN_EDITS)(
+    "(%s) fails a first load as auth and persists nothing",
+    async (_, edit) => {
+      serve(edit);
+      expect(await rejection(holder().current())).toMatchObject({
+        kind: "auth",
+        message: PAGE_ACTOR_TEXT,
+      });
+      expect(persisted).toEqual([]);
+    },
+  );
+
+  test("on a reload keeps the held config and is the stale-token error", async () => {
+    serve(UNPROVEN_EDITS[0]?.[1] ?? ((html) => html));
+    const pages = holder(HELD);
+
+    expect(messageOf(await rejection(pages.reload()))).toStartWith(STALE_TEXT);
+    expect(await pages.current()).toBe(HELD);
+    expect(persisted).toEqual([]);
+  });
+
+  test("a viewerless page is proven by its actor ids alone", async () => {
+    slide.pageViewer = false;
+    expect(await holder().current()).toMatchObject({ viewerId: undefined, version: 2 });
   });
 });
 

@@ -1,11 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { slidePage } from "../web/slide-fixtures.test-support.ts";
+import { PAGE, slidePage } from "../web/slide-fixtures.test-support.ts";
 import { inboxPage } from "./fake-gateway.test-support.ts";
 import { parsePageConfig } from "./page-config.ts";
 import { configEntries, htmlScripts } from "./page-parse.ts";
 
 const TOKENS = { dtsg: "dtsg-qa", lsd: "lsd-qa" };
-const parse = (html: string) => parsePageConfig(htmlScripts(html).json, () => "random");
+const parse = (html: string) => parsePageConfig(htmlScripts(html), () => "random");
 const sjs = (body: unknown) =>
   `<script type="application/json" data-sjs>${JSON.stringify(body)}</script>`;
 const handle = (...items: unknown[]) => ["ScheduledServerJS", "handle", null, items];
@@ -26,6 +26,18 @@ describe("inbox page config", () => {
         appId: "936619743392459",
         viewerFbid: "17841400000000111",
         viewerId: "111",
+        actorEimu: PAGE.eimu,
+        userId: PAGE.userId,
+        eqmcUser: PAGE.userId,
+        jazoest: PAGE.jazoest,
+        cometReq: PAGE.cometReq,
+        hasteSession: PAGE.hasteSession,
+        dpr: "2",
+        spinR: String(PAGE.spinR),
+        spinB: PAGE.spinB,
+        spinT: String(PAGE.spinT),
+        hsi: PAGE.hsi,
+        connectionClass: PAGE.connectionClass,
       },
       found: [
         "PolarisViewer",
@@ -34,6 +46,9 @@ describe("inbox page config", () => {
         "DTSGInitData",
         "IGDMqttWebDeviceID",
         "DGWWebConfig",
+        "SiteData",
+        "WebConnectionClassServerGuess",
+        "__eqmc",
       ],
     });
   });
@@ -51,7 +66,15 @@ describe("inbox page config", () => {
   test("a document without DTSG or LSD gives no config and names what it found", () => {
     expect(parse(slidePage({ tokens: undefined, viewer: true }))).toEqual({
       config: undefined,
-      found: ["PolarisViewer", "CurrentUserInitialData", "IGDMqttWebDeviceID", "DGWWebConfig"],
+      found: [
+        "PolarisViewer",
+        "CurrentUserInitialData",
+        "IGDMqttWebDeviceID",
+        "DGWWebConfig",
+        "SiteData",
+        "WebConnectionClassServerGuess",
+        "__eqmc",
+      ],
     });
   });
 

@@ -19,7 +19,7 @@ export interface RecordedRequest {
   readonly cookieNames: readonly string[];
 }
 
-const SECRET_HEADERS = new Set(["cookie", "x-csrftoken", "x-fb-lsd", "x-ig-www-claim"]);
+const SECRET_HEADERS = new Set(["cookie", "x-csrftoken", "x-fb-lsd", "x-ig-www-claim", "x-mid"]);
 
 /** One request as the mock log shows it: every header (secret ones masked) and the cookie names. */
 export function requestLog(r: RecordedRequest): string {

@@ -3,11 +3,12 @@ import type { LoginState } from "../../auth/cookie-login.ts";
 import type { Credentials } from "../../core/adapter.ts";
 import { AdapterError } from "../../core/errors.ts";
 import { evaluate } from "./login-page.ts";
+import { PAGE_VERSION, provenPage } from "./realtime/page-config.ts";
 import { htmlScripts, type PageScripts } from "./realtime/page-parse.ts";
 import { parseClientHints } from "./web/browser-headers.ts";
 import { jarOf } from "./web/cookie-jar.ts";
 import { fingerprintText, readPage, type Fingerprint, type PageSource } from "./web/fingerprint.ts";
-import { noTokens, otherHost, verdictError, verdictOf } from "./web/verdicts.ts";
+import { noTokens, otherHost, unprovenPage, verdictError, verdictOf } from "./web/verdicts.ts";
 import { isRecord } from "./wire.ts";
 
 export const INBOX_NOT_OPENED_TEXT = "인스타 받은편지함 페이지가 열리지 않았어요";
@@ -18,6 +19,7 @@ const DOM_SCRIPTS = `(() => {
   return JSON.stringify({
     json: scripts.map((script) => script.textContent || ""),
     sjs: scripts.filter((script) => script.hasAttribute("data-sjs")).length,
+    eqmc: document.getElementById("__eqmc")?.textContent ?? null,
     title: document.title,
     bytes: document.documentElement.outerHTML.length,
   });
@@ -85,9 +87,16 @@ async function documentOf(
         ? dom["json"].filter((s) => typeof s === "string")
         : [];
     const number = (key: string) => (isRecord(dom) && typeof dom[key] === "number" ? dom[key] : 0);
-    const title =
-      isRecord(dom) && typeof dom["title"] === "string" ? dom["title"].slice(0, 60) : undefined;
-    return { scripts: { json, sjs: number("sjs"), title, bytes: number("bytes") }, source: "dom" };
+    const field = (key: string) =>
+      isRecord(dom) && typeof dom[key] === "string" ? dom[key] : undefined;
+    const scripts = {
+      json,
+      sjs: number("sjs"),
+      eqmc: field("eqmc"),
+      title: field("title")?.slice(0, 60),
+      bytes: number("bytes"),
+    };
+    return { scripts, source: "dom" };
   }
 }
 
@@ -109,7 +118,8 @@ const emptyPrint = (path: string): Fingerprint => ({
  * loaded inbox), then judges the frame's final URL by the redirect rules, reads the received main
  * document (`Page.getResourceContent`, else the DOM's JSON scripts), and returns the page config,
  * the domain's whole cookie jar of that tick and the browser's client hints. A second
- * `/accounts/onetap/`, a page without tokens, or 30 ticks without a loaded page fail the login.
+ * `/accounts/onetap/`, a page without tokens, a page `provenPage` does not accept for the jar's
+ * `ds_user_id`, or 30 ticks without a loaded page fail the login, with nothing stored.
  */
 export function inboxCapture(session: CdpSession, options: CaptureOptions) {
   let ticks = 0;
@@ -174,10 +184,12 @@ export function inboxCapture(session: CdpSession, options: CaptureOptions) {
     const { config, fingerprint } = readPage(scripts, origin, options.randomId);
     const jar = jarOf(state.cookies, options.domain);
     if (config === undefined) throw noTokens(fingerprint);
+    const proven = provenPage(config, jar["ds_user_id"] ?? "");
+    if (proven === undefined) throw unprovenPage();
     const hintsText = await evaluate(session, CLIENT_HINTS);
     const hints = parseClientHints(typeof hintsText === "string" ? hintsText : undefined);
     const fields: Record<string, string> = {
-      pageConfig: JSON.stringify({ ...config, capturedAt: options.now() }),
+      pageConfig: JSON.stringify({ ...proven, version: PAGE_VERSION, capturedAt: options.now() }),
       cookieJar: JSON.stringify(jar),
     };
     if (hints !== undefined) fields["clientHints"] = JSON.stringify(hints);

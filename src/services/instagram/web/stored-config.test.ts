@@ -1,0 +1,62 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { rejection } from "../../../core/fixtures.test-support.ts";
+import { createInstagramService } from "../service.ts";
+import { startWebSession, type WebSession } from "./session.test-support.ts";
+import { slidePage, storedFixture, UNPROVEN_EDITS } from "./slide-fixtures.test-support.ts";
+import { GRAPHQL_PATH, PAGE_PATH } from "./slide-mock.test-support.ts";
+import { PAGE_ACTOR_TEXT } from "./verdicts.ts";
+
+let s: WebSession;
+
+afterEach(async () => {
+  await s.stop();
+});
+
+const paths = () => s.mock.requests.map((r) => `${r.target.host}${r.target.pathname}`);
+const storedConfigs = () => s.saved.flatMap((update) => update["pageConfig"] ?? []);
+const verifyWith = (pageConfig: string) =>
+  createInstagramService(s.mock.options).verify({
+    ...s.ctx,
+    credentials: { ...s.ctx.credentials, pageConfig },
+  });
+const PRE_V2_CONFIG = JSON.stringify({
+  dtsg: "dtsg-qa",
+  lsd: "lsd-qa",
+  deviceId: "device-qa-1",
+  username: "owner.ig",
+  capturedAt: 1,
+});
+
+describe("verify with the page config a browser login stored", () => {
+  test("this version's config makes no page GET", async () => {
+    s = await startWebSession();
+    const pageConfig = JSON.stringify(storedFixture(s.slide.tokens, 1));
+
+    expect(await verifyWith(pageConfig)).toEqual({ account: "owner.ig" });
+    expect(paths()).toEqual([`www.instagram.com${GRAPHQL_PATH}`]);
+  });
+
+  test("an older version's config gets one fresh page load, saved once proven", async () => {
+    s = await startWebSession();
+
+    expect(await verifyWith(PRE_V2_CONFIG)).toEqual({ account: "owner.ig" });
+    expect(paths()).toEqual([`www.instagram.com${PAGE_PATH}`, `www.instagram.com${GRAPHQL_PATH}`]);
+    expect(storedConfigs().map((config) => JSON.parse(config))).toEqual([
+      { ...storedFixture(s.slide.tokens, 0), capturedAt: expect.any(Number) },
+    ]);
+  });
+
+  test("an older version's config whose fresh page is unproven is auth, without GraphQL", async () => {
+    s = await startWebSession();
+    const page = slidePage({ tokens: s.slide.tokens, viewer: true });
+    const unproven = UNPROVEN_EDITS[0]?.[1](page) ?? page;
+    s.mock.handle("GET", PAGE_PATH, () => new Response(unproven));
+
+    expect(await rejection(verifyWith(PRE_V2_CONFIG))).toMatchObject({
+      kind: "auth",
+      message: PAGE_ACTOR_TEXT,
+    });
+    expect(s.mock.requestsTo(GRAPHQL_PATH)).toHaveLength(0);
+    expect(storedConfigs()).toEqual([]);
+  });
+});

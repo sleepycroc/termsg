@@ -7,6 +7,7 @@ import {
   thread,
   type MockThread,
 } from "./slide-fixtures.test-support.ts";
+import { actorRefused, contractGaps, NOT_LOGGED_IN } from "./slide-envelope.test-support.ts";
 
 export {
   BOB,
@@ -40,6 +41,8 @@ export interface SlideMock {
   /** Whether the inbox document carries `DTSGInitData` and `LSD`. */
   pageTokens: boolean;
   now: number;
+  /** Each accepted request's missing contract fields, as `<operation>: no <field>`. */
+  readonly contract: string[];
   /** The next request of `name` gets `reply` instead. */
   inject(name: string, reply: Reply): void;
   names(): string[];
@@ -79,6 +82,7 @@ export function installSlideMock(mock: InstagramMock, threads: MockThread[]): Sl
     pageViewer: true,
     pageTokens: true,
     now: 100_000,
+    contract: [],
     inject: (name, reply) => injected.set(name, [...(injected.get(name) ?? []), reply]),
     names: () => graphql().map((r) => r.form["fb_api_req_friendly_name"] ?? ""),
     variables: (name) =>
@@ -191,6 +195,8 @@ export function installSlideMock(mock: InstagramMock, threads: MockThread[]): Sl
     const cookie = /(?:^|; )csrftoken=([^;]*)/.exec(r.headers.get("cookie") ?? "")?.[1];
     const fresh = r.form["fb_dtsg"] === state.tokens.dtsg && r.form["lsd"] === state.tokens.lsd;
     if (!fresh) return { error: 1357004, errorSummary: "Please reload the page" };
+    if (actorRefused(r.form)) return NOT_LOGGED_IN;
+    state.contract.push(...contractGaps(r.form).map((key) => `${name}: no ${key}`));
     const checks: [boolean, string][] = [
       [r.headers.get("x-fb-lsd") === state.tokens.lsd, "x-fb-lsd"],
       [r.headers.get("x-ig-app-id") === "936619743392459", "app id"],

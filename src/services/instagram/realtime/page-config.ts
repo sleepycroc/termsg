@@ -1,10 +1,13 @@
-import { isRecord, stringField, type JsonObject } from "../wire.ts";
-import { configEntries } from "./page-parse.ts";
+import { idField, isRecord, stringField, type JsonObject } from "../wire.ts";
+import { configEntries, type PageScripts } from "./page-parse.ts";
+
+/** The `pageConfig` shape this code stores; any other (or none) makes the session load the page. */
+export const PAGE_VERSION = 2;
 
 /**
- * What GraphQL and the socket need from the logged-in web inbox page's config entries. GraphQL
- * needs only `dtsg` and `lsd`; the socket checks for its own ids. The viewer fields are absent when
- * the page carried no viewer, which is no verdict on the session: GraphQL decides that.
+ * What GraphQL and the socket need from the logged-in web inbox page: its config entries and its
+ * `<script id="__eqmc">`. The viewer fields are absent when the page carried no viewer, which is no
+ * verdict on the session: GraphQL decides that. The envelope fields are sent only when present.
  */
 export interface PageConfig {
   readonly dtsg: string;
@@ -25,18 +28,57 @@ export interface PageConfig {
   readonly viewerFbid: string | undefined;
   /** `PolarisViewer.id`, the viewer's Instagram id. */
   readonly viewerId: string | undefined;
+  /** `CurrentUserInitialData.IG_USER_EIMU` without the viewer guard: GraphQL's `av`. */
+  readonly actorEimu: string | undefined;
+  /** `CurrentUserInitialData.USER_ID`, else `ACCOUNT_ID`; `"0"` on a logged-out page. */
+  readonly userId: string | undefined;
+  /** The `__user` query parameter of `__eqmc`'s `u` URL: GraphQL's `__user`. */
+  readonly eqmcUser: string | undefined;
+  /** `jazoest` and `__comet_req` of the same URL (mautrix `httpclient/modules.go:28-39`). */
+  readonly jazoest: string | undefined;
+  readonly cometReq: string | undefined;
+  /** `SiteData`: `haste_session`, `pr` as `dpr`, `__spin_r`, `__spin_b`, `__spin_t` and `hsi`. */
+  readonly hasteSession: string | undefined;
+  readonly dpr: string | undefined;
+  readonly spinR: string | undefined;
+  readonly spinB: string | undefined;
+  readonly spinT: string | undefined;
+  readonly hsi: string | undefined;
+  /** `WebConnectionClassServerGuess.connectionClass`. */
+  readonly connectionClass: string | undefined;
+}
+
+/** A page whose tokens belong to the session: it names a logged-in actor (see `provenPage`). */
+export interface ProvenPage extends PageConfig {
+  readonly actorEimu: string;
+  readonly eqmcUser: string;
+  readonly userId: string;
 }
 
 /** A page config as the hidden secret `pageConfig` keeps it, with when it was read (epoch ms). */
-export interface StoredPage extends PageConfig {
+export interface StoredPage extends ProvenPage {
+  readonly version: typeof PAGE_VERSION;
   readonly capturedAt: number;
 }
 
-const OPTIONAL = ["webAppId", "username", "viewerEimu", "appId", "viewerFbid", "viewerId"] as const;
 const VIEWER = ["username", "viewerEimu", "viewerFbid", "viewerId"] as const;
+const named = (value: string | undefined): value is string => value !== undefined && value !== "0";
 
-/** The stored `pageConfig` JSON; anything else counts as none, so the page is loaded once. */
-export function storedPage(text: string | undefined): StoredPage | undefined {
+/**
+ * `config` when its tokens can be the session's: `__eqmc`'s `__user` and `IG_USER_EIMU` are set and
+ * not zero, `USER_ID` (else `ACCOUNT_ID`) is set and not `"0"` (mautrix's logged-out signal,
+ * `js_module_parser.go:117`, `client.go:369`), and a `PolarisViewer.id`, when present, is
+ * `ds_user_id`. A page without a viewer is not unproven by that alone.
+ */
+export function provenPage(config: PageConfig, dsUserId: string): ProvenPage | undefined {
+  const { actorEimu, eqmcUser, userId, viewerId } = config;
+  if (!named(actorEimu) || !named(eqmcUser) || !named(userId)) return undefined;
+  if (viewerId !== undefined && viewerId !== dsUserId) return undefined;
+  return { ...config, actorEimu, eqmcUser, userId };
+}
+
+/** The stored `pageConfig` JSON when it is this version's and proven for `dsUserId`; else none. */
+export function storedPage(text: string | undefined, dsUserId: string): StoredPage | undefined {
   if (text === undefined || text.trim() === "") return undefined;
   let parsed: unknown;
   try {
@@ -44,25 +86,40 @@ export function storedPage(text: string | undefined): StoredPage | undefined {
   } catch {
     return undefined;
   }
-  if (!isRecord(parsed)) return undefined;
+  if (!isRecord(parsed) || parsed["version"] !== PAGE_VERSION) return undefined;
   const json = parsed;
-  const [dtsg, lsd, deviceId] = ["dtsg", "lsd", "deviceId"].map((key) => stringField(json, key));
+  const field = (key: keyof PageConfig) => stringField(json, key);
+  const [dtsg, lsd, deviceId] = [field("dtsg"), field("lsd"), field("deviceId")];
   const { capturedAt } = json;
   if (dtsg === undefined || lsd === undefined || deviceId === undefined) return undefined;
   if (typeof capturedAt !== "number" || !Number.isFinite(capturedAt)) return undefined;
-  const optional = Object.fromEntries(OPTIONAL.map((key) => [key, stringField(json, key)]));
-  return {
-    dtsg,
-    lsd,
-    deviceId,
-    capturedAt,
-    webAppId: optional["webAppId"],
-    username: optional["username"],
-    viewerEimu: optional["viewerEimu"],
-    appId: optional["appId"],
-    viewerFbid: optional["viewerFbid"],
-    viewerId: optional["viewerId"],
-  };
+  const proven = provenPage(
+    {
+      dtsg,
+      lsd,
+      deviceId,
+      webAppId: field("webAppId"),
+      username: field("username"),
+      viewerEimu: field("viewerEimu"),
+      appId: field("appId"),
+      viewerFbid: field("viewerFbid"),
+      viewerId: field("viewerId"),
+      actorEimu: field("actorEimu"),
+      userId: field("userId"),
+      eqmcUser: field("eqmcUser"),
+      jazoest: field("jazoest"),
+      cometReq: field("cometReq"),
+      hasteSession: field("hasteSession"),
+      dpr: field("dpr"),
+      spinR: field("spinR"),
+      spinB: field("spinB"),
+      spinT: field("spinT"),
+      hsi: field("hsi"),
+      connectionClass: field("connectionClass"),
+    },
+    dsUserId,
+  );
+  return proven === undefined ? undefined : { ...proven, version: PAGE_VERSION, capturedAt };
 }
 
 /**
@@ -70,7 +127,7 @@ export function storedPage(text: string | undefined): StoredPage | undefined {
  * page lacks kept from the held config, as mautrix keeps its previous configs on a viewerless load
  * (`pkg/instameow/client.go:206-210`).
  */
-export function mergePage(held: PageConfig | undefined, next: PageConfig): PageConfig {
+export function mergePage<P extends PageConfig>(held: PageConfig | undefined, next: P): P {
   if (held === undefined) return next;
   const kept = Object.fromEntries(VIEWER.map((key) => [key, next[key] ?? held[key]]));
   return {
@@ -91,6 +148,8 @@ export const PAGE_ENTRIES = [
   "DTSGInitialData",
   "IGDMqttWebDeviceID",
   "DGWWebConfig",
+  "SiteData",
+  "WebConnectionClassServerGuess",
 ] as const;
 
 export interface ParsedPage {
@@ -99,13 +158,39 @@ export interface ParsedPage {
   readonly found: readonly string[];
 }
 
-export function parsePageConfig(scripts: readonly string[], randomId: () => string): ParsedPage {
-  const entries = configEntries(scripts);
+/** The query of `__eqmc`'s `u` (an ajax URL); empty when the script or its URL is missing. */
+function eqmcQuery(text: string | undefined): URLSearchParams {
+  if (text === undefined) return new URLSearchParams();
+  try {
+    const parsed: unknown = JSON.parse(text);
+    const url = isRecord(parsed) ? stringField(parsed, "u") : undefined;
+    return url === undefined
+      ? new URLSearchParams()
+      : new URL(url, "https://www.instagram.com").searchParams;
+  } catch {
+    return new URLSearchParams();
+  }
+}
+
+/** `SiteData.pr` with at most 4 significant digits, as mautrix formats it (`http.go:364`). */
+const dprOf = (pr: unknown): string | undefined =>
+  typeof pr === "number" && Number.isFinite(pr) && pr > 0
+    ? String(Number(pr.toPrecision(4)))
+    : undefined;
+
+export function parsePageConfig(
+  scripts: Pick<PageScripts, "json" | "eqmc">,
+  randomId: () => string,
+): ParsedPage {
+  const entries = configEntries(scripts.json);
   const entry = (name: string): JsonObject => {
     const value = entries.get(name);
     return isRecord(value) ? value : {};
   };
-  const found = PAGE_ENTRIES.filter((name) => entries.has(name));
+  const found = [
+    ...PAGE_ENTRIES.filter((name) => entries.has(name)),
+    ...(scripts.eqmc === undefined ? [] : ["__eqmc"]),
+  ];
   const dtsg =
     stringField(entry("DTSGInitData"), "token") ?? stringField(entry("DTSGInitialData"), "token");
   const lsd = stringField(entry("LSD"), "token");
@@ -113,6 +198,9 @@ export function parsePageConfig(scripts: readonly string[], randomId: () => stri
   const polaris = entry("PolarisViewer");
   const viewer = isRecord(polaris["data"]) ? polaris["data"] : {};
   const user = entry("CurrentUserInitialData");
+  const site = entry("SiteData");
+  const query = eqmcQuery(scripts.eqmc);
+  const param = (key: string) => query.get(key) || undefined;
   const viewerFbid = stringField(viewer, "fbid");
   const sameViewer =
     viewerFbid !== undefined && viewerFbid === stringField(user, "NON_FACEBOOK_USER_ID");
@@ -126,6 +214,18 @@ export function parsePageConfig(scripts: readonly string[], randomId: () => stri
     appId: stringField(entry("DGWWebConfig"), "appId"),
     viewerFbid,
     viewerId: stringField(polaris, "id") ?? stringField(viewer, "id"),
+    actorEimu: idField(user, "IG_USER_EIMU"),
+    userId: idField(user, "USER_ID") ?? idField(user, "ACCOUNT_ID"),
+    eqmcUser: param("__user"),
+    jazoest: param("jazoest"),
+    cometReq: param("__comet_req"),
+    hasteSession: stringField(site, "haste_session"),
+    dpr: dprOf(site["pr"]),
+    spinR: idField(site, "__spin_r"),
+    spinB: stringField(site, "__spin_b"),
+    spinT: idField(site, "__spin_t"),
+    hsi: idField(site, "hsi") ?? stringField(site, "hsi"),
+    connectionClass: stringField(entry("WebConnectionClassServerGuess"), "connectionClass"),
   };
   return { config, found };
 }

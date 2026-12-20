@@ -30,17 +30,25 @@ against local mocks written from that reading; your first real session is the re
 
 ### Browser login: web GraphQL
 
-GraphQL needs the request tokens (`DTSGInitData`, else `DTSGInitialData`, and `LSD`), the device id, the web app id
-and, when the page has it, the viewer (`PolarisViewer`, `CurrentUserInitialData`) from the inbox page's config
-entries. The browser login reads that page in its own browser and stores what it found as `pageConfig` (see
+GraphQL needs the request tokens (`DTSGInitData`, else `DTSGInitialData`, and `LSD`), the device id, the web app id,
+the actor ids (`CurrentUserInitialData`'s `IG_USER_EIMU` and `USER_ID`, else `ACCOUNT_ID`), the page envelope
+(`SiteData` and `WebConnectionClassServerGuess`) and, when the page has it, the viewer (`PolarisViewer`) from the
+inbox page's config entries, plus the `__user`, `jazoest` and `__comet_req` query parameters of the `u` URL in
+`<script id="__eqmc">`, read by its id. The browser login reads that page in its own browser and stores what it found as `pageConfig` (see
 [Log in with a browser](#log-in-with-a-browser)), so a session normally never loads the page itself.
 
 - **Reading the page.** termsg takes every `<script type="application/json">`, decodes it as JSON and walks
   `require` → `ScheduledServerJS` `handle` → `__bbox` (`require` and `define`), reading each define entry
   `[name, deps, value, id]` by position, as mautrix does. A page without the viewer is no logout: the GraphQL inbox
   query decides that. A page without the two tokens is an error that describes the page (see below).
-- **Loading it over HTTP** happens only when no `pageConfig` is stored (a login from before this change), once, and
-  when GraphQL answers code `1357004`. The request looks like a Chrome navigation: the full navigation `Accept`,
+- **Proving the page is the session's.** termsg uses or stores a page's tokens only when the page names a logged-in
+  actor: `__eqmc`'s `__user` and `IG_USER_EIMU` are set and not `0`, `USER_ID` (else `ACCOUNT_ID`) is set and not
+  `"0"` (mautrix's logged-out signal), and `PolarisViewer.id`, when the page has it, is `ds_user_id`. A missing viewer
+  alone proves nothing either way. This holds for the browser login's page, a first load, and a reload. An unproven
+  login or first load stops with `인스타 연결 정보를 새로 받아야 해요. /연결 인스타 를 다시 해 주세요` and nothing
+  is stored; an unproven reload keeps the held config, like a reload without tokens.
+- **Loading it over HTTP** happens only when no `pageConfig` of version 2 is stored (none, or one a login stored
+  before the actor ids were kept), once before the first GraphQL call, and when GraphQL answers code `1357004`. The request looks like a Chrome navigation: the full navigation `Accept`,
   `Sec-Fetch-Dest: document`, `Sec-Fetch-Mode: navigate`, `Sec-Fetch-Site: none`, `Sec-Fetch-User: ?1`,
   `Upgrade-Insecure-Requests: 1`, `Accept-Language`, `dpr`, `viewport-width`, `x-asbd-id` and the client hints, with no
   API headers. termsg follows at most 5 redirects itself, only to https on `instagram.com`, and judges each one (see
@@ -53,12 +61,31 @@ entries. The browser login reads that page in its own browser and stores what it
   `navigator.userAgentData` (`clientHints`), else from the user agent; `sec-ch-prefers-color-scheme: light` is sent
   too. The full version list and platform version are not, because the stored data cannot give them.
 
-Every call is then a form `POST` to `/api/graphql` with `__a=1`, `__d=www`, `__user`,
-`fb_dtsg`, `lsd`, `fb_api_caller_class=RelayModern`, the operation's `fb_api_req_friendly_name` and `doc_id`,
-`variables` (JSON) and `server_timestamps=true`, and the headers `X-CSRFToken`, `X-FB-LSD`, `X-FB-Friendly-Name`,
-`X-IG-App-ID` (the page's, else `936619743392459`), `X-ASBD-ID: 359341`, `X-IG-WWW-Claim`, `Origin`, `Referer`
-(`/direct/inbox/`), `Sec-Fetch-*` (empty, cors, same-origin) and `Accept: */*`, with the browser's user agent, the
-client hints and the cookie jar.
+Every call is then a form `POST` to `/api/graphql` with the page envelope and the operation, and the headers
+`X-CSRFToken`, `X-FB-LSD`, `X-FB-Friendly-Name`, `X-IG-App-ID` (the page's, else `936619743392459`),
+`X-ASBD-ID: 359341`, `X-IG-WWW-Claim`, `X-Mid` (the `mid` cookie, when there is one), `X-IG-Max-Touch-Points: 0`,
+`Origin`, `Referer` (`/direct/inbox/`), `Sec-Fetch-*` (empty, cors, same-origin) and `Accept: */*`, with the
+browser's user agent, the client hints and the cookie jar.
+
+| Field                                                       | Value                                                                        |
+| ----------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| `av`                                                        | `IG_USER_EIMU`                                                               |
+| `__user`                                                    | `__eqmc`'s `__user`; never `ds_user_id`                                      |
+| `__a`, `__d`                                                | `1`, `www`                                                                   |
+| `__req`                                                     | the page's request count in base 36, the first `2`                           |
+| `__s`                                                       | three random 6-character lowercase parts joined by `:`, chosen once per page |
+| `__hs`, `__hsi`                                             | `SiteData.haste_session`, `SiteData.hsi`                                     |
+| `dpr`                                                       | `SiteData.pr`, at most 4 significant digits                                  |
+| `__ccg`                                                     | `WebConnectionClassServerGuess.connectionClass`                              |
+| `__rev`, `__spin_r`, `__spin_b`, `__spin_t`                 | `SiteData.__spin_r` (twice), `__spin_b`, `__spin_t`                          |
+| `__comet_req`, `jazoest`                                    | `__eqmc`'s query parameters                                                  |
+| `fb_dtsg`, `lsd`                                            | the tokens                                                                   |
+| `fb_api_caller_class`, `fb_api_req_friendly_name`, `doc_id` | `RelayModern`, the operation's name and id                                   |
+| `variables`, `server_timestamps`                            | the operation's JSON, `true`                                                 |
+
+A field the page lacks is left out rather than sent empty. `__req` and `__s` belong to the loaded page, so a
+reload starts both again. This follows mautrix's web request (`pkg/messagix/httpclient/http.go:361-395`), with `av`
+set as instaloader's working client sends it (PR #2795); `__dyn` and `__csr` are not sent yet.
 
 | What                 | Operation                    |
 | -------------------- | ---------------------------- |
@@ -71,8 +98,7 @@ client hints and the cookie jar.
   deploy; the error then names the operation. All four live in `src/services/instagram/web/protocol.ts`.
 - A chat's id is the thread's short id, the same id the realtime socket names it by.
 - `X-IG-WWW-Claim` starts at `0` and follows the `x-ig-set-www-claim` header of Instagram's answers, in memory only.
-- termsg sends the smaller request envelope above, without `jazoest`, `__dyn`, `__csr` or `__req`, which mautrix marks
-  as not required. A send may need more than reads do; that is unverified.
+- A send may need more than reads do; that is unverified.
 - Threads with end-to-end encryption may not appear in these queries at all. They are unsupported and unverified.
 
 | Instagram answers                                                                                                      | termsg shows |
@@ -90,7 +116,8 @@ client hints and the cookie jar.
 | a redirect to `/consent/`, `/terms/unblock/` or `/privacy/consent/...`                                                                  | `인스타가 동의 화면을 띄웠어요. 브라우저로 인스타에 들어가 동의한 뒤 /연결 인스타 를 다시 해 주세요` |
 | a redirect to another host (the page load)                                                                                              | `인스타가 다른 주소(<host>)로 보냈어요`; nothing is sent there                                       |
 | a page without the two tokens                                                                                                           | `인스타 페이지에서 토큰을 찾지 못했어요 [...]`                                                       |
-| code `1357001`                                                                                                                          | `인스타 GraphQL 이 로그인이 필요하다고 했어요. /연결 인스타 를 다시 해 주세요`                       |
+| code `1357001`                                                                                                                          | `인스타 GraphQL 이 로그인이 필요하다고 했어요. /연결 인스타 를 다시 해 주세요 [...]`                 |
+| a page that does not prove the session's actor (a login or first load)                                                                  | `인스타 연결 정보를 새로 받아야 해요. /연결 인스타 를 다시 해 주세요`                                |
 | code `1357004` (reload the page)                                                                                                        | termsg loads the page again and retries once; a second `1357004` is unavailable                      |
 | code `1357004` and the reload finds no tokens, or must wait                                                                             | `인스타 페이지 토큰을 새로 받지 못했어요. 잠시 후 다시 시도해요 (계속되면 /연결 인스타) [...]`       |
 | a GraphQL redirect no rule names                                                                                                        | `인스타 GraphQL 이 <path>로 보냈어요`                                                                |
@@ -103,7 +130,11 @@ client hints and the cookie jar.
 HTTP load), the HTTP status, the final path, its size, how many JSON and `data-sjs` scripts it had, which config
 entries it held, whether the request was a navigation, the first 60 characters of its title, and for a reload the age
 of the stored config. It never holds a cookie, token or id value, and it appears only in these failure messages: a
-successful connect prints nothing about the page. Partial errors beside usable data are ignored, and concurrent reloads share one request.
+successful connect prints nothing about the page. For code `1357001`, `[...]` instead lists Instagram's
+`errorSummary`, `errorDescription`, `fbtrace_id` and the path of `redirectTo`, then whether `av` was sent, whether it
+equals `USER_ID`, whether `__user` is the Instagram id (`ds_user_id`), whether it came from `__eqmc`, and the config
+version (`envelope v2`); other errors add the trace id and redirect path. Every sent cookie, token and actor id in
+them is shown as `[redacted]`. Partial errors beside usable data are ignored, and concurrent reloads share one request.
 
 ### Manual entry: Direct v2 REST
 
@@ -186,7 +217,9 @@ follows that reading of the protocol, not that Instagram behaves the same; your 
      the rest: a challenge or checkpoint is handled as below, `/accounts/onetap/` opens the inbox once more, a second
      one stops with `인스타가 로그인 확인 화면에서 넘어가지 않았어요`, the login page, a suspended account, a consent
      screen or another host stop with the texts above, a page without the two tokens stops with
-     `인스타 페이지에서 토큰을 찾지 못했어요 [...]`, and a page that has not loaded after 30 checks (about 30 seconds) stops with
+     `인스타 페이지에서 토큰을 찾지 못했어요 [...]`, a page that does not prove the session's actor (see
+     [Browser login: web GraphQL](#browser-login-web-graphql)) stops with
+     `인스타 연결 정보를 새로 받아야 해요. /연결 인스타 를 다시 해 주세요` and stores nothing, and a page that has not loaded after 30 checks (about 30 seconds) stops with
      `인스타 받은편지함 페이지가 열리지 않았어요 [...]`. A page without the viewer does not stop the login;
    - a redirect to a challenge or checkpoint: termsg shows `인스타가 본인 확인을 원해요. 창을 다시 열게요`, sends
      the open window to that page and keeps waiting. Pass the check there; once Instagram leads back to a
@@ -278,6 +311,7 @@ Run these once with your own account and report anything that fails, with the er
    - A `브라우저` login talks to `www.instagram.com/api/graphql`; `직접 입력` talks to `i.instagram.com`.
      Report which login you used with any error. An error naming an operation such as
      `IGDThreadDetailQuery` may mean its `doc_id` was retired.
+   - `인스타 GraphQL 이 로그인이 필요하다고 했어요 [...]`: report the whole line; its flags say which actor ids were sent.
    - `login_required`: Instagram rejected the cookies on that profile. Report it.
    - `checkpoint_required` or `challenge_required`: Instagram wants a security check. Open Instagram in the browser, pass the check, copy fresh cookies, reconnect, and report that it happened.
    - HTTP `400` or `403`: report the status and the reason or body text shown after it (secrets are already

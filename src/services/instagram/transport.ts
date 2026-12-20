@@ -70,7 +70,7 @@ export function openTransport(
     url: web.page,
     cell,
     fetch: options.fetch,
-    stored: storedPage(ctx.credentials["pageConfig"]),
+    stored: storedPage(ctx.credentials["pageConfig"], session.dsUserId),
     persist: (page) => save({ pageConfig: JSON.stringify(page) }),
     now: Date.now,
     randomId: () => crypto.randomUUID(),

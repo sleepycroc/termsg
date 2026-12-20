@@ -143,9 +143,17 @@ describe("loading the inbox page like a browser", () => {
       status: 200,
       navigation: true,
       bytes: expect.any(Number),
-      jsonScripts: 2,
+      jsonScripts: 3,
       sjsScripts: 2,
-      found: ["PolarisViewer", "CurrentUserInitialData", "IGDMqttWebDeviceID", "DGWWebConfig"],
+      found: [
+        "PolarisViewer",
+        "CurrentUserInitialData",
+        "IGDMqttWebDeviceID",
+        "DGWWebConfig",
+        "SiteData",
+        "WebConnectionClassServerGuess",
+        "__eqmc",
+      ],
       title: "Instagram",
     });
   });
