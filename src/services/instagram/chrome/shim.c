@@ -2,26 +2,22 @@
  * Fixed-arity wrappers for libcurl's variadic calls, compiled at run time by bun:ffi `cc`.
  * A variadic function bound straight through bun:ffi gets its trailing argument in a register,
  * where Apple arm64 expects it on the stack, so every option would silently be garbage.
- * The functions are taken with dlsym from the pinned library's own handle, never by name from the
- * process: a system libcurl that another framework loaded would otherwise answer for them.
- * The prototypes are declared here by hand so that TinyCC needs no headers.
+ * The three functions arrive as pointers that curl.ts looked up with dlsym on the pinned library's
+ * own handle, so the shim references no symbol at all: nothing is resolved by name from the
+ * process (where a system libcurl another framework loaded could answer), and TinyCC links
+ * nothing. It needs no headers either.
  */
-extern void *dlopen(const char *path, int mode);
-extern void *dlsym(void *handle, const char *name);
-
 typedef int (*variadic_fn)(void *, int, ...);
 static variadic_fn easy_setopt;
 static variadic_fn easy_getinfo;
 static variadic_fn multi_setopt;
 
-/* 0 once the three functions are bound; RTLD_NOW is 2 on macOS and Linux. */
-int termsg_bind(const char *path) {
-  void *library = dlopen(path, 2);
-  if (!library) return 1;
-  easy_setopt = (variadic_fn)dlsym(library, "curl_easy_setopt");
-  easy_getinfo = (variadic_fn)dlsym(library, "curl_easy_getinfo");
-  multi_setopt = (variadic_fn)dlsym(library, "curl_multi_setopt");
-  return easy_setopt && easy_getinfo && multi_setopt ? 0 : 2;
+/* 0 once all three pointers are set. */
+int termsg_bind(void *setopt, void *getinfo, void *msetopt) {
+  easy_setopt = (variadic_fn)setopt;
+  easy_getinfo = (variadic_fn)getinfo;
+  multi_setopt = (variadic_fn)msetopt;
+  return easy_setopt && easy_getinfo && multi_setopt ? 0 : 1;
 }
 
 int termsg_setopt_long(void *handle, int option, long value) {

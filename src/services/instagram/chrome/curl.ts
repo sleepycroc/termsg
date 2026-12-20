@@ -55,7 +55,7 @@ const SYMBOLS = {
 } as const;
 
 const SHIM = {
-  termsg_bind: { args: [cstring], returns: i32 },
+  termsg_bind: { args: [P, P, P], returns: i32 },
   termsg_setopt_long: { args: [P, i32, i64], returns: i32 },
   termsg_setopt_ptr: { args: [P, i32, P], returns: i32 },
   termsg_setopt_off: { args: [P, i32, i64], returns: i32 },
@@ -64,13 +64,52 @@ const SHIM = {
   termsg_msg_offset: { args: [i32], returns: i32 },
 } as const;
 
-/** The loaded library: its own fixed-arity symbols and the `cc` shim's wrappers of the variadic ones. */
-export function openCurl(libraryPath: string) {
+/** Where the C library keeps `dlopen` and `dlsym` (glibc before 2.34 in `libdl`). */
+const LOADERS =
+  process.platform === "darwin" ? ["/usr/lib/libSystem.B.dylib"] : ["libc.so.6", "libdl.so.2"];
+const RTLD_NOW = 2;
+
+function loader() {
+  const failures: string[] = [];
+  for (const path of LOADERS) {
+    try {
+      return dlopen(path, {
+        dlopen: { args: [cstring, i32], returns: P },
+        dlsym: { args: [P, cstring], returns: P },
+      }).symbols;
+    } catch (error) {
+      failures.push(`${path}: ${String(error)}`);
+    }
+  }
+  throw new Error(`no dlopen/dlsym: ${failures.join("; ")}`);
+}
+
+/**
+ * The loaded library: its own fixed-arity symbols and the `cc` shim's wrappers of the variadic ones,
+ * bound to pointers looked up in the library's own handle. `trace` names each step as it completes.
+ */
+export function openCurl(libraryPath: string, trace: (step: string) => void = () => undefined) {
   const lib = dlopen(libraryPath, SYMBOLS);
+  trace("dlopen");
   const shim = cc({ source: join(import.meta.dir, "shim.c"), symbols: SHIM });
-  const bound = shim.symbols.termsg_bind(libraryPath);
-  if (bound !== 0) throw new Error(`the cc shim could not bind ${libraryPath} (${bound})`);
+  trace("cc");
+  const libc = loader();
+  const handle = pointer(libc.dlopen(libraryPath, RTLD_NOW));
+  if (handle === null) throw new Error(`dlopen(${libraryPath}) failed`);
+  const symbol = (name: string) => {
+    const found = pointer(libc.dlsym(handle, name));
+    if (found === null) throw new Error(`${name} is not in ${libraryPath}`);
+    return found;
+  };
+  const setopt = symbol("curl_easy_setopt");
+  const getinfo = symbol("curl_easy_getinfo");
+  const multiSetopt = symbol("curl_multi_setopt");
+  trace("dlsym");
+  if (shim.symbols.termsg_bind(setopt, getinfo, multiSetopt) !== 0) {
+    throw new Error(`the cc shim could not bind ${libraryPath}`);
+  }
   lib.symbols.curl_global_init(3);
+  trace("bind");
   return { ...lib.symbols, ...shim.symbols };
 }
 
