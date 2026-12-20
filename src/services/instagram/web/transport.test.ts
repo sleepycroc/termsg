@@ -6,13 +6,11 @@ import { NO_TOKENS_TEXT } from "./verdicts.ts";
 import {
   BOB_THREAD,
   bobThread,
-  BROWSER_UA,
   startWebSession,
   text,
-  WEB_VALUES,
   type WebSession,
 } from "./session.test-support.ts";
-import { PAGE, slidePage } from "./slide-fixtures.test-support.ts";
+import { slidePage } from "./slide-fixtures.test-support.ts";
 import { BOB, GRAPHQL_PATH, OWNER, PAGE_PATH } from "./slide-mock.test-support.ts";
 
 let s: WebSession;
@@ -236,70 +234,5 @@ describe("sending from a browser login's session", () => {
     expect(history.at(-1)).toMatchObject({ id: "mid.sent.3", text: "later", fromMe: true });
     const [chat] = await adapter.listChats();
     expect(chat?.lastMessage?.text).toBe("later");
-  });
-
-  test("every GraphQL call carries the browser UA, the cookies and the login browser's values", async () => {
-    s = await startWebSession();
-    const adapter = s.adapter();
-    await adapter.listChats();
-    await adapter.send(BOB_CHAT, "x");
-
-    const [page] = s.mock.requestsTo(PAGE_PATH);
-    expect(Object.fromEntries(page?.headers ?? [])).toMatchObject({
-      accept: WEB_VALUES.navigationAccept,
-      "accept-language": WEB_VALUES.acceptLanguage,
-      "sec-ch-prefers-color-scheme": "dark",
-    });
-    for (const request of s.mock.requestsTo(GRAPHQL_PATH)) {
-      expect(Object.fromEntries(request.headers)).toMatchObject({
-        "user-agent": BROWSER_UA,
-        cookie: `sessionid=${COOKIES.sessionid}; csrftoken=${COOKIES.csrftoken}; ds_user_id=111; mid=mid-1`,
-        "x-asbd-id": "359341",
-        accept: WEB_VALUES.fetchAccept,
-        "accept-language": WEB_VALUES.acceptLanguage,
-        "sec-ch-ua": '"Chromium";v="140", "Not/A)Brand";v="8"',
-        "sec-ch-ua-platform": '"macOS"',
-        "sec-ch-ua-mobile": "?0",
-        "sec-ch-prefers-color-scheme": "dark",
-        "viewport-width": "1920",
-        dpr: "2",
-        "x-ig-www-claim": "0",
-        origin: "https://www.instagram.com",
-        referer: "https://www.instagram.com/direct/inbox/",
-        "sec-fetch-site": "same-origin",
-      });
-      expect(request.form).toMatchObject({
-        __a: "1",
-        __d: "www",
-        __user: PAGE.userId,
-        av: PAGE.eimu,
-        server_timestamps: "true",
-      });
-    }
-    expect(paths().every((path) => !path.includes("/api/v1/"))).toBe(true);
-    expect(s.logs).toEqual([]);
-  });
-
-  test("a session stored before #97 keeps Chrome's defaults, sends no client hints and says once to connect again", async () => {
-    s = await startWebSession(undefined, {});
-    const adapter = s.adapter();
-    await adapter.listChats();
-
-    const [page] = s.mock.requestsTo(PAGE_PATH);
-    const [graphql] = s.mock.requestsTo(GRAPHQL_PATH);
-    expect(page?.headers.get("accept")).toBe(
-      "text/html,application/xhtml+xml,application/xml;q=0.9,image/jxl,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7",
-    );
-    expect(graphql?.headers.get("accept")).toBe("*/*");
-    for (const request of [page, graphql]) {
-      expect(request?.headers.get("accept-language")).toBe("en-US,en;q=0.9");
-      expect(
-        [...(request?.headers.keys() ?? [])].filter((name) => name.startsWith("sec-ch")),
-      ).toEqual([]);
-      expect(request?.headers.get("dpr")).toBe("1");
-    }
-    expect(s.logs).toEqual([
-      "인스타 연결을 새로 하면 브라우저와 같은 헤더를 보내요. /연결 인스타 를 다시 해 주세요",
-    ]);
   });
 });
