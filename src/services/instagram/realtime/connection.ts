@@ -92,7 +92,9 @@ export function streamInit(setup: SocketSetup): string {
  * socket adds `Host`, `Connection`, `Upgrade` and the `Sec-WebSocket-*` fields. Chrome sends no
  * `Sec-Fetch-*` on a WebSocket upgrade.
  */
-export const upgradeHeaders = (setup: SocketSetup): [string, string][] => [
+export const upgradeHeaders = (
+  setup: Pick<SocketSetup, "cookie" | "userAgent">,
+): [string, string][] => [
   ["Pragma", "no-cache"],
   ["Cache-Control", "no-cache"],
   ["User-Agent", setup.userAgent],

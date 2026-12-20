@@ -4,9 +4,10 @@ Recorded on 2026-12-20 (UTC) with `bun scripts/fingerprint/record.ts <out> 20` o
 Aside 2.0.2651.161 (Chrome/159.0.8154.109) and 20 runs of termsg's web client with the Chrome switch on (the
 helper, libcurl-impersonate v2.4.2, target `chrome154`). Both ran against the local fingerprint front on
 127.0.0.1 (`src/services/instagram/chrome/proof/`). Only header names and their order were kept; no value was
-stored. This record (2026-12-21 00:14:50–00:15:09 KST) ran every Aside launch contained (see
-[Containment](#containment)), and a read-only guard showed none of the owner's watched files changed. Earlier
-recordings were not contained; see [Disclosure](#disclosure).
+stored. This record (2026-12-21 00:27:26–00:27:45 KST, #88 PR-C, now with termsg's WebSocket through the helper)
+ran every Aside launch contained (see [Containment](#containment)), a read-only guard showed none of the owner's
+watched files changed, and the owner's `updater.log` gained no line. Aside's summary equals the previous record's
+(2026-12-21 00:14:50–00:15:09 KST). Earlier recordings were not contained; see [Disclosure](#disclosure).
 
 The human-readable capture is [aside-159.json](aside-159.json). CI compares termsg against the committed
 [expected-client.json](../../../src/services/instagram/chrome/expected-client.json), never against Aside.
@@ -23,6 +24,9 @@ The human-readable capture is [aside-159.json](aside-159.json). CI compares term
 | HEADERS priority, page load                 | `1:0:255` (20 of 20 runs)                                               | `1:0:255`                              | yes                                                          |
 | HEADERS priority, GraphQL `fetch`           | `1:0:219` (19 of 20 runs), `1:3:219` (1 of 20)                          | `1:0:219`                              | yes on stream 0; see 1 below                                 |
 | HEADERS priority, `fetch` after a reconnect | `1:0:219` (20 of 20 runs here; an earlier record saw `1:1:219`)         | `1:0:219`                              | yes on stream 0; chaining can also happen there, see 1 below |
+| WebSocket JA4 (fresh, ALPN `http/1.1`)      | `t13d1517h1_8daaf6152771_c4a234726a38`                                  | `t13d1517h1_8daaf6152771_c4a234726a38` | yes                                                          |
+| WebSocket JA3N / ALPS                       | `7ba7e6930b132dd5369fb20afdd372da` / none                               | same                                   | yes                                                          |
+| WebSocket upgrade header order              | 13 names (`Host` … `Sec-WebSocket-Key`, `Sec-WebSocket-Extensions`)     | the first 12, same order and casing    | yes except `Sec-WebSocket-Extensions`, see 2 below           |
 
 Also equal: the extension order is shuffled on every connection by both (20 distinct orders in 20 runs each),
 the cookie goes out as one field per crumb, a document load and a GraphQL request share one h2 connection, a
@@ -41,12 +45,14 @@ and of a GraphQL request come in the same order.
    release), so no option can make a stream depend on another one. When no such stream is open, as for each of
    termsg's requests here, the HEADERS priority equals Chrome's. Akamai's string does not carry it (its priority
    field lists PRIORITY frames, `0` for both).
-2. **WebSocket.** termsg's socket moves to the helper in #88 PR-C, so it has no row yet. Aside's upgrade, which
-   PR-C has to match: JA4 `t13d1517h1_8daaf6152771_c4a234726a38` (JA3N `7ba7e6930b132dd5369fb20afdd372da`) on a
-   fresh connection with ALPN `http/1.1` only and no ALPS, headers `Host, Connection, Pragma, Cache-Control,
+2. **WebSocket: no permessage-deflate.** Since #88 PR-C the socket goes through the helper (`CONNECT_ONLY=2`,
+   HTTP/1.1, `SSL_ENABLE_ALPS=0`, `CURLOPT_HTTPHEADER_ORDER`), and its hello equals Aside's (JA4
+   `t13d1517h1_8daaf6152771_c4a234726a38`, JA3N `7ba7e6930b132dd5369fb20afdd372da`, ALPN `http/1.1` only, no ALPS).
+   Its upgrade sends Aside's names in Aside's order and casing, `Host, Connection, Pragma, Cache-Control,
    User-Agent, Upgrade, Origin, Sec-WebSocket-Version, Accept-Encoding, Accept-Language, Cookie,
-   Sec-WebSocket-Key, Sec-WebSocket-Extensions`. PR-C omits `Sec-WebSocket-Extensions` (no permessage-deflate,
-   D8), a recorded deviation.
+   Sec-WebSocket-Key`, but not Aside's last one, `Sec-WebSocket-Extensions: permessage-deflate`: libcurl cannot
+   decode compressed frames, so termsg does not offer the extension (D8, a recorded deviation). Header values are
+   not compared.
 3. **HTTP/3.** termsg speaks h2 only (D12), as a Chrome whose QUIC is unavailable does.
 
 ## Containment

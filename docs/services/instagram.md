@@ -257,9 +257,9 @@ The realtime socket goes through the same helper. Its upgrade is a curl transfer
 `CONNECT_ONLY=2`, over HTTP/1.1 and without the ALPS extension, as Chrome opens a WebSocket on a fresh connection.
 The upgrade's headers follow Chrome 159's order and casing (`Host`, `Connection`, `Pragma`, `Cache-Control`,
 `User-Agent`, `Upgrade`, `Origin`, `Sec-WebSocket-Version`, `Accept-Encoding`, `Accept-Language`, `Cookie`,
-`Sec-WebSocket-Key`; no `Sec-Fetch-*`), from five headless runs that all matched. One recorded difference: Chrome
-also offers `Sec-WebSocket-Extensions: permessage-deflate`, which termsg leaves out, because libcurl cannot read
-compressed frames.
+`Sec-WebSocket-Key`; no `Sec-Fetch-*`), and its TLS hello (JA4, JA3N, no ALPS) equals Aside's in the fingerprint
+proof below. One recorded difference: Chrome also offers `Sec-WebSocket-Extensions: permessage-deflate`, which
+termsg leaves out, because libcurl cannot read compressed frames.
 
 Once the upgrade answers `101`, the socket's curl handle stays in the helper's multi handle until the socket
 closes: a handle taken out of it no longer reads or writes (libcurl answers `43` and `1`). While a socket is open
@@ -276,9 +276,9 @@ inside a `sandbox-exec` profile that keeps Aside's updater asleep and the networ
 `src/services/instagram/chrome/expected-client.json`. The same runs compared TLS and HTTP/2 against termsg's
 helper: JA4, JA3N, Akamai's HTTP/2 string, ALPS and each request kind's HEADERS weight (set per kind with
 `CURLOPT_STREAM_WEIGHT`) are equal; the one difference (Chrome chains a request to a still-open stream, which
-libcurl can no longer express) and the WebSocket still to come are in
-[known differences](instagram-fingerprint/known-differences.md). CI replays termsg's page load and GraphQL request
-against a local front that closes any non-Chrome ClientHello and compares them with that record. Only HTTP/2 is
+libcurl can no longer express) and the WebSocket's missing permessage-deflate are in
+[known differences](instagram-fingerprint/known-differences.md). CI replays termsg's page load, GraphQL request and
+WebSocket upgrade against a local front that closes any non-Chrome ClientHello and compares them with that record. Only HTTP/2 is
 used: no HTTP/3 or QUIC, which matches a Chrome whose QUIC is unavailable.
 
 ### The switch
