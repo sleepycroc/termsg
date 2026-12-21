@@ -130,6 +130,10 @@ const withoutViewer = (html: string) => html.replaceAll('"PolarisViewer",', '"Ot
 export const UNPROVEN_EDITS: readonly (readonly [string, (html: string) => string])[] = [
   ["PolarisViewer is another account", (html) => html.replaceAll('"id":"111"', '"id":"999"')],
   [
+    "PolarisViewer is another account, as a number",
+    (html) => html.replaceAll('"id":"111"', '"id":999'),
+  ],
+  [
     "no PolarisViewer and IG_USER_EIMU is 0",
     (html) => withoutViewer(html).replace(`"IG_USER_EIMU":"${PAGE.eimu}"`, '"IG_USER_EIMU":"0"'),
   ],

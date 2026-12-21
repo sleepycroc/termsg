@@ -247,7 +247,7 @@ export function parsePageConfig(
     viewerEimu: sameViewer ? stringField(user, "IG_USER_EIMU") : undefined,
     appId: stringField(entry("DGWWebConfig"), "appId"),
     viewerFbid,
-    viewerId: stringField(polaris, "id") ?? stringField(viewer, "id"),
+    viewerId: idField(polaris, "id") ?? idField(viewer, "id"),
     actorEimu: idField(user, "IG_USER_EIMU"),
     userId: idField(user, "USER_ID") ?? idField(user, "ACCOUNT_ID"),
     eqmcUser: param("__user"),

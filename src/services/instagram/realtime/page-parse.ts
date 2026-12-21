@@ -43,7 +43,7 @@ export function htmlScripts(html: string): PageScripts {
 const SCHEDULED = new Set(["ScheduledServerJS", "ScheduledServerJSWithCSS"]);
 
 /**
- * A script's JSON, with every integer beyond `Number.MAX_SAFE_INTEGER` kept as its exact source
+ * A script's JSON, with every whole number above `Number.MAX_SAFE_INTEGER` kept as its exact source
  * digits: ids such as `IG_USER_EIMU` may be unquoted 17-digit numbers, which a plain parse rounds.
  */
 function parseExact(text: string): unknown {

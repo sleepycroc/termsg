@@ -52,7 +52,7 @@ inbox page's config entries, plus the `__user`, `jazoest` and `__comet_req` quer
   nothing is stored; the brackets say the viewer (`none`, `same` or `other`), whether `IG_USER_EIMU`, `USER_ID` and
   `__user` are `none`, `0` or `set`, and the page's fingerprint, with no id value. An unproven reload keeps the held
   config, like a reload without tokens.
-- **Large ids.** Every integer of the page's JSON beyond 2^53 is kept as its exact digits, so an unquoted
+- **Large ids.** Every whole number of the page's JSON above 2^53 is kept as its exact digits, so an unquoted
   17-digit `IG_USER_EIMU` is sent as `av` unchanged instead of rounded.
 - **Loading it over HTTP** happens only when no `pageConfig` of version 3 is stored (none, or one a login stored
   before the actor ids or the `__dyn`/`__csr` bitmaps were kept, which then gets this proven fresh load), once before the first GraphQL call, and when GraphQL answers code `1357004`. The request looks like a Chrome navigation: the full navigation `Accept`,

@@ -114,7 +114,10 @@ describe("the proof that a page's tokens are the session's", () => {
   });
 
   test("an unproven page says why, with no id value", () => {
-    const [other, zero] = UNPROVEN_EDITS.map(([, edit]) => parse(edit(PAGE_HTML)));
+    const edited = (name: string) =>
+      UNPROVEN_EDITS.find(([label]) => label === name)?.[1](PAGE_HTML) ?? "";
+    const other = parse(edited("PolarisViewer is another account"));
+    const zero = parse(edited("no PolarisViewer and IG_USER_EIMU is 0"));
     if (other === undefined || zero === undefined) throw new Error("the edits keep the tokens");
     expect(actorText(other, OWNER.id)).toBe(
       "viewer other; IG_USER_EIMU set; USER_ID set; __user set",
