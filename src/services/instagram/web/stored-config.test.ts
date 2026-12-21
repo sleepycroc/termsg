@@ -67,10 +67,11 @@ describe("verify with the page config a browser login stored", () => {
     const unproven = UNPROVEN_EDITS[0]?.[1](page) ?? page;
     s.mock.handle("GET", PAGE_PATH, () => new Response(unproven));
 
-    expect(await rejection(verifyWith(PRE_V2_CONFIG))).toMatchObject({
-      kind: "auth",
-      message: PAGE_ACTOR_TEXT,
-    });
+    const error = await rejection(verifyWith(PRE_V2_CONFIG));
+    expect(error).toMatchObject({ kind: "auth" });
+    expect(error instanceof Error ? error.message : "").toStartWith(
+      `${PAGE_ACTOR_TEXT} [viewer other;`,
+    );
     expect(s.mock.requestsTo(GRAPHQL_PATH)).toHaveLength(0);
     expect(storedConfigs()).toEqual([]);
   });

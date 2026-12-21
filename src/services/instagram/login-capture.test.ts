@@ -14,7 +14,13 @@ import {
   TOKENS,
 } from "./login.test-support.ts";
 import { htmlScripts, type PageScripts } from "./realtime/page-parse.ts";
-import { PAGE, slidePage, UNPROVEN_EDITS } from "./web/slide-fixtures.test-support.ts";
+import {
+  LIVE_EIMU,
+  liveShape,
+  PAGE,
+  slidePage,
+  UNPROVEN_EDITS,
+} from "./web/slide-fixtures.test-support.ts";
 import {
   CONSENT_TEXT,
   LOGIN_REDIRECT_TEXT,
@@ -170,10 +176,27 @@ describe("the login's inbox capture fails with its own reason", () => {
     "a page whose actor is unproven (%s) is auth; nothing is stored",
     async (_, edit) => {
       const run = await runLogin({ navigations: FROM_HOME, page: page(edit(DOCUMENT)) });
-      expect(run.error).toMatchObject({ kind: "auth", message: PAGE_ACTOR_TEXT });
+      expect(run.error).toMatchObject({ kind: "auth" });
+      const message = messageOf(run.error);
+      expect(message).toStartWith(`${PAGE_ACTOR_TEXT} [viewer `);
+      expect(message).toContain("] [source resource; HTTP -; path /direct/inbox/;");
+      for (const secret of ["111%3Aabc", "csrf-1", TOKENS.dtsg, PAGE.eimu, PAGE.userId]) {
+        expect(message).not.toContain(secret);
+      }
       expect(run.filled).toBeUndefined();
     },
   );
+
+  test("the page as instagram.com serves it (USER_ID 0, __user 0, unquoted EIMU) logs in", async () => {
+    const run = await runLogin({ navigations: FROM_HOME, page: page(liveShape(DOCUMENT)) });
+    expect(run.error).toBeUndefined();
+    expect(JSON.parse(filledOf(run)["pageConfig"] ?? "")).toMatchObject({
+      actorEimu: LIVE_EIMU,
+      userId: "0",
+      eqmcUser: "0",
+      viewerId: "111",
+    });
+  });
 
   test("a load that never finishes, after 30 ticks", async () => {
     const run = await runLogin({

@@ -52,12 +52,8 @@ export interface PageConfig {
   readonly csr: string | undefined;
 }
 
-/** A page whose tokens belong to the session: it names a logged-in actor (see `provenPage`). */
-export interface ProvenPage extends PageConfig {
-  readonly actorEimu: string;
-  readonly eqmcUser: string;
-  readonly userId: string;
-}
+/** A page whose tokens belong to the session: it names the session's actor (see `provenPage`). */
+export type ProvenPage = PageConfig;
 
 /** A page config as the hidden secret `pageConfig` keeps it, with when it was read (epoch ms). */
 export interface StoredPage extends ProvenPage {
@@ -75,16 +71,36 @@ const VIEWER = ["username", "viewerEimu", "viewerFbid", "viewerId"] as const;
 const named = (value: string | undefined): value is string => value !== undefined && value !== "0";
 
 /**
- * `config` when its tokens can be the session's: `__eqmc`'s `__user` and `IG_USER_EIMU` are set and
- * not zero, `USER_ID` (else `ACCOUNT_ID`) is set and not `"0"` (mautrix's logged-out signal,
- * `js_module_parser.go:117`, `client.go:369`), and a `PolarisViewer.id`, when present, is
- * `ds_user_id`. A page without a viewer is not unproven by that alone.
+ * `config` when its tokens can be the session's: a `PolarisViewer.id`, when present, is
+ * `ds_user_id`, and the page names the actor, by `IG_USER_EIMU` set and not zero (what the web
+ * client sends as `av`) or by that viewer. A page without a viewer is not unproven by that alone.
+ * `USER_ID`/`ACCOUNT_ID` and `__eqmc`'s `__user` prove nothing: a logged-in instagram.com page
+ * carries `"USER_ID":"0"` and `__user=0`, and mautrix reads `USER_ID` 0 as logged out only on
+ * Messenger, never on Instagram.
  */
 export function provenPage(config: PageConfig, dsUserId: string): ProvenPage | undefined {
-  const { actorEimu, eqmcUser, userId, viewerId } = config;
-  if (!named(actorEimu) || !named(eqmcUser) || !named(userId)) return undefined;
+  const { actorEimu, viewerId } = config;
   if (viewerId !== undefined && viewerId !== dsUserId) return undefined;
-  return { ...config, actorEimu, eqmcUser, userId };
+  return named(actorEimu) || viewerId !== undefined ? config : undefined;
+}
+
+const state = (value: string | undefined): string =>
+  value === undefined ? "none" : value === "0" ? "0" : "set";
+
+/**
+ * Why `provenPage` refused `config`, with no id value: the viewer (`none`, `same` or `other` than
+ * `ds_user_id`) and whether `IG_USER_EIMU`, `USER_ID` and `__eqmc`'s `__user` are `none`, `0` or
+ * `set`. Safe for a failure's message.
+ */
+export function actorText(config: PageConfig, dsUserId: string): string {
+  const { viewerId } = config;
+  const viewer = viewerId === undefined ? "none" : viewerId === dsUserId ? "same" : "other";
+  return [
+    `viewer ${viewer}`,
+    `IG_USER_EIMU ${state(config.actorEimu)}`,
+    `USER_ID ${state(config.userId)}`,
+    `__user ${state(config.eqmcUser)}`,
+  ].join("; ");
 }
 
 /** The stored `pageConfig` JSON when it is this version's and proven for `dsUserId`; else none. */
@@ -231,7 +247,7 @@ export function parsePageConfig(
     viewerEimu: sameViewer ? stringField(user, "IG_USER_EIMU") : undefined,
     appId: stringField(entry("DGWWebConfig"), "appId"),
     viewerFbid,
-    viewerId: stringField(polaris, "id") ?? stringField(viewer, "id"),
+    viewerId: idField(polaris, "id") ?? idField(viewer, "id"),
     actorEimu: idField(user, "IG_USER_EIMU"),
     userId: idField(user, "USER_ID") ?? idField(user, "ACCOUNT_ID"),
     eqmcUser: param("__user"),

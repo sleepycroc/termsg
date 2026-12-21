@@ -5,7 +5,15 @@ import { COOKIES } from "../mock.test-support.ts";
 import { envelope, webSessionId } from "./envelope.ts";
 import { BOB_THREAD, startWebSession, WEB_HINTS, type WebSession } from "./session.test-support.ts";
 import { NOT_LOGGED_IN } from "./slide-envelope.test-support.ts";
-import { PAGE, storedFixture } from "./slide-fixtures.test-support.ts";
+import { parsePageConfig } from "../realtime/page-config.ts";
+import { htmlScripts } from "../realtime/page-parse.ts";
+import {
+  LIVE_EIMU,
+  liveShape,
+  PAGE,
+  slidePage,
+  storedFixture,
+} from "./slide-fixtures.test-support.ts";
 import { GRAPHQL_PATH } from "./slide-mock.test-support.ts";
 
 const TOKENS = { dtsg: "dtsg-qa", lsd: "lsd-qa" };
@@ -151,6 +159,16 @@ describe("the page envelope", () => {
       "lsd",
       "__d",
     ]);
+  });
+
+  test("the page as instagram.com serves it sends its exact IG_USER_EIMU as av and its __user 0", () => {
+    const html = liveShape(slidePage({ tokens: TOKENS, viewer: true }));
+    const { config } = parsePageConfig(htmlScripts(html), () => "device");
+    if (config === undefined) throw new Error("the live-shape page keeps its tokens");
+    expect(envelope(() => "s")({ ...config, version: 3, capturedAt: 1 })).toMatchObject({
+      av: LIVE_EIMU,
+      __user: "0",
+    });
   });
 
   test("__s is three lowercase 6-character parts", () => {

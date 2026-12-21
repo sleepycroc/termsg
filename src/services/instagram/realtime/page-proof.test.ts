@@ -1,12 +1,14 @@
 import { describe, expect, test } from "bun:test";
 import {
+  LIVE_EIMU,
+  liveShape,
   OWNER,
   PAGE,
   slidePage,
   storedFixture,
   UNPROVEN_EDITS,
 } from "../web/slide-fixtures.test-support.ts";
-import { parsePageConfig, provenPage, storedPage } from "./page-config.ts";
+import { actorText, parsePageConfig, provenPage, storedPage } from "./page-config.ts";
 import { htmlScripts } from "./page-parse.ts";
 
 const TOKENS = { dtsg: "dtsg-qa", lsd: "lsd-qa" };
@@ -92,15 +94,35 @@ describe("the proof that a page's tokens are the session's", () => {
   });
 
   test.each(UNPROVEN_EDITS)("%s: unproven", (_, edit) => {
+    expect(edit(PAGE_HTML)).not.toBe(PAGE_HTML);
     expect(proven(edit(PAGE_HTML))).toBeUndefined();
   });
 
-  test("ACCOUNT_ID 0 without a USER_ID: unproven", () => {
-    const html = PAGE_HTML.replace(`"USER_ID":"${PAGE.userId}",`, "").replace(
-      `"ACCOUNT_ID":"${PAGE.userId}"`,
-      '"ACCOUNT_ID":"0"',
+  test("the page as instagram.com serves it (USER_ID 0, __user 0, unquoted EIMU) is proven, keeping every id", () => {
+    const live = liveShape(PAGE_HTML);
+    expect(live).toContain(`"IG_USER_EIMU":${LIVE_EIMU}}`);
+    expect(proven(live)).toMatchObject({ actorEimu: LIVE_EIMU, userId: "0", eqmcUser: "0" });
+    expect(proven(liveShape(slidePage({ tokens: TOKENS, viewer: false })))).toMatchObject({
+      actorEimu: LIVE_EIMU,
+      viewerId: undefined,
+    });
+  });
+
+  test("the session's viewer alone proves a page whose IG_USER_EIMU is 0", () => {
+    const html = PAGE_HTML.replace(`"IG_USER_EIMU":"${PAGE.eimu}"`, '"IG_USER_EIMU":"0"');
+    expect(proven(html)).toMatchObject({ viewerId: OWNER.id, actorEimu: "0" });
+  });
+
+  test("an unproven page says why, with no id value", () => {
+    const edited = (name: string) =>
+      UNPROVEN_EDITS.find(([label]) => label === name)?.[1](PAGE_HTML) ?? "";
+    const other = parse(edited("PolarisViewer is another account"));
+    const zero = parse(edited("no PolarisViewer and IG_USER_EIMU is 0"));
+    if (other === undefined || zero === undefined) throw new Error("the edits keep the tokens");
+    expect(actorText(other, OWNER.id)).toBe(
+      "viewer other; IG_USER_EIMU set; USER_ID set; __user set",
     );
-    expect(proven(html)).toBeUndefined();
+    expect(actorText(zero, OWNER.id)).toBe("viewer none; IG_USER_EIMU 0; USER_ID set; __user set");
   });
 });
 
@@ -115,7 +137,7 @@ describe("the stored page config", () => {
     ["an older version", JSON.stringify({ ...stored, version: undefined })],
     ["another version", JSON.stringify({ ...stored, version: 1 })],
     ["a version 2 one", JSON.stringify({ ...stored, version: 2 })],
-    ["an unproven one", JSON.stringify({ ...stored, eqmcUser: "0" })],
+    ["an unproven one", JSON.stringify({ ...stored, viewerId: undefined, actorEimu: "0" })],
     ["one without capturedAt", JSON.stringify({ ...stored, capturedAt: "5" })],
     ["no JSON", "{"],
   ])("%s counts as none", (_, text) => {
