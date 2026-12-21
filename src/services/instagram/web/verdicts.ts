@@ -16,8 +16,12 @@ export const TOO_MANY_HOPS_TEXT = "인스타가 주소를 5번 넘게 옮겼어�
 export const PAGE_ACTOR_TEXT =
   "인스타 연결 정보를 새로 받아야 해요. /연결 인스타 를 다시 해 주세요";
 
-/** A page whose tokens cannot be proven the session's (`provenPage`), on a login or a first load. */
-export const unprovenPage = (): AdapterError => new AdapterError("auth", PAGE_ACTOR_TEXT);
+/**
+ * A page whose tokens cannot be proven the session's (`provenPage`), on a login or a first load,
+ * with why (`actorText`) and the page's fingerprint, neither holding an id or a secret.
+ */
+export const unprovenPage = (actor: string, print: Fingerprint): AdapterError =>
+  new AdapterError("auth", `${PAGE_ACTOR_TEXT} [${actor}] ${fingerprintText(print)}`);
 
 export const otherHost = (host: string): AdapterError =>
   new AdapterError("unavailable", `인스타가 다른 주소(${host})로 보냈어요`);

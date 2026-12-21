@@ -132,9 +132,10 @@ export function graphqlClient(deps: {
       ...sentSecrets(cell.get()),
       page.dtsg,
       page.lsd,
-      page.actorEimu,
-      page.eqmcUser,
-      page.userId,
+      // An id that is absent or 0 is no secret, and redacting "0" would garble the message.
+      ...[page.actorEimu, page.eqmcUser, page.userId].filter(
+        (id): id is string => id !== undefined && id !== "0",
+      ),
       ...(claim === "0" ? [] : [claim]),
     ];
     const fields = fieldsOf(page);

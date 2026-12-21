@@ -6,7 +6,14 @@ import { igSession } from "../profile.ts";
 import type { StoredPage } from "../realtime/page-config.ts";
 import { pageHolder, STALE_TEXT } from "./page.ts";
 import { BROWSER_UA } from "./session.test-support.ts";
-import { PAGE, slidePage, storedFixture, UNPROVEN_EDITS } from "./slide-fixtures.test-support.ts";
+import {
+  LIVE_EIMU,
+  liveShape,
+  PAGE,
+  slidePage,
+  storedFixture,
+  UNPROVEN_EDITS,
+} from "./slide-fixtures.test-support.ts";
 import { installSlideMock, PAGE_PATH, type SlideMock } from "./slide-mock.test-support.ts";
 import { LOGIN_REDIRECT_TEXT, NO_TOKENS_TEXT, PAGE_ACTOR_TEXT } from "./verdicts.ts";
 
@@ -168,10 +175,10 @@ describe("a page whose actor is unproven", () => {
     "(%s) fails a first load as auth and persists nothing",
     async (_, edit) => {
       serve(edit);
-      expect(await rejection(holder().current())).toMatchObject({
-        kind: "auth",
-        message: PAGE_ACTOR_TEXT,
-      });
+      const error = await rejection(holder().current());
+      expect(error).toMatchObject({ kind: "auth" });
+      expect(messageOf(error)).toStartWith(`${PAGE_ACTOR_TEXT} [viewer `);
+      expect(messageOf(error)).toContain("] [source http; HTTP 200;");
       expect(persisted).toEqual([]);
     },
   );
@@ -183,6 +190,13 @@ describe("a page whose actor is unproven", () => {
     expect(messageOf(await rejection(pages.reload()))).toStartWith(STALE_TEXT);
     expect(await pages.current()).toBe(HELD);
     expect(persisted).toEqual([]);
+  });
+
+  test("the page as instagram.com serves it (USER_ID 0, __user 0, unquoted EIMU) is a first load", async () => {
+    serve(liveShape);
+    const page = await holder().current();
+    expect(page).toMatchObject({ actorEimu: LIVE_EIMU, userId: "0", eqmcUser: "0" });
+    expect(persisted).toEqual([page]);
   });
 
   test("a viewerless page is proven by its actor ids alone", async () => {

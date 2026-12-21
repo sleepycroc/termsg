@@ -42,12 +42,18 @@ inbox page's config entries, plus the `__user`, `jazoest` and `__comet_req` quer
   `[name, deps, value, id]` by position, as mautrix does. The same walk finds each `Bootloader` `handlePayload`
   module for `__csr` (below). A page without the viewer is no logout: the GraphQL inbox
   query decides that. A page without the two tokens is an error that describes the page (see below).
-- **Proving the page is the session's.** termsg uses or stores a page's tokens only when the page names a logged-in
-  actor: `__eqmc`'s `__user` and `IG_USER_EIMU` are set and not `0`, `USER_ID` (else `ACCOUNT_ID`) is set and not
-  `"0"` (mautrix's logged-out signal), and `PolarisViewer.id`, when the page has it, is `ds_user_id`. A missing viewer
-  alone proves nothing either way. This holds for the browser login's page, a first load, and a reload. An unproven
-  login or first load stops with `인스타 연결 정보를 새로 받아야 해요. /연결 인스타 를 다시 해 주세요` and nothing
-  is stored; an unproven reload keeps the held config, like a reload without tokens.
+- **Proving the page is the session's.** termsg uses or stores a page's tokens only when `PolarisViewer.id`, when the
+  page has it, is `ds_user_id`, and the page names the actor: `IG_USER_EIMU` is set and not `0` (the `av` the web
+  client sends, and all that instaloader's live-tested client needs), or that viewer is there. A missing viewer alone
+  proves nothing either way. `USER_ID`/`ACCOUNT_ID` and `__eqmc`'s `__user` are not part of the proof: a logged-in
+  instagram.com page carries `"USER_ID":"0"` and `__user=0` for an Instagram account, and mautrix reads `USER_ID` 0 as
+  logged out only on Messenger. This holds for the browser login's page, a first load, and a reload. An unproven
+  login or first load stops with `인스타 연결 정보를 새로 받아야 해요. /연결 인스타 를 다시 해 주세요 [...]` and
+  nothing is stored; the brackets say the viewer (`none`, `same` or `other`), whether `IG_USER_EIMU`, `USER_ID` and
+  `__user` are `none`, `0` or `set`, and the page's fingerprint, with no id value. An unproven reload keeps the held
+  config, like a reload without tokens.
+- **Large ids.** Every integer of the page's JSON beyond 2^53 is kept as its exact digits, so an unquoted
+  17-digit `IG_USER_EIMU` is sent as `av` unchanged instead of rounded.
 - **Loading it over HTTP** happens only when no `pageConfig` of version 3 is stored (none, or one a login stored
   before the actor ids or the `__dyn`/`__csr` bitmaps were kept, which then gets this proven fresh load), once before the first GraphQL call, and when GraphQL answers code `1357004`. The request looks like a Chrome navigation: the full navigation `Accept`,
   `Sec-Fetch-Dest: document`, `Sec-Fetch-Mode: navigate`, `Sec-Fetch-Site: none`, `Sec-Fetch-User: ?1`,
@@ -83,7 +89,7 @@ the browser's user agent, language, client hints and the cookie jar.
 | Field                                                       | Value                                                                        |
 | ----------------------------------------------------------- | ---------------------------------------------------------------------------- |
 | `av`                                                        | `IG_USER_EIMU`                                                               |
-| `__user`                                                    | `__eqmc`'s `__user`; never `ds_user_id`                                      |
+| `__user`                                                    | `__eqmc`'s `__user` as it is, `0` included; never `ds_user_id`               |
 | `__a`, `__d`                                                | `1`, `www`                                                                   |
 | `__req`                                                     | the page's request count in base 36, the first `2`                           |
 | `__s`                                                       | three random 6-character lowercase parts joined by `:`, chosen once per page |
@@ -149,7 +155,7 @@ set as instaloader's working client sends it (PR #2795).
 | a redirect to another host (the page load)                                                                                              | `인스타가 다른 주소(<host>)로 보냈어요`; nothing is sent there                                       |
 | a page without the two tokens                                                                                                           | `인스타 페이지에서 토큰을 찾지 못했어요 [...]`                                                       |
 | code `1357001`                                                                                                                          | `인스타 GraphQL 이 로그인이 필요하다고 했어요. /연결 인스타 를 다시 해 주세요 [...]`                 |
-| a page that does not prove the session's actor (a login or first load)                                                                  | `인스타 연결 정보를 새로 받아야 해요. /연결 인스타 를 다시 해 주세요`                                |
+| a page that does not prove the session's actor (a login or first load)                                                                  | `인스타 연결 정보를 새로 받아야 해요. /연결 인스타 를 다시 해 주세요 [...]`                          |
 | code `1357004` (reload the page)                                                                                                        | termsg loads the page again and retries once; a second `1357004` is unavailable                      |
 | code `1357004` and the reload finds no tokens, or must wait                                                                             | `인스타 페이지 토큰을 새로 받지 못했어요. 잠시 후 다시 시도해요 (계속되면 /연결 인스타) [...]`       |
 | a GraphQL redirect no rule names                                                                                                        | `인스타 GraphQL 이 <path>로 보냈어요`                                                                |
@@ -391,7 +397,7 @@ follows that reading of the protocol, not that Instagram behaves the same; your 
      screen or another host stop with the texts above, a page without the two tokens stops with
      `인스타 페이지에서 토큰을 찾지 못했어요 [...]`, a page that does not prove the session's actor (see
      [Browser login: web GraphQL](#browser-login-web-graphql)) stops with
-     `인스타 연결 정보를 새로 받아야 해요. /연결 인스타 를 다시 해 주세요` and stores nothing, and a page that has not loaded after 30 checks (about 30 seconds) stops with
+     `인스타 연결 정보를 새로 받아야 해요. /연결 인스타 를 다시 해 주세요 [...]` and stores nothing, and a page that has not loaded after 30 checks (about 30 seconds) stops with
      `인스타 받은편지함 페이지가 열리지 않았어요 [...]`. A page without the viewer does not stop the login;
    - a redirect to a challenge or checkpoint: termsg shows `인스타가 본인 확인을 원해요. 창을 다시 열게요`, sends
      the open window to that page and keeps waiting. Pass the check there; once Instagram leads back to a

@@ -42,6 +42,21 @@ export function htmlScripts(html: string): PageScripts {
 
 const SCHEDULED = new Set(["ScheduledServerJS", "ScheduledServerJSWithCSS"]);
 
+/**
+ * A script's JSON, with every integer beyond `Number.MAX_SAFE_INTEGER` kept as its exact source
+ * digits: ids such as `IG_USER_EIMU` may be unquoted 17-digit numbers, which a plain parse rounds.
+ */
+function parseExact(text: string): unknown {
+  return JSON.parse(text, (_key, value: unknown, context?: { readonly source?: string }) =>
+    typeof value === "number" &&
+    !Number.isSafeInteger(value) &&
+    context?.source !== undefined &&
+    /^\d+$/.test(context.source)
+      ? context.source
+      : value,
+  );
+}
+
 /** What a walk of the page's scripts reports, in document order. */
 export interface ScriptVisitor {
   /** A define entry `[name, deps, value, id]` with a string name and a numeric id. */
@@ -89,7 +104,7 @@ export function visitScripts(scripts: readonly string[], visitor: ScriptVisitor)
   for (const text of scripts) {
     let parsed: unknown;
     try {
-      parsed = JSON.parse(text);
+      parsed = parseExact(text);
     } catch {
       continue;
     }

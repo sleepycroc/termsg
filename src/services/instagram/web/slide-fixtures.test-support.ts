@@ -123,17 +123,35 @@ export const PAGE = {
   csr: "f_K",
 } as const;
 
+/** The page without its `PolarisViewer` define (the decoy string is renamed too). */
+const withoutViewer = (html: string) => html.replaceAll('"PolarisViewer",', '"OtherDefine",');
+
 /** Edits of the page that each leave its actor unproven for `ds_user_id` 111. */
 export const UNPROVEN_EDITS: readonly (readonly [string, (html: string) => string])[] = [
-  ["__eqmc names no __user", (html) => html.replace(/__user=\d+&/, "")],
-  ["__eqmc's __user is 0", (html) => html.replace(/__user=\d+&/, "__user=0&")],
-  [
-    "IG_USER_EIMU is 0",
-    (html) => html.replace(`"IG_USER_EIMU":"${PAGE.eimu}"`, '"IG_USER_EIMU":"0"'),
-  ],
-  ["USER_ID is 0", (html) => html.replace(`"USER_ID":"${PAGE.userId}"`, '"USER_ID":"0"')],
   ["PolarisViewer is another account", (html) => html.replaceAll('"id":"111"', '"id":"999"')],
+  [
+    "no PolarisViewer and IG_USER_EIMU is 0",
+    (html) => withoutViewer(html).replace(`"IG_USER_EIMU":"${PAGE.eimu}"`, '"IG_USER_EIMU":"0"'),
+  ],
+  [
+    "no PolarisViewer and no IG_USER_EIMU",
+    (html) => withoutViewer(html).replace(`,"IG_USER_EIMU":"${PAGE.eimu}"`, ""),
+  ],
 ];
+
+/** An `IG_USER_EIMU` beyond 2^53, which a plain `JSON.parse` of an unquoted number rounds. */
+export const LIVE_EIMU = "17841400123456789";
+
+/**
+ * The page as a logged-in instagram.com serves it to an Instagram-only account: `USER_ID` and
+ * `ACCOUNT_ID` `"0"`, `__eqmc`'s `__user=0`, and `IG_USER_EIMU` an unquoted number.
+ */
+export const liveShape = (html: string): string =>
+  html
+    .replace(`"ACCOUNT_ID":"${PAGE.userId}"`, '"ACCOUNT_ID":"0"')
+    .replace(`"USER_ID":"${PAGE.userId}"`, '"USER_ID":"0"')
+    .replace(/__user=\d+&/, "__user=0&")
+    .replace(`"IG_USER_EIMU":"${PAGE.eimu}"`, `"IG_USER_EIMU":${LIVE_EIMU}`);
 
 /** The config a browser login stores from the logged-in page, with these tokens. */
 export function storedFixture(

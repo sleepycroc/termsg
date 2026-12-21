@@ -1,6 +1,12 @@
 import { AdapterError } from "../../../core/errors.ts";
 import type { Fetch, SessionCell } from "../api.ts";
-import { mergePage, PAGE_VERSION, provenPage, type StoredPage } from "../realtime/page-config.ts";
+import {
+  actorText,
+  mergePage,
+  PAGE_VERSION,
+  provenPage,
+  type StoredPage,
+} from "../realtime/page-config.ts";
 import { loadDocument } from "./document-request.ts";
 import { fingerprintText, type Fingerprint, type PageRead } from "./fingerprint.ts";
 import { noTokens, unprovenPage } from "./verdicts.ts";
@@ -75,8 +81,13 @@ export function pageHolder(deps: PageDeps): PageHolder {
     }
     lastPrint = read.fingerprint;
     if (read.config === undefined) return fail(first ? noTokens(read.fingerprint) : stale());
-    const proven = provenPage(read.config, deps.cell.get().dsUserId);
-    if (proven === undefined) return fail(first ? unprovenPage() : stale());
+    const { dsUserId } = deps.cell.get();
+    const proven = provenPage(read.config, dsUserId);
+    if (proven === undefined) {
+      return fail(
+        first ? unprovenPage(actorText(read.config, dsUserId), read.fingerprint) : stale(),
+      );
+    }
     const page: StoredPage = {
       ...mergePage(held, proven),
       version: PAGE_VERSION,

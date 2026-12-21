@@ -4,7 +4,7 @@ import type { Credentials } from "../../core/adapter.ts";
 import { AdapterError } from "../../core/errors.ts";
 import type { BrowserMatch } from "./login-envelope.ts";
 import { evaluate } from "./login-page.ts";
-import { PAGE_VERSION, provenPage, type PageConfig } from "./realtime/page-config.ts";
+import { actorText, PAGE_VERSION, provenPage, type PageConfig } from "./realtime/page-config.ts";
 import { htmlScripts, type PageScripts } from "./realtime/page-parse.ts";
 import type { ClientHints, HeaderValues } from "./web/browser-headers.ts";
 import { jarOf } from "./web/cookie-jar.ts";
@@ -190,8 +190,9 @@ export function inboxCapture(session: CdpSession, options: CaptureOptions) {
     const { config, fingerprint } = readPage(scripts, origin, options.randomId);
     const jar = jarOf(state.cookies, options.domain);
     if (config === undefined) throw noTokens(fingerprint);
-    const proven = provenPage(config, jar["ds_user_id"] ?? "");
-    if (proven === undefined) throw unprovenPage();
+    const dsUserId = jar["ds_user_id"] ?? "";
+    const proven = provenPage(config, dsUserId);
+    if (proven === undefined) throw unprovenPage(actorText(config, dsUserId), fingerprint);
     const values = options.sent.of(frame.loaderId);
     const fields: Record<string, string> = {
       pageConfig: JSON.stringify({
