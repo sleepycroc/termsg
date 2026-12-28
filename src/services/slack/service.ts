@@ -6,6 +6,8 @@ import { authOf, DEFAULT_SLACK_OPTIONS, slackTokens, type SlackOptions } from ".
 import { slackLogin } from "./login.ts";
 import { SESSION_FIELDS, sessionBrowser } from "./session-browser.ts";
 import { emailLogin } from "./session-email.ts";
+import { KEYCHAIN_EXPLAIN, slackSessionImport } from "./session-import.ts";
+import { systemImport } from "../../auth/app-import/system.ts";
 import { stringField } from "./wire.ts";
 
 const SETUP_DOC = "docs/services/slack.md";
@@ -22,9 +24,19 @@ function slackLogins(options: SlackOptions): readonly LoginMethod[] {
     available: () => true,
     notice: () => SESSION_NOTICE,
   };
+  const platform = (options.importSystem ?? systemImport()).platform;
+  const importMethod: LoginMethod = {
+    id: "import",
+    label: "맥에 로그인된 앱에서 가져오기",
+    ...session,
+    notice: () => `${SESSION_NOTICE}\n\n${KEYCHAIN_EXPLAIN}`,
+    available: () => platform === "darwin",
+    run: slackSessionImport(options),
+  };
   return [
     { id: "email", label: "이메일 코드", ...session, run: emailLogin(options, browser) },
     { id: "browser", label: "브라우저", ...session, run: (ctx) => browser(ctx) },
+    importMethod,
     { id: "oauth", label: "공식 앱(OAuth)", ...slackLogin(options) },
   ];
 }

@@ -2,17 +2,18 @@
 
 termsg uses Slack as you. Messages you send are posted as your account, not as a bot.
 
-`/연결 슬랙` (or `termsg connect slack`) offers four login methods:
+`/연결 슬랙` (or `termsg connect slack`) offers five login methods:
 
-| Method                  | What you do                                              | What termsg stores                                             |
-| ----------------------- | -------------------------------------------------------- | -------------------------------------------------------------- |
-| `이메일 코드` (default) | type your email, the code Slack emails, pick a workspace | session token `xoxc-...`, the `d` cookie, the login User-Agent |
-| `브라우저`              | log in to Slack in a browser window                      | the same session values, read from that window                 |
-| `공식 앱(OAuth)`        | approve your own Slack app                               | User OAuth Token `xoxp-...` (+ optional `xapp-...`)            |
-| `직접 입력`             | paste the tokens of your own Slack app                   | User OAuth Token `xoxp-...` (+ optional `xapp-...`)            |
+| Method                                  | What you do                                                        | What termsg stores                                             |
+| --------------------------------------- | ------------------------------------------------------------------ | -------------------------------------------------------------- |
+| `이메일 코드` (default)                 | type your email, the code Slack emails, pick a workspace           | session token `xoxc-...`, the `d` cookie, the login User-Agent |
+| `브라우저`                              | log in to Slack in a browser window                                | the same session values, read from that window                 |
+| `맥에 로그인된 앱에서 가져오기` (macOS) | reuse the login from the signed-in Slack app or a Chromium browser | the same session values, read from that app or browser         |
+| `공식 앱(OAuth)`                        | approve your own Slack app                                         | User OAuth Token `xoxp-...` (+ optional `xapp-...`)            |
+| `직접 입력`                             | paste the tokens of your own Slack app                             | User OAuth Token `xoxp-...` (+ optional `xapp-...`)            |
 
-`이메일 코드` and `브라우저` need no app registration. They use Slack's web-client sign-in, which Slack does not
-document for third parties, so termsg first shows this notice and asks you to confirm:
+`이메일 코드`, `브라우저`, and `맥에 로그인된 앱에서 가져오기` need no app registration. They use Slack's web-client
+sign-in, which Slack does not document for third parties, so termsg first shows this notice and asks you to confirm:
 
 > 비공식 방식이에요. 회사(Enterprise) 워크스페이스에서는 관리자에게 알림이 가거나 로그아웃될 수 있어요. 걱정되면 공식 앱(OAuth)을 고르세요
 
@@ -36,6 +37,27 @@ it changes. Nothing else is asked after a session login: realtime messages come 
 
 When Slack ends the session (`invalid_auth`, `token_revoked`, `not_authed`), termsg shows
 `슬랙이 다시 로그인하래요. /연결 슬랙 을 다시 해 주세요`; run `/연결 슬랙` again.
+
+## Importing from the signed-in app (`맥에 로그인된 앱에서 가져오기`, macOS only)
+
+If you are already signed in to the Slack desktop app, or to Slack in a Chromium-family browser, on this Mac,
+this method reuses that login instead of asking you to sign in again. It is offered only on macOS and is
+reimplemented from scratch; it does not use or depend on any third-party tool.
+
+- **What it reads**: the session token (`xoxc-...`) from the app's `Local Storage` LevelDB under
+  `~/Library/Application Support/Slack` (or, for a browser, that profile's `Local Storage/leveldb`), and the `d`
+  cookie of `slack.com` from the same store's `Cookies` database. termsg reads a copy of the cookie database in
+  memory and never opens, changes, or locks the app's files or your browser profile. The only request it makes
+  is connect's `auth.test`.
+- **The keychain prompt**: the `d` cookie is encrypted with a key kept in the login keychain, so macOS shows a
+  "Slack Safe Storage" (or the browser's "… Safe Storage") access prompt. termsg explains this just before it
+  appears; choose **Always Allow** or **Allow**.
+- **Several workspaces**: when the app holds more than one signed-in workspace, termsg lists them and you pick
+  one, the same way `이메일 코드` does.
+- **Stored and behaves like a session login**: the same `xoxc-`/`d`/User-Agent values, the same RTM realtime,
+  and the same `슬랙이 다시 로그인하래요…` message when the session ends.
+- **If you deny the keychain prompt**: termsg stops with a clear Korean message and suggests `이메일 코드`,
+  `브라우저`, `공식 앱(OAuth)` or `직접 입력` instead; nothing is saved.
 
 ## App login (`공식 앱(OAuth)`, `직접 입력`)
 
@@ -110,3 +132,7 @@ Run these once with your real workspace and report anything that fails.
 10. Add the app token and reconnect. Have someone message any joined channel or DM. Expect it immediately.
     If nothing arrives, check that Socket Mode is on and the four `message.*` user events are subscribed, then report what you saw.
 11. Report any `rate_limited` error with the action you were doing.
+12. While signed in to the Slack desktop app, disconnect and connect with `맥에 로그인된 앱에서 가져오기`. Confirm the
+    notice, allow the "Slack Safe Storage" keychain prompt, and (if several workspaces are signed in) pick one.
+    Expect your name and workspace as the account, with no Client ID or token prompt. If you deny the keychain
+    prompt, expect a clear message suggesting the other methods and nothing saved.

@@ -1,3 +1,4 @@
+import type { ImportSystem } from "../../auth/app-import/system.ts";
 import type { CookieLoginOptions } from "../../auth/cookie-login.ts";
 import type { Credentials } from "../../core/adapter.ts";
 import { AdapterError } from "../../core/errors.ts";
@@ -25,6 +26,8 @@ export interface SlackOptions extends SlackApiOptions {
   readonly signinUrl: string;
   /** Tests and QA only: a fake or headless browser for the browser login. */
   readonly browser?: Partial<Pick<CookieLoginOptions<unknown>, "launch" | "tick">>;
+  /** Tests and QA only: a fake OS for the desktop/browser import login. */
+  readonly importSystem?: ImportSystem;
 }
 
 /** Ticks every `ms` and skips a tick while the previous one is still running. */

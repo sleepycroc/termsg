@@ -197,6 +197,13 @@ the way a browser does send; without it they use a current desktop Chrome string
 `browserPath` and `userAgent` as written when it saves the config, and a refreshed token is saved back to the
 keychain as the service rotates it.
 
+On macOS, Slack and Discord also offer `맥에 로그인된 앱에서 가져오기`: when you are already signed in to the Slack or
+Discord desktop app (or to one in a Chromium-family browser), termsg imports that login instead of signing in
+again. It reads the app's stored session read-only, decrypts the secret with the app's keychain key (macOS shows
+a "Safe Storage" prompt, which you allow), changes nothing in the app or your browser profile, and then stores
+and behaves exactly like the other session logins. See [Slack](docs/services/slack.md) and
+[Discord](docs/services/discord.md) for what it reads and the risks.
+
 No browser login:
 
 - Discord: a bot token comes from the developer portal, and Discord OAuth cannot grant access to your DMs
