@@ -37,6 +37,7 @@ describe("slack service", () => {
     expect(slack?.logins?.map((login) => [login.id, login.label])).toEqual([
       ["email", "이메일 코드"],
       ["browser", "브라우저"],
+      ["import", "맥에 로그인된 앱에서 가져오기"],
       ["oauth", "공식 앱(OAuth)"],
     ]);
   });
