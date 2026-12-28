@@ -15,7 +15,9 @@ import {
   type DiscordAuth,
 } from "./credentials.ts";
 import { openGateway, type Gateway } from "./gateway.ts";
+import type { ImportSystem } from "../../auth/app-import/system.ts";
 import { discordQrLogin, REMOTE_AUTH_ENDPOINTS, type RemoteAuthEndpoints } from "./qr-login.ts";
+import { discordTokenImport } from "./token-import.ts";
 import { createDiscordRest, realTiming, type DiscordRest, type Timing } from "./rest.ts";
 import {
   list,
@@ -31,6 +33,8 @@ export interface DiscordEndpoints {
   readonly timing: Timing;
   readonly jitter: () => number;
   readonly remoteAuth: RemoteAuthEndpoints;
+  /** Tests and QA only: a fake OS for the desktop/browser import login. */
+  readonly importSystem?: ImportSystem;
 }
 
 export const DISCORD_ENDPOINTS: DiscordEndpoints = {
@@ -159,7 +163,7 @@ export function createDiscordService(endpoints: DiscordEndpoints): ServiceDefini
   return {
     id: "discord",
     credentials: DISCORD_CREDENTIALS,
-    logins: [discordQrLogin(endpoints.remoteAuth)],
+    logins: [discordQrLogin(endpoints.remoteAuth), discordTokenImport(endpoints.importSystem)],
     notice: discordNotice,
     create: (ctx: AdapterContext) =>
       createDiscordAdapter(parseDiscordAuth(ctx.credentials), endpoints),
