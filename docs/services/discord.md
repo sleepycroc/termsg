@@ -13,9 +13,9 @@ REST v10 over `fetch` and Gateway v10 over `WebSocket`. No Discord library is us
 | `token`     | A bot token or a user token (stored as a secret) |
 | `tokenType` | `bot` or `user`                                  |
 
-`/연결 디코` offers two login methods: `QR` (the default, Enter) and `직접 입력`.
-`QR` fills both fields (`token` and `tokenType` = `user`); `직접 입력` asks them as before.
-Either way, connecting calls `GET /users/@me` to check the token.
+`/연결 디코` offers three login methods: `QR` (the default, Enter), `맥에 로그인된 앱에서 가져오기` (macOS only),
+and `직접 입력`. `QR` and `맥에 로그인된 앱에서 가져오기` fill both fields (`token` and `tokenType` = `user`);
+`직접 입력` asks them as before. Either way, connecting calls `GET /users/@me` to check the token.
 
 ## Logging in with a QR code
 
@@ -60,6 +60,26 @@ no Discord library is used.
 Close code 4003 is _Timeout_ in the protocol documentation (the session outlived `timeout_ms`);
 the `timeout_ms` timer leads to the same new QR when the gateway does not close by itself.
 The ticket and the token are never printed or logged.
+
+## Importing from the signed-in app (`맥에 로그인된 앱에서 가져오기`, macOS only)
+
+If you are already signed in to the Discord desktop app, or to Discord in a Chromium-family browser, on this
+Mac, this method reuses that login instead of scanning a QR code. It is a user token, so the same self-bot
+notice as the QR login is shown and must be confirmed. It is offered only on macOS and is reimplemented from
+scratch; it does not use or depend on any third-party tool.
+
+- **What it reads**: the user token from the app's `Local Storage` LevelDB under
+  `~/Library/Application Support/Discord` (also `discordcanary`/`discordptb`, or a browser profile's
+  `Local Storage/leveldb`). Discord stores the token encrypted (a `dQw4w9WgXcQ:` blob), so termsg decrypts it
+  with the app's Safe Storage key. It reads the files read-only, changes nothing, and makes no request other
+  than connect's `GET /users/@me`.
+- **The keychain prompt**: because the token is encrypted with a key in the login keychain, macOS shows a
+  "Discord Safe Storage" (or the browser's "… Safe Storage") access prompt. termsg explains this just before it
+  appears; choose **Always Allow** or **Allow**.
+- **Stored and behaves like the QR login**: the token is saved as a secret with `tokenType` = `user`, and
+  realtime works the same way.
+- **If you deny the keychain prompt**: termsg stops with a clear Korean message and suggests `QR` or
+  `직접 입력` instead; nothing is saved.
 
 ## What each mode can see
 
@@ -115,6 +135,10 @@ Run these once against a real account; nothing above was ever connected to Disco
 9. QR login: `/연결 디코`, Enter, `예`, scan the QR with the phone app and confirm there; termsg shows
    `폰에서 @<username> 로그인을 확인해 주세요`, then `디코 연결됨`. Pressing cancel on the phone shows
    `폰에서 취소했어요.`; leaving the QR alone until the countdown ends shows a new QR.
+10. Import login (only if you accept the self-bot risk): while signed in to the Discord desktop app, run
+    `/연결 디코`, pick `맥에 로그인된 앱에서 가져오기`, confirm the self-bot notice, and allow the
+    "Discord Safe Storage" keychain prompt. Expect `디코 연결됨 (<username>)`. If you deny the keychain prompt,
+    expect a clear message suggesting `QR` or `직접 입력` and nothing saved.
 
 When a step fails, report the step number, the token type, the error text termsg printed, and,
 for step 7, roughly how long the connection was down.
